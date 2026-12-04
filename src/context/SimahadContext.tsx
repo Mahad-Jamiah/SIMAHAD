@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import type { InstitutionSettings, SimahadDataset, UserAccount } from '../types/simahad';
 
@@ -68,6 +68,27 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/public/overview');
       if (res.ok) {
         const data = await res.json();
+        if (data?.institution && (!data.institution.logoDataUrl || !data.institution.heroBannerDataUrl)) {
+          try {
+            const snap = await getDoc(doc(db, 'institutionSettings', 'main'));
+            if (snap.exists()) {
+              const cloud = snap.data() as Record<string, unknown>;
+              const safeImg = /^data:image\/(png|jpeg|jpg|webp);base64,/;
+              if (!data.institution.logoDataUrl && typeof cloud.logoDataUrl === 'string' && safeImg.test(cloud.logoDataUrl)) {
+                data.institution.logoDataUrl = cloud.logoDataUrl;
+              }
+              if (
+                !data.institution.heroBannerDataUrl &&
+                typeof cloud.heroBannerDataUrl === 'string' &&
+                safeImg.test(cloud.heroBannerDataUrl)
+              ) {
+                data.institution.heroBannerDataUrl = cloud.heroBannerDataUrl;
+              }
+            }
+          } catch {
+            // non-fatal cloud media fallback
+          }
+        }
         setPublicOverview(data);
       }
     } catch {
@@ -110,6 +131,10 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     if (!auth.currentUser || !auth.currentUser.emailVerified) return;
     const path = 'institutionSettings/main';
     try {
+      const safeLogo =
+        inst.logoDataUrl && inst.logoDataUrl.length <= 300000 ? inst.logoDataUrl : '';
+      const safeHero =
+        inst.heroBannerDataUrl && inst.heroBannerDataUrl.length <= 750000 ? inst.heroBannerDataUrl : '';
       await setDoc(doc(db, 'institutionSettings', 'main'), {
         appName: inst.appName.slice(0, 60),
         fullName: inst.fullName.slice(0, 200),
@@ -121,9 +146,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         address: (inst.address || '').slice(0, 300),
         phone: (inst.phone || '').slice(0, 40),
         email: (inst.email || '').slice(0, 150),
-        logoDataUrl: (inst.logoDataUrl || '').slice(0, 300000),
-        heroBannerDataUrl:
-          inst.heroBannerDataUrl && inst.heroBannerDataUrl.length <= 750000 ? inst.heroBannerDataUrl : '',
+        logoDataUrl: safeLogo,
+        heroBannerDataUrl: safeHero,
         activeCoachingYear: (inst.activeCoachingYear || '').slice(0, 40),
         activePeriod: (inst.activePeriod || '').slice(0, 60),
         updatedAt: serverTimestamp(),

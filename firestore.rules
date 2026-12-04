@@ -144,12 +144,13 @@ service cloud.firestore {
 
     function isValidDormitory(data) {
       return data.keys().hasAll(['id', 'name', 'code', 'category', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'code', 'category', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'code', 'category', 'status', 'imageUrl', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidStr(data.name, 2, 120)
         && isValidStr(data.code, 1, 20)
         && data.category in ['PUTRA', 'PUTRI']
         && data.status in ['AKTIF', 'NONAKTIF']
+        && (!('imageUrl' in data) || isValidStr(data.imageUrl, 0, 750000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -382,7 +383,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'category', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'category', 'status', 'imageUrl', 'updatedAt']);
       allow delete: if false;
     }
 

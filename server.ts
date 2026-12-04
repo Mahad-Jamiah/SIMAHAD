@@ -5,6 +5,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
 import {
+  hydrateInstitutionFromFirestore,
   loadPersistedStore,
   savePersistedStore,
   verifyFirebaseIdToken,
@@ -68,19 +69,29 @@ const IS_PROD =
 const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TOKEN_SECRET = process.env.SESSION_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'susenlatu971@gmail.com';
-const FIREBASE_PROJECT_ID = (() => {
-  if (process.env.FIREBASE_PROJECT_ID) return process.env.FIREBASE_PROJECT_ID;
+const FIREBASE_CONFIG_META = (() => {
+  let projectId = process.env.FIREBASE_PROJECT_ID || '';
+  let databaseId = process.env.FIREBASE_DATABASE_ID || '';
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
-      if (cfg.projectId) return cfg.projectId;
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+        projectId?: string;
+        firestoreDatabaseId?: string;
+      };
+      if (!projectId && cfg.projectId) projectId = cfg.projectId;
+      if (!databaseId && cfg.firestoreDatabaseId) databaseId = cfg.firestoreDatabaseId;
     }
   } catch {
     // fallback below
   }
-  return 'spherical-aquifer-0c9s2';
+  return {
+    projectId: projectId || 'spherical-aquifer-0c9s2',
+    databaseId: databaseId || '(default)',
+  };
 })();
+const FIREBASE_PROJECT_ID = FIREBASE_CONFIG_META.projectId;
+const FIREBASE_DATABASE_ID = FIREBASE_CONFIG_META.databaseId;
 
 function hashPassword(password: string): PasswordHashRecord {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -3468,6 +3479,23 @@ export function createApiApp(): express.Express {
 }
 
 async function startServer() {
+  // Hydrate persisted institution branding & uploaded media (Logo, Hero Banner) from Firebase Cloud
+  // so images and institutional identity NEVER revert after container restarts or feature updates.
+  try {
+    const hydrated = await hydrateInstitutionFromFirestore(
+      FIREBASE_PROJECT_ID,
+      FIREBASE_DATABASE_ID,
+      dataset.institution
+    );
+    if (hydrated.merged) {
+      dataset.institution = hydrated.institution;
+      persistAllState();
+      console.log('[SIMA’HAD Cloud] Identitas lembaga & gambar website dipulihkan dari Firebase Firestore.');
+    }
+  } catch {
+    // Non-fatal offline boot fallback
+  }
+
   const app = createApiApp();
   const httpServer = http.createServer(app);
 

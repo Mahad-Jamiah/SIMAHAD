@@ -187,13 +187,17 @@ export function buildFirestoreStudentPayload(stu: Student) {
 }
 
 export function buildFirestoreDormitoryPayload(dorm: Dormitory) {
-  return {
+  const payload: Record<string, unknown> = {
     id: clampStr(dorm.id, 128),
     name: clampStr(dorm.name, 120, 'Asrama Ma’had'),
     code: clampStr(dorm.code, 20, 'ASR'),
     category: dorm.category === 'PUTRI' ? 'PUTRI' : 'PUTRA',
     status: dorm.status === 'NONAKTIF' ? 'NONAKTIF' : 'AKTIF',
   };
+  if (typeof dorm.imageUrl === 'string' && dorm.imageUrl.length <= 750000) {
+    payload.imageUrl = dorm.imageUrl;
+  }
+  return payload;
 }
 
 export function buildFirestoreActivityPayload(act: Activity) {

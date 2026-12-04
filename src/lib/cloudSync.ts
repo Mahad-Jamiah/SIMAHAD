@@ -197,3 +197,33 @@ export async function syncDatasetToFirestoreCloud(dataset: SimahadDataset): Prom
     syncedAt: new Date().toISOString(),
   };
 }
+
+export async function syncSingleDormitoryToFirestore(dorm: SimahadDataset['dormitories'][number]): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  if (!/^[a-zA-Z0-9_-]+$/.test(dorm.id)) return;
+  const ref = doc(db, 'dormitories', dorm.id);
+  try {
+    const existing = await getDoc(ref);
+    const payload = buildFirestoreDormitoryPayload(dorm);
+    if (existing.exists()) {
+      await setDoc(
+        ref,
+        {
+          ...payload,
+          createdAt: existing.data().createdAt,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: false }
+      );
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `dormitories/${dorm.id}`);
+  }
+}

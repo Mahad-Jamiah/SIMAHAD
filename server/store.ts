@@ -288,6 +288,116 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
 }
 
 // ============================================================================
+// AUTOMATIC FIRESTORE HYDRATION FOR INSTITUTION BRANDING & MEDIA
+// Ensures uploaded logo, hero banner, and official institution identity survive
+// container restarts or redeploys without reverting to default assets.
+// ============================================================================
+const SAFE_CLOUD_IMAGE_REGEX = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/;
+
+interface FirestoreRestDoc {
+  fields?: Record<string, { stringValue?: string; timestampValue?: string }>;
+}
+
+export async function hydrateInstitutionFromFirestore(
+  projectId: string,
+  databaseId: string,
+  current: SimahadDataset['institution']
+): Promise<{ merged: boolean; institution: SimahadDataset['institution'] }> {
+  try {
+    const dbSegment = encodeURIComponent(databaseId || '(default)');
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${dbSegment}/documents/institutionSettings/main`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) {
+      return { merged: false, institution: current };
+    }
+    const payload = (await res.json()) as FirestoreRestDoc;
+    const fields = payload?.fields;
+    if (!fields || typeof fields !== 'object') {
+      return { merged: false, institution: current };
+    }
+
+    const str = (key: string): string | undefined => {
+      const val = fields[key]?.stringValue;
+      return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+    };
+
+    const cloudUpdatedAt = fields.updatedAt?.timestampValue || '';
+    const localUpdatedMs = Date.parse(current.updatedAt || '');
+    const cloudUpdatedMs = Date.parse(cloudUpdatedAt);
+    const cloudIsNewer = Number.isFinite(cloudUpdatedMs) && (!Number.isFinite(localUpdatedMs) || cloudUpdatedMs > localUpdatedMs);
+
+    const next = { ...current };
+    let merged = false;
+
+    const cloudLogo = str('logoDataUrl');
+    if (cloudLogo && SAFE_CLOUD_IMAGE_REGEX.test(cloudLogo) && cloudLogo.length <= 400000) {
+      if (!next.logoDataUrl || cloudIsNewer) {
+        next.logoDataUrl = cloudLogo;
+        merged = true;
+      }
+    }
+
+    const cloudHero = str('heroBannerDataUrl');
+    if (cloudHero && SAFE_CLOUD_IMAGE_REGEX.test(cloudHero) && cloudHero.length <= 1400000) {
+      if (!next.heroBannerDataUrl || cloudIsNewer) {
+        next.heroBannerDataUrl = cloudHero;
+        merged = true;
+      }
+    }
+
+    if (cloudIsNewer) {
+      const textFields: Array<
+        keyof Pick<
+          SimahadDataset['institution'],
+          | 'appName'
+          | 'fullName'
+          | 'unitName'
+          | 'parentInstitution'
+          | 'tagline'
+          | 'leaderName'
+          | 'leaderTitle'
+          | 'address'
+          | 'phone'
+          | 'email'
+          | 'activeCoachingYear'
+          | 'activePeriod'
+        >
+      > = [
+        'appName',
+        'fullName',
+        'unitName',
+        'parentInstitution',
+        'tagline',
+        'leaderName',
+        'leaderTitle',
+        'address',
+        'phone',
+        'email',
+        'activeCoachingYear',
+        'activePeriod',
+      ];
+      for (const key of textFields) {
+        const val = str(key);
+        if (val && val !== next[key]) {
+          next[key] = val;
+          merged = true;
+        }
+      }
+      if (cloudUpdatedAt) {
+        next.updatedAt = cloudUpdatedAt;
+      }
+    }
+
+    return { merged, institution: next };
+  } catch {
+    return { merged: false, institution: current };
+  }
+}
+
+// ============================================================================
 // CRYPTOGRAPHIC FIREBASE ID TOKEN VERIFIER (Google X.509 RSA-SHA256)
 // ============================================================================
 const FIREBASE_CERTS_URL =

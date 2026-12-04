@@ -41,12 +41,14 @@ import { isDataProtectionLocked, isProtectedPrimarySuperAdmin } from '../lib/dat
 import {
   inspectFirestoreCloudStatus,
   syncDatasetToFirestoreCloud,
+  syncSingleDormitoryToFirestore,
   type CloudStatusSnapshot,
   type CloudSyncSummary,
 } from '../lib/cloudSync';
 import type {
   EmploymentStatus,
   GenderType,
+  SimahadDataset,
   StaffCategory,
   SystemRole,
   UserAccount,
@@ -340,27 +342,51 @@ function compressImageToDataUrl(file: File, maxWidth: number, isLogo: boolean): 
       const img = new window.Image();
       img.onerror = () => reject(new Error('Berkas bukan gambar yang valid.'));
       img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas browser tidak tersedia.'));
-          return;
+        const renderAt = (targetW: number, mime: string, quality?: number): string => {
+          const scale = img.width > targetW ? targetW / img.width : 1;
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas browser tidak tersedia.');
+          ctx.drawImage(img, 0, 0, w, h);
+          return quality !== undefined ? canvas.toDataURL(mime, quality) : canvas.toDataURL(mime);
+        };
+
+        try {
+          if (isLogo) {
+            // Keep strictly <= 285,000 chars so Firestore (300,000 max) NEVER truncates PNG/WEBP/JPEG base64
+            const MAX_LOGO_CHARS = 285000;
+            const preferredMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+            let dataUrl = renderAt(Math.min(maxWidth, 360), preferredMime, preferredMime === 'image/png' ? undefined : 0.9);
+            if (dataUrl.length > MAX_LOGO_CHARS && preferredMime === 'image/png') {
+              dataUrl = renderAt(256, 'image/png');
+            }
+            if (dataUrl.length > MAX_LOGO_CHARS && preferredMime === 'image/png') {
+              dataUrl = renderAt(256, 'image/webp', 0.88);
+            }
+            if (dataUrl.length > MAX_LOGO_CHARS) {
+              dataUrl = renderAt(256, 'image/jpeg', 0.85);
+            }
+            resolve(dataUrl);
+            return;
+          }
+
+          // Keep hero/dormitory banners strictly <= 700,000 chars so Firestore (750,000 max) stores them intact
+          const MAX_BANNER_CHARS = 700000;
+          let dataUrl = renderAt(maxWidth, 'image/jpeg', 0.84);
+          if (dataUrl.length > MAX_BANNER_CHARS) {
+            dataUrl = renderAt(Math.min(maxWidth, 1120), 'image/jpeg', 0.74);
+          }
+          if (dataUrl.length > MAX_BANNER_CHARS) {
+            dataUrl = renderAt(960, 'image/jpeg', 0.66);
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('Gagal memproses gambar.'));
         }
-        ctx.drawImage(img, 0, 0, w, h);
-        const mime = isLogo && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        let dataUrl = canvas.toDataURL(mime, isLogo ? 0.9 : 0.84);
-        if (!isLogo && dataUrl.length > 1300000) {
-          dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-        }
-        if (isLogo && dataUrl.length > 380000) {
-          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        }
-        resolve(dataUrl);
       };
       img.src = String(reader.result);
     };
@@ -546,19 +572,16 @@ export function SettingsPage() {
     }));
   }
 
-  function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 240 * 1024) {
-      pushToast('error', 'Ukuran logo resmi maksimal 240KB (PNG/JPG/WEBP/SVG).');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setInstForm({ ...activeInst, logoDataUrl: String(reader.result) });
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 360, true);
+      setInstForm({ ...activeInst, logoDataUrl: dataUrl });
       pushToast('info', 'Pratinjau logo resmi dimuat. Klik "Simpan Identitas Lembaga" untuk menerapkan.');
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses logo resmi.');
+    }
   }
 
   async function handleSaveInstitution(e: React.FormEvent) {
@@ -590,15 +613,22 @@ export function SettingsPage() {
     const busyKey = dormitoryId ? `DORM_${dormitoryId}` : target;
     setMediaBusyKey(busyKey);
     try {
-      const maxWidth = target === 'LOGO' ? 480 : 1280;
+      const maxWidth = target === 'LOGO' ? 360 : 1280;
       const dataUrl = await compressImageToDataUrl(file, maxWidth, target === 'LOGO');
-      const res = await apiFetch<{ ok: boolean; institution?: typeof activeInst }>('/api/admin/media', {
+      const res = await apiFetch<{
+        ok: boolean;
+        institution?: typeof activeInst;
+        dormitory?: SimahadDataset['dormitories'][number];
+      }>('/api/admin/media', {
         method: 'PUT',
         body: JSON.stringify({ target, dormitoryId, imageDataUrl: dataUrl }),
       });
       if (res.institution) {
         setInstForm(res.institution);
         await syncInstitutionToFirestore(res.institution).catch(() => {});
+      }
+      if (res.dormitory) {
+        await syncSingleDormitoryToFirestore(res.dormitory).catch(() => {});
       }
       await refreshState();
       await refreshPublicOverview();
@@ -619,13 +649,20 @@ export function SettingsPage() {
     const busyKey = dormitoryId ? `DORM_${dormitoryId}` : target;
     setMediaBusyKey(busyKey);
     try {
-      const res = await apiFetch<{ ok: boolean; institution?: typeof activeInst }>('/api/admin/media', {
+      const res = await apiFetch<{
+        ok: boolean;
+        institution?: typeof activeInst;
+        dormitory?: SimahadDataset['dormitories'][number];
+      }>('/api/admin/media', {
         method: 'PUT',
         body: JSON.stringify({ target, dormitoryId, imageDataUrl: null }),
       });
       if (res.institution) {
         setInstForm(res.institution);
         await syncInstitutionToFirestore(res.institution).catch(() => {});
+      }
+      if (res.dormitory) {
+        await syncSingleDormitoryToFirestore(res.dormitory).catch(() => {});
       }
       await refreshState();
       await refreshPublicOverview();
