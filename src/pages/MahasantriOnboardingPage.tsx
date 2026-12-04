@@ -370,18 +370,11 @@ export default function MahasantriOnboardingPage() {
                 className="w-full px-3 py-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
               >
                 <option value="">-- Pilih Lantai Asrama --</option>
-                {floorsInSelectedDorm.map((fl) => {
-                  const flRooms = dataset.rooms
-                    .filter((r) => r.floorId === fl.id)
-                    .sort((a, b) => Number(a.roomNumber) - Number(b.roomNumber));
-                  const firstNum = flRooms[0]?.roomNumber || '-';
-                  const lastNum = flRooms[flRooms.length - 1]?.roomNumber || '-';
-                  return (
-                    <option key={fl.id} value={fl.id}>
-                      {fl.name} ({flRooms.length} Kamar · No. {firstNum}–{lastNum})
-                    </option>
-                  );
-                })}
+                {floorsInSelectedDorm.map((fl) => (
+                  <option key={fl.id} value={fl.id}>
+                    Lantai {fl.floorNumber}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -401,14 +394,11 @@ export default function MahasantriOnboardingPage() {
                 <option value="">
                   {form.floorId ? '-- Pilih Nomor Kamar --' : '-- Pilih Lantai Terlebih Dahulu --'}
                 </option>
-                {roomsInSelectedFloor.map((rm) => {
-                  const isFull = rm.occupiedCount >= rm.capacity && myStudent?.roomId !== rm.id;
-                  return (
-                    <option key={rm.id} value={rm.id} disabled={isFull || rm.status !== 'AKTIF'}>
-                      Kamar {rm.roomNumber} ({rm.occupiedCount}/{rm.capacity} terisi{isFull ? ' — Penuh' : ''})
-                    </option>
-                  );
-                })}
+                {roomsInSelectedFloor.map((rm) => (
+                  <option key={rm.id} value={rm.id} disabled={rm.status !== 'AKTIF'}>
+                    Kamar {rm.roomNumber}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
