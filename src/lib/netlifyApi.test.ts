@@ -28,15 +28,31 @@ test('Netlify Function handler serves /.netlify/functions/api/public/overview wi
   assert.ok(Array.isArray(parsed.faculties) && parsed.faculties.length >= 4);
 });
 
-test('Netlify Function handler serves direct /api/auth/bootstrap-status path', async () => {
-  const res = (await handler(makeNetlifyEvent('/api/auth/bootstrap-status'), {})) as {
-    statusCode: number;
-    body: string;
-  };
-  assert.equal(res.statusCode, 200);
+test('Netlify Function handler serves direct /api/auth/bootstrap-status and stripped /auth/bootstrap-status paths', async () => {
+  for (const testPath of ['/api/auth/bootstrap-status', '/auth/bootstrap-status', '/.netlify/functions/api/auth/bootstrap-status']) {
+    const res = (await handler(makeNetlifyEvent(testPath), {})) as {
+      statusCode: number;
+      body: string;
+    };
+    assert.equal(res.statusCode, 200, `Expected 200 for ${testPath}`);
+    const parsed = JSON.parse(res.body);
+    assert.equal(typeof parsed.bootstrapRequired, 'boolean');
+    assert.equal(typeof parsed.superAdminEmail, 'string');
+  }
+});
+
+test('Netlify Function handler routes stripped POST /auth/login without 404', async () => {
+  const res = (await handler(
+    {
+      ...makeNetlifyEvent('/auth/login', 'POST', { 'content-type': 'application/json' }),
+      body: JSON.stringify({ identifier: 'susenlatu971@gmail.com', password: 'wrongpassword' }),
+    },
+    {}
+  )) as { statusCode: number; body: string };
+
+  assert.notEqual(res.statusCode, 404);
   const parsed = JSON.parse(res.body);
-  assert.equal(typeof parsed.bootstrapRequired, 'boolean');
-  assert.equal(typeof parsed.superAdminEmail, 'string');
+  assert.equal(typeof parsed.error, 'string');
 });
 
 test('Stateless HMAC-SHA256 session tokens verify validly, reject tampering, and authorize /api/auth/me', async () => {

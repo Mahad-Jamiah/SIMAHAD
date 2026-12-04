@@ -3134,6 +3134,10 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
   return app;
 }
 
