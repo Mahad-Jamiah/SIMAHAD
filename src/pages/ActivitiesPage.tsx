@@ -1,0 +1,377 @@
+import React, { useState } from 'react';
+import { CalendarDays, Plus, Tag } from 'lucide-react';
+import { useSimahad } from '../context/SimahadContext';
+import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+
+export default function ActivitiesPage() {
+  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
+  const [viewMode, setViewMode] = useState<'HARIAN' | 'MINGGUAN' | 'BULANAN'>('HARIAN');
+  const [catFilter, setCatFilter] = useState('ALL');
+  const [addOpen, setAddOpen] = useState(false);
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const [form, setForm] = useState({
+    title: '',
+    categoryId: 'cat_tahsin',
+    description: '',
+    date: today,
+    startTime: '18:30',
+    endTime: '20:00',
+    location: 'Masjid Baitul Hikmah UIN Kendari',
+    targetScope: 'SEMUA',
+    mandatory: true,
+    recurrence: 'TUNGGAL',
+    attendanceMethod: 'QR_DINAMIS',
+  });
+
+  if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
+
+  const canCreate = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user.role);
+  const canAddCategory = ['SUPER_ADMIN', 'ADMIN_OPERATOR'].includes(user.role);
+
+  const filteredActivities = dataset.activities.filter((a) => {
+    if (catFilter !== 'ALL' && a.categoryId !== catFilter) return false;
+    if (viewMode === 'HARIAN') {
+      return a.recurrence === 'HARIAN' || a.date === today;
+    }
+    if (viewMode === 'MINGGUAN') {
+      if (a.recurrence === 'HARIAN' || a.recurrence === 'MINGGUAN') return true;
+      const diffDays = Math.abs(
+        (new Date(a.date).getTime() - new Date(today).getTime()) / (1000 * 60 * 60 * 24)
+      );
+      return Number.isFinite(diffDays) && diffDays <= 7;
+    }
+    return true;
+  });
+
+  async function handleStatusChange(id: string, status: 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN') {
+    try {
+      await apiFetch(`/api/activities/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await refreshState();
+      pushToast('success', `Status kegiatan diperbarui menjadi ${status}.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memperbarui status kegiatan.');
+    }
+  }
+
+  async function handleCreateActivity(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(form) });
+      await refreshState();
+      setAddOpen(false);
+      setForm({ ...form, title: '', description: '' });
+      pushToast('success', 'Jadwal kegiatan pembinaan berhasil ditambahkan.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menambah kegiatan.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateCategory(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/activity-categories', {
+        method: 'POST',
+        body: JSON.stringify({ name: newCatName, mandatoryDefault: true }),
+      });
+      await refreshState();
+      setNewCatName('');
+      setCatModalOpen(false);
+      pushToast('success', 'Kategori kegiatan baru ditambahkan tanpa perubahan source code.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menambah kategori.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-[#093F69]">Jadwal &amp; Program Pembinaan</h1>
+          <p className="text-xs text-[#64748B]">
+            Pengelolaan seluruh kegiatan nonakademik, keagamaan, bahasa, dan keasramaan UPT. Ma’had Al-Jami’ah.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {canAddCategory && (
+            <button
+              type="button"
+              onClick={() => setCatModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1E293B] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Tag className="w-3.5 h-3.5" />
+              Tambah Kategori
+            </button>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Jadwalkan Kegiatan
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Calendar View Toggle + Category Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+          {(['HARIAN', 'MINGGUAN', 'BULANAN'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setViewMode(m)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                viewMode === m ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
+              }`}
+            >
+              Tampilan {m.charAt(0) + m.slice(1).toLowerCase()}
+            </button>
+          ))}
+        </div>
+
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          aria-label="Filter kategori kegiatan"
+          className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="ALL">Semua Kategori ({dataset.activityCategories.length})</option>
+          {dataset.activityCategories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Activity Cards Grid */}
+      {filteredActivities.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+          <CalendarDays className="w-7 h-7 text-slate-400 mx-auto" />
+          <p className="text-sm font-semibold text-[#1E293B]">Belum ada jadwal kegiatan pada filter ini</p>
+          <p className="text-xs text-[#64748B]">
+            Ubah tampilan ke Mingguan/Bulanan atau jadwalkan kegiatan pembinaan baru.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredActivities.map((act) => {
+            const cat = dataset.activityCategories.find((c) => c.id === act.categoryId);
+            return (
+              <div key={act.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs text-[#64748B]">
+                      {cat?.name || 'Kegiatan'} · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence}
+                    </p>
+                    <h2 className="text-base font-semibold text-[#1E293B]">{act.title}</h2>
+                  </div>
+                  <StatusText status={act.status} />
+                </div>
+                <p className="text-xs text-[#64748B] leading-relaxed">{act.description}</p>
+                <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs text-[#64748B] tabular-nums">
+                  <p className="flex items-center gap-1.5">
+                    <CalendarDays className="w-3.5 h-3.5 text-[#0075BA]" />
+                    {act.date} · {act.startTime}–{act.endTime} WITA
+                  </p>
+                  <p className="truncate text-right">{act.location}</p>
+                  <p className="truncate">PJ: {act.picName}</p>
+                  <p className="text-right">Metode: {act.attendanceMethod === 'QR_DINAMIS' ? 'QR Code Dinamis' : 'Manual'}</p>
+                </div>
+                {canCreate && act.status !== 'SELESAI' && act.status !== 'DIBATALKAN' && (
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1.5">
+                    {act.status === 'TERJADWAL' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleStatusChange(act.id, 'BERLANGSUNG')}
+                        className="px-2.5 py-1 text-[11px] font-semibold text-[#005F99] border border-[#005F99]/30 rounded-md hover:bg-sky-50"
+                      >
+                        Mulai Kegiatan
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleStatusChange(act.id, 'SELESAI')}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1A9343] rounded-md hover:bg-emerald-700"
+                    >
+                      Tandai Selesai
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleStatusChange(act.id, 'DIBATALKAN')}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50"
+                    >
+                      Batalkan
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add Activity Modal */}
+      <Modal open={addOpen} title="Jadwalkan Kegiatan Pembinaan" onClose={() => setAddOpen(false)}>
+        <form onSubmit={handleCreateActivity} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-medium mb-1">Nama Kegiatan</label>
+            <input
+              type="text"
+              required
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="Contoh: Kajian Fiqih Ibadah"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium mb-1">Kategori</label>
+              <select
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                {dataset.activityCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Tanggal</label>
+              <input
+                type="date"
+                required
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Jam Mulai (WITA)</label>
+              <input
+                type="time"
+                required
+                value={form.startTime}
+                onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Jam Selesai (WITA)</label>
+              <input
+                type="time"
+                required
+                value={form.endTime}
+                onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Pola Pelaksanaan</label>
+              <select
+                value={form.recurrence}
+                onChange={(e) => setForm({ ...form, recurrence: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="TUNGGAL">Kegiatan Tunggal</option>
+                <option value="HARIAN">Berulang Harian</option>
+                <option value="MINGGUAN">Berulang Mingguan</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Lokasi</label>
+              <input
+                type="text"
+                required
+                value={form.location}
+                onChange={(e) => setForm({ ...form, location: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Deskripsi Kegiatan</label>
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <label className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={form.mandatory}
+              onChange={(e) => setForm({ ...form, mandatory: e.target.checked })}
+            />
+            <span>Kegiatan Wajib (memengaruhi rekap kehadiran)</span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setAddOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+            >
+              Simpan Jadwal
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add Category Modal */}
+      <Modal
+        open={catModalOpen}
+        title="Tambah Kategori Kegiatan Dinamis"
+        subtitle="Kategori baru langsung tersedia pada penjadwalan tanpa perubahan source code."
+        onClose={() => setCatModalOpen(false)}
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleCreateCategory} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-medium mb-1">Nama Kategori</label>
+            <input
+              type="text"
+              required
+              minLength={3}
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="Contoh: Pelatihan Khitabah"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCatModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button type="submit" disabled={submitting} className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
+              Simpan Kategori
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

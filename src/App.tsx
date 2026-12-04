@@ -1,0 +1,138 @@
+import React from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SimahadProvider, useSimahad } from './context/SimahadContext';
+import { ToastStack } from './components/UiPrimitives';
+import AppShell from './components/AppShell';
+import LandingPage from './pages/LandingPage';
+import LoginPage from './pages/LoginPage';
+import DashboardPage from './pages/DashboardPage';
+import StudentsPage from './pages/StudentsPage';
+import DormitoryPage from './pages/DormitoryPage';
+import ActivitiesPage from './pages/ActivitiesPage';
+import QrAttendancePage from './pages/QrAttendancePage';
+import PermissionsPage from './pages/PermissionsPage';
+import DisciplinePage from './pages/DisciplinePage';
+import JournalsPage from './pages/JournalsPage';
+import EvaluationsPage from './pages/EvaluationsPage';
+import LettersPage from './pages/LettersPage';
+import AnnouncementsPage from './pages/AnnouncementsPage';
+import ProfilePage from './pages/ProfilePage';
+import { AuditLogsPage, ReportsPage, SettingsPage } from './pages/ReportsAuditSettingsPage';
+import type { SystemRole } from './types/simahad';
+
+function ProtectedRoute({
+  children,
+  allowedRoles,
+}: {
+  children: React.ReactNode;
+  allowedRoles?: SystemRole[];
+}) {
+  const { user } = useSimahad();
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/app" replace />;
+  }
+  return <>{children}</>;
+}
+
+function SimahadRouter() {
+  const { toasts, dismissToast } = useSimahad();
+  return (
+    <>
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/app"
+          element={
+            <ProtectedRoute>
+              <AppShell />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<DashboardPage />} />
+          <Route
+            path="mahasantri"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR']}>
+                <StudentsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="asrama"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR']}>
+                <DormitoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="kegiatan" element={<ActivitiesPage />} />
+          <Route path="presensi" element={<QrAttendancePage />} />
+          <Route path="perizinan" element={<PermissionsPage />} />
+          <Route path="kedisiplinan" element={<DisciplinePage />} />
+          <Route
+            path="jurnal"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR']}>
+                <JournalsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="evaluasi" element={<EvaluationsPage />} />
+          <Route
+            path="persuratan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI']}>
+                <LettersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="pengumuman" element={<AnnouncementsPage />} />
+          <Route path="profil" element={<ProfilePage />} />
+          <Route
+            path="laporan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH']}>
+                <ReportsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN']}>
+                <AuditLogsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="pengaturan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR']}>
+                <SettingsPage />
+              </ProtectedRoute>
+            }
+          />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <BrowserRouter>
+        <SimahadProvider>
+          <SimahadRouter />
+        </SimahadProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
+  );
+}

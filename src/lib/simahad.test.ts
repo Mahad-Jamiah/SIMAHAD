@@ -1,0 +1,457 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateWeightedEvaluation,
+  canEditEvaluationRecord,
+  canOpenQrSessionForFloor,
+  canUserAccessStudent,
+  formatDateWita,
+  getOccupancyStatus,
+  reconcileUnmarkedStudentStatus,
+  validateIndicatorWeights,
+  validateRoomPlacement,
+  validateStudentImportRows,
+} from './domainLogic';
+import {
+  generateDynamicQrToken,
+  QR_ROTATION_TTL_MS,
+  validateQrAttendanceScan,
+} from './qrTokenEngine';
+import type {
+  AttendanceSession,
+  Dormitory,
+  EvaluationIndicator,
+  PermissionRequest,
+  Room,
+  Student,
+  UserAccount,
+} from '../types/simahad';
+
+const TEST_SECRET = 'simahad-unit-test-hmac-secret-key';
+
+const sampleStudentFloor1: Student = {
+  id: 'stu_001',
+  userId: 'usr_stu_001',
+  nim: '20250101001',
+  fullName: 'Ahmad Fauzan',
+  gender: 'PUTRA',
+  birthPlaceDate: 'Kendari, 12 Mei 2006',
+  facultyId: 'fac_ftik',
+  studyProgramId: 'prodi_pai',
+  cohort: '2025',
+  phone: '081200000001',
+  email: 'ahmad.fauzan@simahad.test',
+  kipStatus: 'AKTIF_KIP',
+  entryYear: '2025',
+  coachingPeriod: '2025/2026 Ganjil',
+  coachingStatus: 'AKTIF',
+  dormitoryId: 'dorm_putra',
+  floorId: 'floor_putra_1',
+  roomId: 'room_p101',
+  mentorId: 'usr_pengasuh_1',
+  floorLeaderId: 'usr_mudabbir_1',
+  coachingGroupId: 'grp_1',
+  address: 'Kendari',
+  emergencyContact: '081200009999',
+  guardianContact: '081200008888',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+const sampleStudentFloor2: Student = {
+  ...sampleStudentFloor1,
+  id: 'stu_025',
+  userId: 'usr_stu_025',
+  nim: '20250101025',
+  fullName: 'Muhammad Iqbal',
+  floorId: 'floor_putra_2',
+  roomId: 'room_p201',
+  floorLeaderId: 'usr_mudabbir_2',
+};
+
+test('WITA date formatting returns DD MMMM YYYY in Bahasa Indonesia', () => {
+  assert.equal(formatDateWita('2026-08-17T02:00:00.000Z'), '17 Agustus 2026');
+});
+
+test('Room placement enforces capacity limit and gender category matching', () => {
+  const dormPutra: Dormitory = {
+    id: 'dorm_putra',
+    code: 'MP-01',
+    name: 'Ma’had Putra',
+    category: 'PUTRA',
+    status: 'AKTIF',
+    addressNote: 'Blok Putra',
+    imageUrl: '',
+  };
+  const dormPutri: Dormitory = {
+    id: 'dorm_putri',
+    code: 'MI-02',
+    name: 'Ma’had Putri',
+    category: 'PUTRI',
+    status: 'AKTIF',
+    addressNote: 'Blok Putri',
+    imageUrl: '',
+  };
+  const fullRoom: Room = {
+    id: 'room_p102',
+    dormitoryId: 'dorm_putra',
+    floorId: 'floor_putra_1',
+    roomNumber: '102',
+    capacity: 5,
+    occupiedCount: 5,
+    status: 'AKTIF',
+    inventorySummary: '5 Kasur',
+  };
+  const openPutriRoom: Room = {
+    id: 'room_i101',
+    dormitoryId: 'dorm_putri',
+    floorId: 'floor_putri_1',
+    roomNumber: '101',
+    capacity: 5,
+    occupiedCount: 3,
+    status: 'AKTIF',
+    inventorySummary: '5 Kasur',
+  };
+  const openPutraRoom: Room = {
+    id: 'room_p103',
+    dormitoryId: 'dorm_putra',
+    floorId: 'floor_putra_1',
+    roomNumber: '103',
+    capacity: 5,
+    occupiedCount: 4,
+    status: 'AKTIF',
+    inventorySummary: '5 Kasur',
+  };
+
+  assert.equal(validateRoomPlacement(sampleStudentFloor1, fullRoom, dormPutra).valid, false);
+  assert.equal(validateRoomPlacement(sampleStudentFloor1, openPutriRoom, dormPutri).valid, false);
+  assert.equal(validateRoomPlacement(sampleStudentFloor1, openPutraRoom, dormPutra).valid, true);
+  assert.equal(getOccupancyStatus(fullRoom).code, 'PENUH');
+  assert.equal(getOccupancyStatus(openPutraRoom).code, 'HAMPIR_PENUH');
+});
+
+test('RBAC scope isolation prevents Mudabbir and Mahasantri from accessing out-of-scope students', () => {
+  const mudabbirL1: UserAccount = {
+    id: 'usr_mudabbir_1',
+    uid: 'usr_mudabbir_1',
+    email: 'mudabbir1@simahad.test',
+    fullName: 'Mudabbir Lantai 1',
+    gender: 'PUTRA',
+    phone: '0812',
+    role: 'MUDABBIR',
+    roleLabel: 'Mudabbir',
+    status: 'ACTIVE',
+    scopeDormitoryId: 'dorm_putra',
+    scopeFloorId: 'floor_putra_1',
+    createdAt: '',
+    updatedAt: '',
+  };
+  const studentAccount: UserAccount = {
+    ...mudabbirL1,
+    id: 'usr_stu_001',
+    uid: 'usr_stu_001',
+    role: 'MAHASANTRI',
+    roleLabel: 'Mahasantri',
+    studentId: 'stu_001',
+  };
+
+  assert.equal(canUserAccessStudent(mudabbirL1, sampleStudentFloor1), true);
+  assert.equal(canUserAccessStudent(mudabbirL1, sampleStudentFloor2), false);
+  assert.equal(canUserAccessStudent(studentAccount, sampleStudentFloor1), true);
+  assert.equal(canUserAccessStudent(studentAccount, sampleStudentFloor2), false);
+});
+
+test('Dynamic QR token contains zero PII, expires after 20 min, rejects superseded, cross-floor, and duplicate scans', () => {
+  const baseMs = Date.parse('2026-12-02T10:00:00.000Z');
+  const sessionClosesMs = baseMs + 60 * 60 * 1000;
+
+  const t1 = generateDynamicQrToken({
+    sessionId: 'sess_1',
+    activityId: 'act_1',
+    scopeFloorId: 'floor_putra_1',
+    sessionClosesAtMs: sessionClosesMs,
+    nowMs: baseMs,
+    secret: TEST_SECRET,
+  });
+
+  // Zero PII check: NIM must never appear in token
+  assert.equal(t1.token.includes(sampleStudentFloor1.nim), false);
+  assert.equal(Date.parse(t1.expiresAt) - baseMs, QR_ROTATION_TTL_MS);
+
+  const session: AttendanceSession = {
+    id: 'sess_1',
+    activityId: 'act_1',
+    activityTitle: 'Tahsin Al-Qur’an',
+    scopeDormitoryId: 'dorm_putra',
+    scopeFloorId: 'floor_putra_1',
+    scopeFloorName: 'Lantai 1 Putra',
+    openedBy: 'usr_mudabbir_1',
+    openedByName: 'Mudabbir L1',
+    openedAt: new Date(baseMs).toISOString(),
+    closesAt: new Date(sessionClosesMs).toISOString(),
+    status: 'OPEN',
+    activeTokenId: t1.tokenId,
+    activeToken: t1.token,
+    tokenIssuedAt: t1.issuedAt,
+    tokenExpiresAt: t1.expiresAt,
+    rotationCount: 0,
+  };
+
+  // 1. Valid scan on-time -> HADIR
+  const validScan = validateQrAttendanceScan({
+    rawToken: t1.token,
+    student: sampleStudentFloor1,
+    session,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 5 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(validScan.ok, true);
+  assert.equal(validScan.status, 'HADIR');
+
+  // 2. Cross-floor scan -> REJECTED (SCOPE_MISMATCH)
+  const crossFloor = validateQrAttendanceScan({
+    rawToken: t1.token,
+    student: sampleStudentFloor2,
+    session,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 5 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(crossFloor.ok, false);
+  assert.equal(crossFloor.code, 'SCOPE_MISMATCH');
+
+  // 3. Duplicate attendance -> REJECTED (DUPLICATE_ATTENDANCE)
+  const dup = validateQrAttendanceScan({
+    rawToken: t1.token,
+    student: sampleStudentFloor1,
+    session,
+    existingAttendances: [
+      {
+        id: 'att_1',
+        sessionId: 'sess_1',
+        activityId: 'act_1',
+        studentId: 'stu_001',
+        userId: 'usr_stu_001',
+        studentName: 'Ahmad Fauzan',
+        nim: '20250101001',
+        floorId: 'floor_putra_1',
+        status: 'HADIR',
+        method: 'QR_DINAMIS',
+        recordedAt: new Date(baseMs + 5 * 60 * 1000).toISOString(),
+        recordedBy: 'usr_stu_001',
+      },
+    ],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 6 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.code, 'DUPLICATE_ATTENDANCE');
+
+  // 4. Expired token (>20 min) -> REJECTED (TOKEN_EXPIRED)
+  const expired = validateQrAttendanceScan({
+    rawToken: t1.token,
+    student: sampleStudentFloor1,
+    session,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + QR_ROTATION_TTL_MS + 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(expired.ok, false);
+  assert.equal(expired.code, 'TOKEN_EXPIRED');
+
+  // 5. Rotated / superseded token -> REJECTED (TOKEN_SUPERSEDED)
+  const t2 = generateDynamicQrToken({
+    sessionId: 'sess_1',
+    activityId: 'act_1',
+    scopeFloorId: 'floor_putra_1',
+    sessionClosesAtMs: sessionClosesMs,
+    nowMs: baseMs + 10 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  const rotatedSession: AttendanceSession = {
+    ...session,
+    activeTokenId: t2.tokenId,
+    activeToken: t2.token,
+  };
+  const oldTokenScan = validateQrAttendanceScan({
+    rawToken: t1.token,
+    student: sampleStudentFloor1,
+    session: rotatedSession,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 11 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(oldTokenScan.ok, false);
+  assert.equal(oldTokenScan.code, 'TOKEN_SUPERSEDED');
+});
+
+test('Evaluation weights enforce 100%, distinguish null from 0, and lock finalized records', () => {
+  const indicators: EvaluationIndicator[] = [
+    { id: 'ind_1', name: 'Kehadiran', weight: 40, description: '', active: true },
+    { id: 'ind_2', name: 'Kedisiplinan', weight: 30, description: '', active: true },
+    { id: 'ind_3', name: 'Tahsin', weight: 30, description: '', active: true },
+  ];
+  assert.equal(validateIndicatorWeights(indicators).valid, true);
+  assert.equal(validateIndicatorWeights(indicators.slice(0, 2)).valid, false);
+
+  const unassessed = calculateWeightedEvaluation(indicators, { ind_1: null, ind_2: null, ind_3: null });
+  assert.equal(unassessed.finalScore, null);
+  assert.equal(unassessed.predicate, 'Belum Dinilai');
+
+  const zeroScore = calculateWeightedEvaluation(indicators, { ind_1: 0, ind_2: 0, ind_3: 0 });
+  assert.equal(zeroScore.finalScore, 0);
+
+  assert.equal(canEditEvaluationRecord('PENGASUH', 'DRAFT'), true);
+  assert.equal(canEditEvaluationRecord('PENGASUH', 'FINAL'), false);
+  assert.equal(canEditEvaluationRecord('SUPER_ADMIN', 'FINAL'), true);
+});
+
+test('Session reconciliation grants IZIN only for approved permissions and ALPA for unapproved', () => {
+  const pendingPerm: PermissionRequest = {
+    id: 'perm_1',
+    code: 'IZN-001',
+    studentId: 'stu_001',
+    userId: 'usr_stu_001',
+    studentName: 'Ahmad Fauzan',
+    nim: '20250101001',
+    dormitoryId: 'dorm_putra',
+    floorId: 'floor_putra_1',
+    type: 'Izin Keluar Asrama',
+    reason: 'Keperluan akademik',
+    destination: 'Perpustakaan',
+    contactDuringLeave: '0812',
+    startTime: '2026-12-02T08:00:00.000Z',
+    endTime: '2026-12-02T18:00:00.000Z',
+    affectedActivityIds: ['act_1'],
+    status: 'MENUNGGU_PERSETUJUAN',
+    requiresLeaderApproval: false,
+    history: [],
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const unapprovedResult = reconcileUnmarkedStudentStatus('stu_001', 'act_1', '2026-12-02', [], [pendingPerm]);
+  assert.equal(unapprovedResult.reconciledStatus, 'ALPA');
+
+  const approvedResult = reconcileUnmarkedStudentStatus(
+    'stu_001',
+    'act_1',
+    '2026-12-02',
+    [],
+    [{ ...pendingPerm, status: 'DISETUJUI' }]
+  );
+  assert.equal(approvedResult.reconciledStatus, 'IZIN');
+});
+
+test('Bulk import validation catches duplicate NIMs and invalid gender values', () => {
+  const existing = new Set(['20250101001']);
+  const result = validateStudentImportRows(
+    [
+      { nim: '20250101001', fullName: 'Duplikat DB', gender: 'PUTRA', facultyCode: 'FTIK', studyProgramName: 'PAI', cohort: '2025' },
+      { nim: '20250101999', fullName: 'Valid Baru', gender: 'PUTRI', facultyCode: 'FEBI', studyProgramName: 'PBS', cohort: '2025' },
+      { nim: '20250101999', fullName: 'Duplikat Batch', gender: 'PUTRI', facultyCode: 'FEBI', studyProgramName: 'PBS', cohort: '2025' },
+      { nim: '20250101998', fullName: 'Salah Gender', gender: 'UNKNOWN', facultyCode: 'FUAD', studyProgramName: 'IAT', cohort: '2025' },
+    ],
+    existing
+  );
+
+  assert.equal(result.validRows.length, 1);
+  assert.equal(result.errors.length, 3);
+});
+
+test('QR Presensi RBAC restricts Pimpinan/Admin, locks Mudabbir to own floor, and grants Pengasuh/Musyrif global scope', () => {
+  const baseUser: UserAccount = {
+    id: 'usr_test',
+    uid: 'usr_test',
+    email: 'test@simahad.test',
+    fullName: 'Penguji',
+    gender: 'PUTRA',
+    phone: '0812',
+    role: 'MUDABBIR',
+    roleLabel: 'Mudabbir',
+    status: 'ACTIVE',
+    scopeDormitoryId: 'dorm_putra',
+    scopeFloorId: 'floor_putra_1',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  // Mudabbir: ONLY own floor, NEVER other floor or ALL
+  assert.equal(canOpenQrSessionForFloor(baseUser, 'floor_putra_1', 'dorm_putra'), true);
+  assert.equal(canOpenQrSessionForFloor(baseUser, 'floor_putra_2', 'dorm_putra'), false);
+  assert.equal(canOpenQrSessionForFloor(baseUser, 'ALL', 'ALL'), false);
+
+  // Pengasuh / Musyrif / Musyrifah: ALL mahasantri and any floor
+  const pengasuh: UserAccount = { ...baseUser, role: 'PENGASUH', roleLabel: 'Musyrif' };
+  assert.equal(canOpenQrSessionForFloor(pengasuh, 'ALL', 'ALL'), true);
+  assert.equal(canOpenQrSessionForFloor(pengasuh, 'floor_putri_2', 'dorm_putri'), true);
+
+  // Pimpinan, Super Admin, Mahasantri: NOT permitted to open QR sessions
+  assert.equal(canOpenQrSessionForFloor({ ...baseUser, role: 'PIMPINAN' }, 'ALL', 'ALL'), false);
+  assert.equal(canOpenQrSessionForFloor({ ...baseUser, role: 'SUPER_ADMIN' }, 'floor_putra_1', 'dorm_putra'), false);
+  assert.equal(canOpenQrSessionForFloor({ ...baseUser, role: 'MAHASANTRI' }, 'floor_putra_1', 'dorm_putra'), false);
+
+  // Validate Pengasuh global QR token accepts Mahasantri from ANY floor/dormitory
+  const baseMs = Date.parse('2026-12-03T10:00:00.000Z');
+  const closesMs = baseMs + 60 * 60 * 1000;
+  const globalToken = generateDynamicQrToken({
+    sessionId: 'sess_global',
+    activityId: 'act_global',
+    scopeFloorId: 'ALL',
+    sessionClosesAtMs: closesMs,
+    nowMs: baseMs,
+    secret: TEST_SECRET,
+  });
+  const globalSession: AttendanceSession = {
+    id: 'sess_global',
+    activityId: 'act_global',
+    activityTitle: 'Kajian Umum Ma’had',
+    scopeDormitoryId: 'ALL',
+    scopeFloorId: 'ALL',
+    scopeFloorName: 'Seluruh Mahasantri (Ma’had Putra & Ma’had Putri)',
+    openedBy: 'usr_pengasuh_1',
+    openedByName: 'Ust. Abdul Karim',
+    openedAt: new Date(baseMs).toISOString(),
+    closesAt: new Date(closesMs).toISOString(),
+    status: 'OPEN',
+    activeTokenId: globalToken.tokenId,
+    activeToken: globalToken.token,
+    tokenIssuedAt: globalToken.issuedAt,
+    tokenExpiresAt: globalToken.expiresAt,
+    rotationCount: 0,
+  };
+
+  const scanFloor1 = validateQrAttendanceScan({
+    rawToken: globalToken.token,
+    student: sampleStudentFloor1,
+    session: globalSession,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 3 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  const scanFloor2 = validateQrAttendanceScan({
+    rawToken: globalToken.token,
+    student: sampleStudentFloor2,
+    session: globalSession,
+    existingAttendances: [],
+    activityStartIso: new Date(baseMs).toISOString(),
+    lateThresholdMinutes: 15,
+    nowMs: baseMs + 4 * 60 * 1000,
+    secret: TEST_SECRET,
+  });
+  assert.equal(scanFloor1.ok, true);
+  assert.equal(scanFloor2.ok, true);
+});

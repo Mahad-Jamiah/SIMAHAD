@@ -1,0 +1,603 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1 / Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVES & RBAC HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'susenlatu971@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return userDocExists() ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role : '';
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isEmailVerified() && userDocExists() && currentUserRole() in ['SUPER_ADMIN', 'ADMIN_OPERATOR']
+      );
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isEmailVerified() && userDocExists() && currentUserRole() == 'SUPER_ADMIN'
+      );
+    }
+
+    function isStaff() {
+      return isAdmin() || (
+        isEmailVerified() && userDocExists() && currentUserRole() in ['PIMPINAN', 'PENGASUH', 'MUDABBIR']
+      );
+    }
+
+    function isPimpinanOrPengasuh() {
+      return isAdmin() || (
+        isEmailVerified() && userDocExists() && currentUserRole() in ['PIMPINAN', 'PENGASUH']
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'role', 'roleLabel', 'status', 'scopeDormitoryId', 'scopeFloorId', 'studentId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidStr(data.fullName, 2, 150)
+        && data.role in ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']
+        && data.status in ['ACTIVE', 'INACTIVE', 'SUSPENDED']
+        && (!('roleLabel' in data) || isValidStr(data.roleLabel, 0, 80))
+        && (!('scopeDormitoryId' in data) || isValidStr(data.scopeDormitoryId, 0, 128))
+        && (!('scopeFloorId' in data) || isValidStr(data.scopeFloorId, 0, 128))
+        && (!('studentId' in data) || isValidStr(data.studentId, 0, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'nim', 'updatedAt'])
+        && data.uid == userId
+        && isValidStr(data.email, 3, 200)
+        && (!('phone' in data) || isValidStr(data.phone, 0, 30))
+        && (!('nim' in data) || isValidStr(data.nim, 0, 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitutionSetting(data) {
+      return data.keys().hasAll(['appName', 'fullName', 'unitName', 'parentInstitution', 'updatedAt'])
+        && data.keys().hasOnly(['appName', 'fullName', 'unitName', 'parentInstitution', 'tagline', 'leaderName', 'leaderTitle', 'address', 'phone', 'email', 'logoDataUrl', 'heroBannerDataUrl', 'activeCoachingYear', 'activePeriod', 'updatedAt'])
+        && isValidStr(data.appName, 2, 60)
+        && isValidStr(data.fullName, 2, 200)
+        && isValidStr(data.unitName, 2, 150)
+        && isValidStr(data.parentInstitution, 2, 150)
+        && (!('tagline' in data) || isValidStr(data.tagline, 0, 200))
+        && (!('leaderName' in data) || isValidStr(data.leaderName, 0, 150))
+        && (!('leaderTitle' in data) || isValidStr(data.leaderTitle, 0, 120))
+        && (!('address' in data) || isValidStr(data.address, 0, 300))
+        && (!('phone' in data) || isValidStr(data.phone, 0, 40))
+        && (!('email' in data) || isValidStr(data.email, 0, 150))
+        && (!('logoDataUrl' in data) || isValidStr(data.logoDataUrl, 0, 300000))
+        && (!('heroBannerDataUrl' in data) || isValidStr(data.heroBannerDataUrl, 0, 750000))
+        && (!('activeCoachingYear' in data) || isValidStr(data.activeCoachingYear, 0, 40))
+        && (!('activePeriod' in data) || isValidStr(data.activePeriod, 0, 60))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'nim', 'fullName', 'gender', 'facultyId', 'studyProgramId', 'coachingStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'nim', 'fullName', 'gender', 'facultyId', 'studyProgramId', 'cohort', 'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId', 'mentorId', 'floorLeaderId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.nim, 5, 30)
+        && data.nim.matches('^[0-9A-Za-z\\-]+$')
+        && isValidStr(data.fullName, 2, 150)
+        && data.gender in ['PUTRA', 'PUTRI']
+        && isValidStr(data.facultyId, 1, 128)
+        && isValidStr(data.studyProgramId, 1, 128)
+        && data.coachingStatus in ['AKTIF', 'NONAKTIF', 'SELESAI', 'CUTI', 'MENGUNDURKAN_DIRI']
+        && (!('userId' in data) || isValidStr(data.userId, 0, 128))
+        && (!('cohort' in data) || isValidStr(data.cohort, 0, 10))
+        && (!('kipStatus' in data) || data.kipStatus in ['AKTIF_KIP', 'NON_KIP', 'EVALUASI'])
+        && (!('dormitoryId' in data) || isValidStr(data.dormitoryId, 0, 128))
+        && (!('floorId' in data) || isValidStr(data.floorId, 0, 128))
+        && (!('roomId' in data) || isValidStr(data.roomId, 0, 128))
+        && (!('mentorId' in data) || isValidStr(data.mentorId, 0, 128))
+        && (!('floorLeaderId' in data) || isValidStr(data.floorLeaderId, 0, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDormitory(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'category', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'code', 'category', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.name, 2, 120)
+        && isValidStr(data.code, 1, 20)
+        && data.category in ['PUTRA', 'PUTRI']
+        && data.status in ['AKTIF', 'NONAKTIF']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['id', 'dormitoryId', 'floorId', 'roomNumber', 'capacity', 'occupiedCount', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'dormitoryId', 'floorId', 'roomNumber', 'capacity', 'occupiedCount', 'status', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.dormitoryId)
+        && isValidId(data.floorId)
+        && isValidStr(data.roomNumber, 1, 20)
+        && data.capacity is int && data.capacity >= 1 && data.capacity <= 20
+        && data.occupiedCount is int && data.occupiedCount >= 0 && data.occupiedCount <= data.capacity
+        && data.status in ['AKTIF', 'PERBAIKAN', 'NONAKTIF']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['id', 'title', 'categoryId', 'date', 'startTime', 'endTime', 'mandatory', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'categoryId', 'date', 'startTime', 'endTime', 'location', 'mandatory', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.title, 3, 180)
+        && isValidStr(data.categoryId, 1, 128)
+        && isValidStr(data.date, 8, 20)
+        && isValidStr(data.startTime, 4, 10)
+        && isValidStr(data.endTime, 4, 10)
+        && (!('location' in data) || isValidStr(data.location, 0, 150))
+        && data.mandatory is bool
+        && data.status in ['TERJADWAL', 'BERLANGSUNG', 'SELESAI', 'DIBATALKAN']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceSession(data) {
+      return data.keys().hasAll(['id', 'activityId', 'scopeFloorId', 'openedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'activityId', 'scopeDormitoryId', 'scopeFloorId', 'openedBy', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.activityId)
+        && isValidId(data.scopeFloorId)
+        && (!('scopeDormitoryId' in data) || isValidStr(data.scopeDormitoryId, 0, 128))
+        && isValidId(data.openedBy)
+        && data.status in ['OPEN', 'CLOSED', 'RECONCILED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll(['id', 'sessionId', 'activityId', 'studentId', 'userId', 'status', 'method', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sessionId', 'activityId', 'studentId', 'userId', 'floorId', 'status', 'method', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.sessionId)
+        && isValidId(data.activityId)
+        && isValidId(data.studentId)
+        && isValidId(data.userId)
+        && (!('floorId' in data) || isValidStr(data.floorId, 0, 128))
+        && data.status in ['HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'ALPA', 'BELUM_TERCATAT']
+        && data.method in ['QR_DINAMIS', 'MANUAL_OTORISASI', 'REKONSILIASI_IZIN', 'REKONSILIASI_ALPA']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermissionRequest(data) {
+      return data.keys().hasAll(['id', 'studentId', 'userId', 'type', 'reason', 'startTime', 'endTime', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'userId', 'floorId', 'type', 'reason', 'destination', 'startTime', 'endTime', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isValidId(data.userId)
+        && (!('floorId' in data) || isValidStr(data.floorId, 0, 128))
+        && isValidStr(data.type, 2, 80)
+        && isValidStr(data.reason, 5, 600)
+        && (!('destination' in data) || isValidStr(data.destination, 0, 200))
+        && isValidStr(data.startTime, 8, 40)
+        && isValidStr(data.endTime, 8, 40)
+        && data.status in ['DRAFT', 'DIAJUKAN', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PERSETUJUAN', 'PERLU_REVISI', 'DISETUJUI', 'DITOLAK', 'DIBATALKAN', 'SELESAI']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluationRecord(data) {
+      return data.keys().hasAll(['id', 'studentId', 'userId', 'periodId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'userId', 'periodId', 'status', 'finalScore', 'publicNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isValidId(data.userId)
+        && isValidId(data.periodId)
+        && data.status in ['DRAFT', 'TERVERIFIKASI', 'FINAL', 'DIPUBLIKASIKAN', 'ARSIP']
+        && (!('finalScore' in data) || (data.finalScore is number && data.finalScore >= 0 && data.finalScore <= 100))
+        && (!('publicNote' in data) || isValidStr(data.publicNote, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'content', 'targetAudience', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'content', 'targetAudience', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.title, 3, 200)
+        && isValidStr(data.content, 5, 3000)
+        && data.targetAudience in ['PUBLIK', 'SEMUA_PENGGUNA', 'MAHASANTRI', 'PUTRA', 'PUTRI', 'PENGASUH', 'MUDABBIR', 'PIMPINAN', 'LANTAI_TERTENTU']
+        && data.isPublic is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'userId', 'role', 'action', 'entity', 'summary', 'success', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'role', 'action', 'entity', 'summary', 'success', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidStr(data.role, 2, 40)
+        && isValidStr(data.action, 2, 100)
+        && isValidStr(data.entity, 2, 80)
+        && isValidStr(data.summary, 2, 500)
+        && data.success is bool
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // CONNECTION HEALTH CHECK (Read-only sentinel)
+    // =========================================================================
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // USERS & ISOLATED PRIVATE PII
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isBootstrappedSuperAdmin() && userId == request.auth.uid)
+        );
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isAdmin() && incoming().role != 'SUPER_ADMIN' && existing().role != 'SUPER_ADMIN' && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'roleLabel', 'status', 'scopeDormitoryId', 'scopeFloorId', 'updatedAt'])) ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(userId) && userId != request.auth.uid;
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
+        allow list: if false;
+        allow create, update: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && (request.auth.uid == userId || isAdmin());
+        allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // =========================================================================
+    // INSTITUTION SETTINGS (Public branding readable, Super Admin writable)
+    // =========================================================================
+    match /institutionSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow list: if false;
+      allow create, update: if isEmailVerified()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidInstitutionSetting(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // STUDENTS MASTER DATA
+    // =========================================================================
+    match /students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) && (
+        existing().userId == request.auth.uid || isStaff()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isBootstrappedSuperAdmin()
+      );
+      allow create: if isEmailVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nim', 'gender', 'facultyId', 'studyProgramId', 'cohort', 'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId', 'mentorId', 'floorLeaderId', 'userId', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // DORMITORIES & ROOMS
+    // =========================================================================
+    match /dormitories/{dormitoryId} {
+      allow get: if isSignedIn() && isValidId(dormitoryId);
+      allow list: if isSignedIn() && resource.data.status in ['AKTIF', 'NONAKTIF'];
+      allow create: if isEmailVerified()
+        && isValidId(dormitoryId)
+        && isValidDormitory(incoming())
+        && incoming().id == dormitoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(dormitoryId)
+        && isValidDormitory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'category', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && resource.data.status in ['AKTIF', 'PERBAIKAN', 'NONAKTIF'];
+      allow create: if isEmailVerified()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == roomId
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && exists(/databases/$(database)/documents/dormitories/$(incoming().dormitoryId));
+      allow update: if isEmailVerified()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == existing().id
+        && incoming().dormitoryId == existing().dormitoryId
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['roomNumber', 'capacity', 'occupiedCount', 'status', 'floorId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // ACTIVITIES & DYNAMIC QR ATTENDANCE
+    // =========================================================================
+    match /activities/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId);
+      allow list: if isSignedIn() && resource.data.status in ['TERJADWAL', 'BERLANGSUNG', 'SELESAI', 'DIBATALKAN'];
+      allow create: if isEmailVerified()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().id == activityId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isEmailVerified()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'date', 'startTime', 'endTime', 'location', 'mandatory', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /attendanceSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId);
+      allow list: if isSignedIn() && (resource.data.openedBy == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isEmailVerified()
+        && isValidId(sessionId)
+        && isValidAttendanceSession(incoming())
+        && incoming().id == sessionId
+        && incoming().openedBy == request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff()
+        && exists(/databases/$(database)/documents/activities/$(incoming().activityId));
+      allow update: if isEmailVerified()
+        && isValidId(sessionId)
+        && isValidAttendanceSession(incoming())
+        && incoming().id == existing().id
+        && incoming().activityId == existing().activityId
+        && incoming().openedBy == existing().openedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'RECONCILED'
+        && (isAdmin() || (isStaff() && existing().openedBy == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /attendances/{attendanceId} {
+      allow get: if isSignedIn() && isValidId(attendanceId) && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isEmailVerified()
+        && isValidId(attendanceId)
+        && isValidAttendanceRecord(incoming())
+        && incoming().id == attendanceId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/attendanceSessions/$(incoming().sessionId))
+        && (
+          isStaff() ||
+          (incoming().userId == request.auth.uid && incoming().method == 'QR_DINAMIS' && incoming().status in ['HADIR', 'TERLAMBAT'])
+        );
+      allow update: if isEmailVerified()
+        && isValidId(attendanceId)
+        && isValidAttendanceRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().sessionId == existing().sessionId
+        && incoming().studentId == existing().studentId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'method', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PERMISSION REQUESTS
+    // =========================================================================
+    match /permissionRequests/{permissionId} {
+      allow get: if isSignedIn() && isValidId(permissionId) && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isEmailVerified()
+        && isValidId(permissionId)
+        && isValidPermissionRequest(incoming())
+        && incoming().id == permissionId
+        && incoming().userId == request.auth.uid
+        && incoming().status in ['DRAFT', 'DIAJUKAN']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isEmailVerified()
+        && isValidId(permissionId)
+        && isValidPermissionRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid
+            && existing().status in ['DRAFT', 'DIAJUKAN', 'PERLU_REVISI']
+            && incoming().status in ['DIAJUKAN', 'DIBATALKAN']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'destination', 'startTime', 'endTime', 'status', 'updatedAt'])) ||
+          (isStaff()
+            && !(existing().status in ['SELESAI', 'DIBATALKAN'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // COACHING EVALUATIONS (LHPM) - TERMINAL LOCKING + PUBLISH VISIBILITY
+    // =========================================================================
+    match /evaluationRecords/{evaluationId} {
+      allow get: if isSignedIn() && isValidId(evaluationId) && (
+        isStaff() ||
+        (existing().userId == request.auth.uid && existing().status == 'DIPUBLIKASIKAN')
+      );
+      allow list: if isSignedIn() && (
+        (resource.data.userId == request.auth.uid && resource.data.status == 'DIPUBLIKASIKAN') ||
+        isBootstrappedSuperAdmin()
+      );
+      allow create: if isEmailVerified()
+        && isValidId(evaluationId)
+        && isValidEvaluationRecord(incoming())
+        && incoming().id == evaluationId
+        && incoming().status == 'DRAFT'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isPimpinanOrPengasuh();
+      allow update: if isEmailVerified()
+        && isValidId(evaluationId)
+        && isValidEvaluationRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().userId == existing().userId
+        && incoming().periodId == existing().periodId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'publicNote', 'updatedAt'])) ||
+          (isPimpinanOrPengasuh()
+            && !(existing().status in ['FINAL', 'DIPUBLIKASIKAN', 'ARSIP'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'publicNote', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // ANNOUNCEMENTS (Public vs Internal)
+    // =========================================================================
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (existing().isPublic == true || isSignedIn());
+      allow list: if resource.data.isPublic == true || isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == announcementId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isEmailVerified()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().createdBy == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'targetAudience', 'isPublic', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // =========================================================================
+    // AUDIT LOGS (Strictly Append-Only)
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

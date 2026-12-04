@@ -1,0 +1,2888 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed';
+import {
+  loadPersistedStore,
+  savePersistedStore,
+  verifyFirebaseIdToken,
+  type PasswordHashRecord,
+} from './server/store';
+import {
+  calculateWeightedEvaluation,
+  canEditEvaluationRecord,
+  canOpenQrSessionForFloor,
+  canUserAccessStudent,
+  reconcileUnmarkedStudentStatus,
+  sanitizePlainText,
+  validateIndicatorWeights,
+  validateRoomPlacement,
+  validateStudentImportRows,
+} from './src/lib/domainLogic';
+import {
+  generateDynamicQrToken,
+  QR_ROTATION_TTL_MS,
+  validateQrAttendanceScan,
+} from './src/lib/qrTokenEngine';
+import type {
+  AccountRegistrationRequest,
+  Activity,
+  Announcement,
+  AttendanceRecord,
+  AttendanceSession,
+  AuditLog,
+  CoachingJournal,
+  EvaluationStatus,
+  LetterRecord,
+  PasswordResetRequest,
+  PermissionRequest,
+  SimahadDataset,
+  Student,
+  SystemRole,
+  UserAccount,
+} from './src/types/simahad';
+
+const PORT = 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
+const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TOKEN_SECRET = process.env.SESSION_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
+const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'susenlatu971@gmail.com';
+const FIREBASE_PROJECT_ID = (() => {
+  if (process.env.FIREBASE_PROJECT_ID) return process.env.FIREBASE_PROJECT_ID;
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
+      if (cfg.projectId) return cfg.projectId;
+    }
+  } catch {
+    // fallback below
+  }
+  return 'spherical-aquifer-0c9s2';
+})();
+
+function hashPassword(password: string): PasswordHashRecord {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password: string, record: PasswordHashRecord): boolean {
+  const derived = crypto.scryptSync(password, record.salt, 64);
+  const stored = Buffer.from(record.hash, 'hex');
+  return derived.length === stored.length && crypto.timingSafeEqual(derived, stored);
+}
+
+// Hydrate durable server state from disk if available (falls back to synthetic demo seed on first boot)
+const initialPersisted = loadPersistedStore();
+
+// First-run Super Admin bootstrap state (zero hardcoded passwords)
+let adminPasscodeRecord: PasswordHashRecord | null =
+  initialPersisted?.adminPasscodeRecord ??
+  (process.env.SUPER_ADMIN_BOOTSTRAP_PASSCODE
+    ? hashPassword(process.env.SUPER_ADMIN_BOOTSTRAP_PASSCODE)
+    : null);
+const userPasswordRecords = new Map<string, PasswordHashRecord>(
+  Object.entries(initialPersisted?.userPasswordRecords ?? {})
+);
+const pendingRegistrationPasswords = new Map<string, PasswordHashRecord>(
+  Object.entries(initialPersisted?.pendingRegistrationPasswords ?? {})
+);
+
+// Active in-memory session tokens (revokable, 8-hour TTL)
+interface SessionEntry {
+  token: string;
+  userId: string;
+  authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
+  expiresAt: number;
+}
+const activeSessions = new Map<string, SessionEntry>();
+
+function issueSessionToken(userId: string, authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV'): string {
+  const raw = `${userId}.${crypto.randomBytes(24).toString('hex')}`;
+  const sig = crypto.createHmac('sha256', SESSION_TOKEN_SECRET).update(raw).digest('base64url');
+  const token = `${raw}.${sig}`;
+  activeSessions.set(token, {
+    token,
+    userId,
+    authMode,
+    expiresAt: Date.now() + 8 * 60 * 60 * 1000,
+  });
+  return token;
+}
+
+// Sliding-window rate limiter
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function rateLimit(keyPrefix: string, maxReq: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${keyPrefix}:${ip}`;
+    const now = Date.now();
+    const bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (bucket.count >= maxReq) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan. Silakan tunggu beberapa saat sebelum mencoba kembali.',
+      });
+      return;
+    }
+    bucket.count += 1;
+    next();
+  };
+}
+
+// Server dataset hydrated from persistent store (or deterministic demo seed on first run)
+let dataset: SimahadDataset = initialPersisted?.dataset ?? createSyntheticDemoDataset(QR_TOKEN_SECRET);
+
+function persistAllState(): void {
+  savePersistedStore({
+    dataset,
+    adminPasscodeRecord,
+    userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
+    pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
+  });
+}
+
+function appendAudit(actor: Pick<UserAccount, 'id' | 'fullName' | 'role'>, action: string, entity: string, summary: string, success = true): void {
+  const log: AuditLog = {
+    id: `aud_${crypto.randomBytes(6).toString('hex')}`,
+    userId: actor.id,
+    userName: actor.fullName,
+    role: actor.role,
+    action,
+    entity,
+    summary: sanitizePlainText(summary, 480),
+    success,
+    createdAt: new Date().toISOString(),
+  };
+  dataset.auditLogs.unshift(log);
+  if (dataset.auditLogs.length > 500) {
+    dataset.auditLogs.length = 500;
+  }
+}
+
+interface AuthenticatedRequest extends Request {
+  currentUser?: UserAccount;
+  sessionToken?: string;
+  authMode?: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Sesi autentikasi diperlukan. Silakan masuk terlebih dahulu.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const session = activeSessions.get(token);
+  if (!session || Date.now() > session.expiresAt) {
+    activeSessions.delete(token);
+    res.status(401).json({ error: 'Sesi Anda telah berakhir atau tidak valid. Silakan login kembali.' });
+    return;
+  }
+  const user = dataset.users.find((u) => u.id === session.userId);
+  if (!user || user.status !== 'ACTIVE') {
+    res.status(403).json({ error: 'Akun Anda tidak aktif atau telah dinonaktifkan oleh administrator.' });
+    return;
+  }
+  req.currentUser = user;
+  req.sessionToken = token;
+  req.authMode = session.authMode;
+  next();
+}
+
+function requireRoles(...roles: SystemRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.currentUser || !roles.includes(req.currentUser.role)) {
+      res.status(403).json({ error: 'Akses ditolak: peran Anda tidak memiliki kewenangan untuk aksi ini.' });
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * Filters full dataset strictly according to the caller's role and assigned scope.
+ * Never leaks other students' PII, confidential individual journals, unpublished evaluations, or admin audit logs.
+ */
+function buildScopedState(user: UserAccount): SimahadDataset {
+  const isGlobalViewer = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN';
+
+  const visibleStudents = dataset.students.filter((stu) => canUserAccessStudent(user, stu));
+  const visibleStudentIds = new Set(visibleStudents.map((s) => s.id));
+
+  const visibleAttendances = isGlobalViewer
+    ? dataset.attendances
+    : dataset.attendances.filter((a) => visibleStudentIds.has(a.studentId));
+
+  const visiblePermissions = isGlobalViewer
+    ? dataset.permissionRequests
+    : dataset.permissionRequests.filter((p) => visibleStudentIds.has(p.studentId));
+
+  const visibleViolations =
+    user.role === 'MAHASANTRI'
+      ? dataset.violationRecords.filter((v) => visibleStudentIds.has(v.studentId))
+      : isGlobalViewer
+        ? dataset.violationRecords
+        : dataset.violationRecords.filter((v) => visibleStudentIds.has(v.studentId));
+
+  const visibleAchievements = isGlobalViewer
+    ? dataset.achievements
+    : dataset.achievements.filter((a) => visibleStudentIds.has(a.studentId));
+
+  const visibleJournals = dataset.coachingJournals.filter((j) => {
+    if (user.role === 'MAHASANTRI') return false;
+    if (j.confidential) {
+      return (
+        user.role === 'SUPER_ADMIN' ||
+        user.role === 'PIMPINAN' ||
+        j.authorId === user.id ||
+        (user.role === 'PENGASUH' && dataset.floors.find((f) => f.id === j.floorId)?.dormitoryId === user.scopeDormitoryId)
+      );
+    }
+    if (isGlobalViewer) return true;
+    if (user.role === 'PENGASUH') {
+      return dataset.floors.find((f) => f.id === j.floorId)?.dormitoryId === user.scopeDormitoryId;
+    }
+    if (user.role === 'MUDABBIR') {
+      return j.floorId === user.scopeFloorId;
+    }
+    return false;
+  });
+
+  const visibleEvaluations = dataset.evaluationRecords.filter((ev) => {
+    if (user.role === 'MAHASANTRI') {
+      return ev.studentId === user.studentId && ev.status === 'DIPUBLIKASIKAN';
+    }
+    if (isGlobalViewer) return true;
+    return visibleStudentIds.has(ev.studentId);
+  });
+
+  const visibleSessions = dataset.attendanceSessions.filter((sess) => {
+    // Pimpinan tidak menggunakan fitur QR Presensi
+    if (user.role === 'PIMPINAN') return false;
+    if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PENGASUH') {
+      return true;
+    }
+    if (user.role === 'MUDABBIR') {
+      return sess.scopeFloorId === user.scopeFloorId;
+    }
+    // Mahasantri should NEVER receive active raw QR tokens from state payload
+    return false;
+  });
+
+  // For Mahasantri, expose only non-secret metadata of currently open sessions (their floor OR global Pengasuh sessions)
+  const studentOpenSessionMeta: AttendanceSession[] =
+    user.role === 'MAHASANTRI'
+      ? dataset.attendanceSessions
+          .filter((s) => s.status === 'OPEN' && (s.scopeFloorId === 'ALL' || s.scopeFloorId === user.scopeFloorId))
+          .map((s) => ({
+            ...s,
+            activeToken: '',
+            activeTokenId: '',
+          }))
+      : visibleSessions;
+
+  const visibleLetters =
+    user.role === 'MAHASANTRI'
+      ? dataset.letters.filter((l) => l.requesterId === user.id)
+      : dataset.letters;
+
+  const visibleUsers =
+    user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR'
+      ? dataset.users
+      : dataset.users
+          .filter((u) => u.id === user.id || u.role === 'PIMPINAN' || u.role === 'PENGASUH' || u.role === 'MUDABBIR')
+          .map((u) => ({
+            ...u,
+            phone: u.id === user.id ? u.phone : '',
+          }));
+
+  const visibleAuditLogs =
+    user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN'
+      ? dataset.auditLogs
+      : [];
+
+  const visibleNotifications = dataset.notifications.filter(
+    (n) => n.userId === 'ALL' || n.userId === user.id
+  );
+
+  const visibleAnnouncements = dataset.announcements.filter((a) => {
+    if (a.isPublic || a.targetAudience === 'SEMUA_PENGGUNA' || isGlobalViewer) return true;
+    if (a.targetAudience === 'MAHASANTRI' && user.role === 'MAHASANTRI') return true;
+    if (a.targetAudience === 'PUTRA' && user.gender === 'PUTRA') return true;
+    if (a.targetAudience === 'PUTRI' && user.gender === 'PUTRI') return true;
+    if (a.targetAudience === 'PENGASUH' && user.role === 'PENGASUH') return true;
+    if (a.targetAudience === 'MUDABBIR' && user.role === 'MUDABBIR') return true;
+    if (a.targetAudience === 'LANTAI_TERTENTU' && a.targetFloorId === user.scopeFloorId) return true;
+    return false;
+  });
+
+  return {
+    institution: dataset.institution,
+    users: visibleUsers,
+    faculties: dataset.faculties,
+    studyPrograms: dataset.studyPrograms,
+    dormitories: dataset.dormitories,
+    floors: dataset.floors,
+    rooms: dataset.rooms,
+    roomTransfers: isGlobalViewer
+      ? dataset.roomTransfers
+      : dataset.roomTransfers.filter((t) => visibleStudentIds.has(t.studentId)),
+    facilityReports: isGlobalViewer
+      ? dataset.facilityReports
+      : dataset.facilityReports.filter((r) => !user.scopeDormitoryId || r.dormitoryId === user.scopeDormitoryId),
+    students: visibleStudents,
+    activityCategories: dataset.activityCategories,
+    activities: dataset.activities,
+    attendanceSessions: studentOpenSessionMeta,
+    attendances: visibleAttendances,
+    attendanceCorrections:
+      user.role === 'MAHASANTRI'
+        ? dataset.attendanceCorrections.filter((c) => visibleStudentIds.has(c.studentId))
+        : dataset.attendanceCorrections,
+    permissionRequests: visiblePermissions,
+    disciplineRules: dataset.disciplineRules,
+    violationRecords: visibleViolations,
+    achievements: visibleAchievements,
+    coachingJournals: visibleJournals,
+    evaluationIndicators: dataset.evaluationIndicators,
+    evaluationRecords: visibleEvaluations,
+    letters: visibleLetters,
+    announcements: visibleAnnouncements,
+    notifications: visibleNotifications,
+    registrationRequests:
+      user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' ? dataset.registrationRequests : [],
+    passwordResetRequests:
+      user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' ? dataset.passwordResetRequests : [],
+    auditLogs: visibleAuditLogs,
+    demoSeeded: dataset.demoSeeded,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '2mb' }));
+
+  // Basic security headers compatible with AI Studio iframe
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Automatically flush mutated state to persistent disk store on successful API mutations
+  app.use('/api', (req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.path !== '/auth/logout') {
+      res.on('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 400) {
+          persistAllState();
+        }
+      });
+    }
+    next();
+  });
+
+  // =========================================================================
+  // PUBLIC ENDPOINTS (Zero PII, Zero Sensitive Statistics)
+  // =========================================================================
+  app.get('/api/public/overview', (_req, res) => {
+    res.json({
+      institution: dataset.institution,
+      publicAnnouncements: dataset.announcements.filter((a) => a.isPublic).slice(0, 6),
+      faculties: dataset.faculties,
+      studyPrograms: dataset.studyPrograms,
+      bootstrapRequired: adminPasscodeRecord === null,
+      demoSeeded: dataset.demoSeeded,
+      timezone: 'Asia/Makassar',
+    });
+  });
+
+  // =========================================================================
+  // AUTHENTICATION & FIRST-RUN SUPER ADMIN BOOTSTRAP
+  // =========================================================================
+  function getSimulationDirectory() {
+    if (IS_PROD || !dataset.demoSeeded) return [];
+    const putraStudent = dataset.students.find((s) => s.gender === 'PUTRA' && s.coachingStatus === 'AKTIF') || dataset.students[0];
+    const putriStudent = dataset.students.find((s) => s.gender === 'PUTRI' && s.coachingStatus === 'AKTIF');
+    const putraStudentUser = dataset.users.find((u) => u.studentId === putraStudent?.id);
+    const putriStudentUser = dataset.users.find((u) => u.studentId === putriStudent?.id);
+
+    const items = [
+      putraStudentUser
+        ? {
+            portal: 'MAHASANTRI',
+            userId: putraStudentUser.id,
+            role: 'MAHASANTRI',
+            label: 'Mahasantri Putra (KIP Kuliah)',
+            fullName: putraStudentUser.fullName,
+            scope: 'Ma’had Putra · Lantai 1 · Kamar P-101',
+            identifier: putraStudentUser.nim || putraStudentUser.email,
+          }
+        : null,
+      putriStudentUser
+        ? {
+            portal: 'MAHASANTRI',
+            userId: putriStudentUser.id,
+            role: 'MAHASANTRI',
+            label: 'Mahasantri Putri (KIP Kuliah)',
+            fullName: putriStudentUser.fullName,
+            scope: 'Ma’had Putri · Lantai 1 · Kamar I-101',
+            identifier: putriStudentUser.nim || putriStudentUser.email,
+          }
+        : null,
+      {
+        portal: 'MUDABBIR',
+        userId: 'usr_mudabbir_1',
+        role: 'MUDABBIR',
+        label: 'Mudabbir Lantai 1 Putra',
+        fullName: 'Muhammad Farhan Al-Azhar',
+        scope: 'Ma’had Putra · Lantai 1 Putra',
+        identifier: 'mudabbir.p1@simahad.uinkendari.test',
+      },
+      {
+        portal: 'MUDABBIR',
+        userId: 'usr_mudabbir_4',
+        role: 'MUDABBIR',
+        label: 'Mudabbirah Lantai 1 Putri',
+        fullName: 'Aisyah Khairunnisa',
+        scope: 'Ma’had Putri · Lantai 1 Putri',
+        identifier: 'mudabbirah.i1@simahad.uinkendari.test',
+      },
+      {
+        portal: 'PENGASUH',
+        userId: 'usr_pengasuh_1',
+        role: 'PENGASUH',
+        label: 'Musyrif (Pengasuh Putra)',
+        fullName: 'Ust. Abdul Karim, Lc., M.H.',
+        scope: 'Wilayah Ma’had Putra (QR Seluruh Mahasantri)',
+        identifier: 'musyrif.1@simahad.uinkendari.test',
+      },
+      {
+        portal: 'PENGASUH',
+        userId: 'usr_pengasuh_3',
+        role: 'PENGASUH',
+        label: 'Musyrifah (Pengasuh Putri)',
+        fullName: 'Ustzh. Nurhayati, M.Ag.',
+        scope: 'Wilayah Ma’had Putri (QR Seluruh Mahasantri)',
+        identifier: 'musyrifah.1@simahad.uinkendari.test',
+      },
+      {
+        portal: 'PIMPINAN',
+        userId: 'usr_pimpinan_1',
+        role: 'PIMPINAN',
+        label: 'Kepala UPT. Ma’had Al-Jami’ah',
+        fullName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+        scope: 'Executive Dashboard Seluruh Ma’had',
+        identifier: 'kepala.mahad@simahad.uinkendari.test',
+      },
+      {
+        portal: 'PIMPINAN',
+        userId: 'usr_pimpinan_2',
+        role: 'PIMPINAN',
+        label: 'Sekretaris UPT. Ma’had Al-Jami’ah',
+        fullName: 'Dra. Hj. St. Halimah, M.Pd.I.',
+        scope: 'Executive Dashboard & Disposisi Persuratan',
+        identifier: 'sekretaris.mahad@simahad.uinkendari.test',
+      },
+      {
+        portal: 'ADMIN',
+        userId: 'usr_admin_op',
+        role: 'ADMIN_OPERATOR',
+        label: 'Administrator / Operator',
+        fullName: 'Andi Rahmatullah, S.Kom.',
+        scope: 'Operasional Master Data, Asrama, Kegiatan & Surat',
+        identifier: 'operator@simahad.uinkendari.test',
+      },
+      {
+        portal: 'ADMIN',
+        userId: 'usr_super_admin',
+        role: 'SUPER_ADMIN',
+        label: 'Super Admin',
+        fullName: 'Administrator Utama SIMA’HAD',
+        scope: 'Kendali Penuh Sistem, RBAC & Konfigurasi Lembaga',
+        identifier: BOOTSTRAP_SUPER_ADMIN_EMAIL,
+      },
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    return items.filter((item) => dataset.users.some((u) => u.id === item.userId && u.status === 'ACTIVE'));
+  }
+
+  app.get('/api/auth/bootstrap-status', (_req, res) => {
+    const directory = getSimulationDirectory();
+    res.json({
+      bootstrapRequired: adminPasscodeRecord === null,
+      simulationEnabled: !IS_PROD && dataset.demoSeeded,
+      superAdminEmail: BOOTSTRAP_SUPER_ADMIN_EMAIL,
+      demoAccountsDirectory: directory,
+    });
+  });
+
+  // Dev/Demo simulation login (strictly disabled in production or after demo dataset reset)
+  app.post('/api/auth/demo-login', rateLimit('demo-login', 40, 15 * 60 * 1000), (req, res) => {
+    if (IS_PROD || !dataset.demoSeeded) {
+      res.status(403).json({
+        error: 'Mode simulasi pengujian hanya tersedia pada lingkungan pengembangan dengan dataset demo aktif.',
+      });
+      return;
+    }
+    const userId = sanitizePlainText(req.body?.userId ?? '', 80);
+    const allowed = getSimulationDirectory();
+    if (!allowed.some((item) => item.userId === userId)) {
+      res.status(400).json({ error: 'Akun simulasi tidak ditemukan dalam daftar pengujian.' });
+      return;
+    }
+    const user = dataset.users.find((u) => u.id === userId);
+    if (!user || user.status !== 'ACTIVE') {
+      res.status(403).json({ error: 'Akun simulasi tidak aktif.' });
+      return;
+    }
+    user.lastLoginAt = new Date().toISOString();
+    const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+    appendAudit(user, 'DEMO_SIMULATION_LOGIN', 'AUTH', `Masuk mode simulasi sebagai ${user.roleLabel} (${user.role}).`, true);
+    res.json({ token, user, authMode: 'BOOTSTRAP_DEV' });
+  });
+
+  // One-time atomic bootstrap: Super Admin defines the initial secure password (no hardcoded default!)
+  app.post('/api/auth/bootstrap', rateLimit('bootstrap', 10, 15 * 60 * 1000), (req, res) => {
+    if (adminPasscodeRecord !== null) {
+      res.status(409).json({ error: 'Inisialisasi Super Admin sudah selesai dan terkunci.' });
+      return;
+    }
+    const password = String(req.body?.password ?? '');
+    const fullName = sanitizePlainText(req.body?.fullName || 'Administrator Utama SIMA’HAD', 120);
+    if (password.length < 8) {
+      res.status(400).json({ error: 'Kata sandi Super Admin minimal 8 karakter.' });
+      return;
+    }
+    adminPasscodeRecord = hashPassword(password);
+    const superAdmin = dataset.users.find((u) => u.role === 'SUPER_ADMIN');
+    if (superAdmin) {
+      superAdmin.fullName = fullName || superAdmin.fullName;
+      superAdmin.lastLoginAt = new Date().toISOString();
+      userPasswordRecords.set(superAdmin.id, adminPasscodeRecord);
+      const token = issueSessionToken(superAdmin.id, 'BOOTSTRAP_DEV');
+      appendAudit(superAdmin, 'SUPER_ADMIN_BOOTSTRAP', 'AUTH', 'Inisialisasi aman akun Super Admin pertama selesai.');
+      res.json({ token, user: superAdmin, authMode: 'BOOTSTRAP_DEV' });
+      return;
+    }
+    res.status(500).json({ error: 'Entitas Super Admin tidak ditemukan.' });
+  });
+
+  // Unified Login (Email or NIM + Password). Portal selection NEVER alters user role.
+  app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) => {
+    const identifier = String(req.body?.identifier ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'Email/NIM dan kata sandi wajib diisi.' });
+      return;
+    }
+
+    const user = dataset.users.find(
+      (u) => u.email.toLowerCase() === identifier || (u.nim && u.nim.toLowerCase() === identifier)
+    );
+    if (!user) {
+      const pendingReg = dataset.registrationRequests.find(
+        (r) =>
+          r.status === 'MENUNGGU_VERIFIKASI' &&
+          (r.email.toLowerCase() === identifier || (r.nim && r.nim.toLowerCase() === identifier))
+      );
+      if (pendingReg) {
+        res.status(403).json({
+          error: `Pendaftaran akun Anda (${pendingReg.ticketCode}) sedang menunggu verifikasi Administrator UPT. Ma’had.`,
+        });
+        return;
+      }
+      if (adminPasscodeRecord === null) {
+        res.status(412).json({
+          error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau gunakan akun simulasi.',
+        });
+        return;
+      }
+      res.status(401).json({ error: 'Kredensial tidak valid. Periksa kembali Email/NIM dan kata sandi Anda.' });
+      return;
+    }
+    if (user.status !== 'ACTIVE') {
+      appendAudit(user, 'LOGIN_DENIED_INACTIVE', 'AUTH', `Percobaan login akun nonaktif (${user.email}).`, false);
+      res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan. Hubungi Administrator UPT. Ma’had.' });
+      return;
+    }
+
+    const customRecord = userPasswordRecords.get(user.id);
+    if (!customRecord && adminPasscodeRecord === null) {
+      res.status(412).json({
+        error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau masuk menggunakan Google (Firebase Auth).',
+      });
+      return;
+    }
+    const valid = customRecord
+      ? verifyPassword(password, customRecord)
+      : verifyPassword(password, adminPasscodeRecord!);
+
+    if (!valid) {
+      appendAudit(user, 'LOGIN_FAILED', 'AUTH', `Percobaan kata sandi salah untuk ${user.email}.`, false);
+      res.status(401).json({ error: 'Kredensial tidak valid. Periksa kembali Email/NIM dan kata sandi Anda.' });
+      return;
+    }
+
+    user.lastLoginAt = new Date().toISOString();
+    const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+    appendAudit(user, 'LOGIN_SUCCESS', 'AUTH', `Login berhasil sebagai ${user.roleLabel} (${user.role}).`, true);
+    res.json({ token, user, authMode: 'BOOTSTRAP_DEV' });
+  });
+
+  // Public Account Registration (Routes automatically to Admin verification queue; never activates immediately)
+  app.post('/api/auth/register', rateLimit('register', 10, 15 * 60 * 1000), (req, res) => {
+    const body = req.body ?? {};
+    const fullName = sanitizePlainText(body.fullName ?? '', 120);
+    const email = sanitizePlainText(body.email ?? '', 120).toLowerCase();
+    const nim = sanitizePlainText(body.nim ?? '', 30);
+    const nip = sanitizePlainText(body.nip ?? '', 40);
+    const phone = sanitizePlainText(body.phone ?? '', 30);
+    const gender = body.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
+    const requestedRole = ['MAHASANTRI', 'MUDABBIR', 'PENGASUH'].includes(body.requestedRole)
+      ? (body.requestedRole as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH')
+      : 'MAHASANTRI';
+    const facultyId = sanitizePlainText(body.facultyId ?? '', 40);
+    const studyProgramId = sanitizePlainText(body.studyProgramId ?? '', 40);
+    const note = sanitizePlainText(body.note ?? '', 250);
+    const password = String(body.password ?? '');
+
+    if (fullName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Nama lengkap (min. 3 karakter) dan alamat email valid wajib diisi.' });
+      return;
+    }
+    if (phone.length < 8) {
+      res.status(400).json({ error: 'Nomor HP / WhatsApp aktif minimal 8 digit.' });
+      return;
+    }
+    if (requestedRole === 'MAHASANTRI' && nim.length < 6) {
+      res.status(400).json({ error: 'NIM wajib diisi (minimal 6 karakter) untuk pendaftaran Mahasantri.' });
+      return;
+    }
+    if (password.length < 8) {
+      res.status(400).json({ error: 'Kata sandi akun minimal 8 karakter.' });
+      return;
+    }
+
+    const emailTaken =
+      dataset.users.some((u) => u.email.toLowerCase() === email) ||
+      dataset.registrationRequests.some((r) => r.status === 'MENUNGGU_VERIFIKASI' && r.email.toLowerCase() === email);
+    if (emailTaken) {
+      res.status(409).json({ error: 'Email tersebut sudah terdaftar atau sedang menunggu verifikasi admin.' });
+      return;
+    }
+    if (nim) {
+      const nimTaken =
+        dataset.users.some((u) => u.nim && u.nim.toLowerCase() === nim.toLowerCase()) ||
+        dataset.registrationRequests.some(
+          (r) => r.status === 'MENUNGGU_VERIFIKASI' && r.nim && r.nim.toLowerCase() === nim.toLowerCase()
+        );
+      if (nimTaken) {
+        res.status(409).json({ error: 'NIM tersebut sudah terdaftar atau sedang menunggu verifikasi admin.' });
+        return;
+      }
+    }
+
+    const reqId = `reg_${crypto.randomBytes(6).toString('hex')}`;
+    const ticketCode = `REG-${new Date().getFullYear()}-${String(dataset.registrationRequests.length + 1).padStart(3, '0')}`;
+    const nowIso = new Date().toISOString();
+
+    const registration: AccountRegistrationRequest = {
+      id: reqId,
+      ticketCode,
+      fullName,
+      email,
+      nim: requestedRole === 'MAHASANTRI' ? nim : undefined,
+      nip: requestedRole !== 'MAHASANTRI' ? nip || undefined : undefined,
+      phone,
+      gender,
+      requestedRole,
+      facultyId: requestedRole === 'MAHASANTRI' ? facultyId || dataset.faculties[0]?.id : undefined,
+      studyProgramId: requestedRole === 'MAHASANTRI' ? studyProgramId || dataset.studyPrograms[0]?.id : undefined,
+      note: note || undefined,
+      status: 'MENUNGGU_VERIFIKASI',
+      createdAt: nowIso,
+    };
+
+    // Hash password with scrypt immediately; never store plaintext
+    pendingRegistrationPasswords.set(reqId, hashPassword(password));
+    dataset.registrationRequests.unshift(registration);
+
+    // Notify all Super Admin & Admin Operator accounts automatically
+    const adminUsers = dataset.users.filter((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN_OPERATOR');
+    for (const adm of adminUsers) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: adm.id,
+        title: `Verifikasi Pendaftaran Akun Baru (${ticketCode})`,
+        message: `${fullName} mendaftar sebagai ${requestedRole} (${nim || email}). Buka Pengaturan Sistem -> Verifikasi Akun untuk memproses.`,
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+
+    dataset.auditLogs.unshift({
+      id: `aud_${crypto.randomBytes(6).toString('hex')}`,
+      userId: 'public_applicant',
+      userName: fullName,
+      role: requestedRole,
+      action: 'ACCOUNT_REGISTRATION_SUBMITTED',
+      entity: 'REGISTRATION',
+      summary: `Pendaftaran akun baru ${ticketCode} (${fullName} · ${requestedRole}) masuk ke antrean verifikasi Admin.`,
+      success: true,
+      createdAt: nowIso,
+    });
+
+    res.status(201).json({
+      ok: true,
+      ticketCode,
+      message: `Permohonan pendaftaran akun (${ticketCode}) berhasil dikirim dan telah masuk ke antrean verifikasi Administrator UPT. Ma’had.`,
+    });
+  });
+
+  // Public Forgot Password Request (Non-enumerating; routes to Admin verification queue)
+  app.post('/api/auth/forgot-password', rateLimit('forgot-password', 10, 15 * 60 * 1000), (req, res) => {
+    const body = req.body ?? {};
+    const identifier = sanitizePlainText(body.identifier ?? '', 120);
+    const contactPhone = sanitizePlainText(body.contactPhone ?? '', 30);
+    const reason = sanitizePlainText(body.reason ?? '', 240);
+
+    if (identifier.length < 4) {
+      res.status(400).json({ error: 'Masukkan NIM atau alamat Email terdaftar Anda.' });
+      return;
+    }
+
+    const lower = identifier.toLowerCase();
+    const matched = dataset.users.find(
+      (u) => u.email.toLowerCase() === lower || (u.nim && u.nim.toLowerCase() === lower)
+    );
+
+    const nowIso = new Date().toISOString();
+    const ticketCode = `RST-${new Date().getFullYear()}-${String(dataset.passwordResetRequests.length + 1).padStart(3, '0')}`;
+    const resetReq: PasswordResetRequest = {
+      id: `rst_${crypto.randomBytes(6).toString('hex')}`,
+      ticketCode,
+      identifier,
+      matchedUserId: matched?.id,
+      matchedUserName: matched?.fullName,
+      matchedUserRole: matched?.roleLabel,
+      contactPhone: contactPhone || undefined,
+      reason: reason || 'Lupa kata sandi akun SIMA’HAD',
+      status: 'MENUNGGU_VERIFIKASI',
+      createdAt: nowIso,
+    };
+    dataset.passwordResetRequests.unshift(resetReq);
+
+    const adminUsers = dataset.users.filter((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN_OPERATOR');
+    for (const adm of adminUsers) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: adm.id,
+        title: `Permohonan Reset Kata Sandi (${ticketCode})`,
+        message: `Permohonan reset sandi untuk identitas "${identifier}"${matched ? ` (${matched.fullName})` : ''}. Proses di Pengaturan Sistem -> Verifikasi Akun.`,
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+
+    dataset.auditLogs.unshift({
+      id: `aud_${crypto.randomBytes(6).toString('hex')}`,
+      userId: matched?.id || 'public_reset',
+      userName: matched?.fullName || identifier,
+      role: matched?.role || 'MAHASANTRI',
+      action: 'PASSWORD_RESET_REQUESTED',
+      entity: 'AUTH',
+      summary: `Permohonan lupa kata sandi ${ticketCode} dikirim untuk diverifikasi Administrator.`,
+      success: true,
+      createdAt: nowIso,
+    });
+
+    // Generic non-enumerating response (never reveals whether email/NIM exists)
+    res.json({
+      ok: true,
+      ticketCode,
+      message: `Permohonan reset kata sandi (${ticketCode}) telah dicatat. Jika akun terdaftar, Administrator UPT. Ma’had akan memverifikasi dan memberikan kata sandi sementara melalui kontak Anda.`,
+    });
+  });
+
+  // Admin: Verify & Approve/Reject Pending Account Registration
+  app.post('/api/admin/registrations/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const reg = dataset.registrationRequests.find((r) => r.id === req.params.id);
+    if (!reg || reg.status !== 'MENUNGGU_VERIFIKASI') {
+      res.status(404).json({ error: 'Permohonan pendaftaran tidak ditemukan atau sudah diproses.' });
+      return;
+    }
+
+    const approve = Boolean(req.body?.approve);
+    const reviewNote = sanitizePlainText(req.body?.reviewNote ?? '', 220);
+    const nowIso = new Date().toISOString();
+
+    if (!approve) {
+      reg.status = 'DITOLAK';
+      reg.reviewedBy = actor.fullName;
+      reg.reviewNote = reviewNote || 'Ditolak oleh Administrator UPT. Ma’had.';
+      reg.reviewedAt = nowIso;
+      pendingRegistrationPasswords.delete(reg.id);
+      appendAudit(actor, 'REGISTRATION_REJECTED', 'REGISTRATION', `Menolak pendaftaran ${reg.ticketCode} (${reg.fullName}): ${reg.reviewNote}`, true);
+      res.json({ ok: true, registration: reg });
+      return;
+    }
+
+    // Re-check uniqueness before creating active account
+    if (dataset.users.some((u) => u.email.toLowerCase() === reg.email.toLowerCase())) {
+      res.status(409).json({ error: 'Email pendaftar sudah digunakan oleh akun aktif lain.' });
+      return;
+    }
+
+    const userId = `usr_${crypto.randomBytes(6).toString('hex')}`;
+    const roleLabel =
+      reg.requestedRole === 'MAHASANTRI'
+        ? reg.gender === 'PUTRA'
+          ? 'Mahasantri Putra'
+          : 'Mahasantri Putri'
+        : reg.requestedRole === 'MUDABBIR'
+          ? reg.gender === 'PUTRA'
+            ? 'Mudabbir'
+            : 'Mudabbirah'
+          : reg.gender === 'PUTRA'
+            ? 'Musyrif (Pengasuh Putra)'
+            : 'Musyrifah (Pengasuh Putri)';
+
+    let scopeDormitoryId: string | undefined = reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri';
+    let scopeFloorId: string | undefined;
+    let studentId: string | undefined;
+
+    if (reg.requestedRole === 'MUDABBIR') {
+      const floor = dataset.floors.find((f) => f.dormitoryId === scopeDormitoryId);
+      scopeFloorId = floor?.id;
+    }
+
+    if (reg.requestedRole === 'MAHASANTRI') {
+      const availableRoom =
+        dataset.rooms.find(
+          (r) => r.dormitoryId === scopeDormitoryId && r.status === 'AKTIF' && r.occupiedCount < r.capacity
+        ) || dataset.rooms.find((r) => r.dormitoryId === scopeDormitoryId);
+      const targetFloor = dataset.floors.find((f) => f.id === availableRoom?.floorId) || dataset.floors.find((f) => f.dormitoryId === scopeDormitoryId);
+      scopeFloorId = targetFloor?.id;
+      studentId = `stu_${crypto.randomBytes(5).toString('hex')}`;
+
+      if (availableRoom) {
+        availableRoom.occupiedCount += 1;
+      }
+
+      const newStudent: Student = {
+        id: studentId,
+        userId,
+        nim: reg.nim || `202599${String(dataset.students.length + 1).padStart(4, '0')}`,
+        fullName: reg.fullName,
+        gender: reg.gender,
+        birthPlaceDate: 'Kendari, -',
+        religion: 'Islam',
+        citizenship: 'WNI (Indonesia)',
+        facultyId: reg.facultyId || dataset.faculties[0]?.id || 'fac_ftik',
+        studyProgramId: reg.studyProgramId || dataset.studyPrograms[0]?.id || 'prodi_pai',
+        cohort: String(new Date().getFullYear()),
+        phone: reg.phone,
+        email: reg.email,
+        kipStatus: 'AKTIF_KIP',
+        entryYear: String(new Date().getFullYear()),
+        coachingPeriod: dataset.institution.activePeriod,
+        coachingStatus: 'AKTIF',
+        dormitoryId: scopeDormitoryId,
+        floorId: scopeFloorId || 'floor_putra_1',
+        roomId: availableRoom?.id || 'room_floor_putra_1_1',
+        mentorId: targetFloor?.mentorId || 'usr_pengasuh_1',
+        floorLeaderId: targetFloor?.floorLeaderId || 'usr_mudabbir_1',
+        coachingGroupId: `grp_${scopeFloorId || 'floor_putra_1'}`,
+        address: 'Sulawesi Tenggara',
+        province: 'Sulawesi Tenggara',
+        emergencyContact: reg.phone,
+        guardianContact: '-',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      dataset.students.unshift(newStudent);
+    }
+
+    const newUser: UserAccount = {
+      id: userId,
+      uid: userId,
+      email: reg.email,
+      nim: reg.nim,
+      nip: reg.nip,
+      fullName: reg.fullName,
+      gender: reg.gender,
+      phone: reg.phone,
+      role: reg.requestedRole,
+      roleLabel,
+      status: 'ACTIVE',
+      scopeDormitoryId,
+      scopeFloorId,
+      studentId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const hashedPwd = pendingRegistrationPasswords.get(reg.id);
+    if (hashedPwd) {
+      userPasswordRecords.set(newUser.id, hashedPwd);
+      pendingRegistrationPasswords.delete(reg.id);
+    }
+
+    dataset.users.unshift(newUser);
+    reg.status = 'DISETUJUI';
+    reg.reviewedBy = actor.fullName;
+    reg.reviewNote = reviewNote || 'Diverifikasi dan diaktifkan oleh Administrator.';
+    reg.reviewedAt = nowIso;
+
+    appendAudit(actor, 'REGISTRATION_APPROVED', 'REGISTRATION', `Menyetujui pendaftaran ${reg.ticketCode} dan mengaktifkan akun ${newUser.fullName} (${newUser.role}).`, true);
+    res.json({ ok: true, registration: reg, user: newUser });
+  });
+
+  // Admin: Resolve Forgot Password Request with Secure Temporary Password Hash
+  app.post('/api/admin/password-resets/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const resetReq = dataset.passwordResetRequests.find((r) => r.id === req.params.id);
+    if (!resetReq || resetReq.status !== 'MENUNGGU_VERIFIKASI') {
+      res.status(404).json({ error: 'Permohonan reset sandi tidak ditemukan atau sudah diproses.' });
+      return;
+    }
+
+    const approve = Boolean(req.body?.approve);
+    const temporaryPassword = String(req.body?.temporaryPassword ?? '');
+    const resolutionNote = sanitizePlainText(req.body?.resolutionNote ?? '', 220);
+    const nowIso = new Date().toISOString();
+
+    if (!approve) {
+      resetReq.status = 'DITOLAK';
+      resetReq.resolvedBy = actor.fullName;
+      resetReq.resolutionNote = resolutionNote || 'Permohonan tidak terverifikasi / ditolak.';
+      resetReq.resolvedAt = nowIso;
+      appendAudit(actor, 'PASSWORD_RESET_REJECTED', 'AUTH', `Menolak permohonan reset sandi ${resetReq.ticketCode}.`, true);
+      res.json({ ok: true, resetRequest: resetReq });
+      return;
+    }
+
+    if (!resetReq.matchedUserId) {
+      res.status(400).json({ error: 'Identitas pada permohonan ini tidak cocok dengan akun terdaftar mana pun.' });
+      return;
+    }
+    if (temporaryPassword.length < 8) {
+      res.status(400).json({ error: 'Kata sandi sementara minimal 8 karakter.' });
+      return;
+    }
+
+    const targetUser = dataset.users.find((u) => u.id === resetReq.matchedUserId);
+    if (!targetUser) {
+      res.status(404).json({ error: 'Akun target tidak ditemukan.' });
+      return;
+    }
+
+    userPasswordRecords.set(targetUser.id, hashPassword(temporaryPassword));
+    resetReq.status = 'SELESAI';
+    resetReq.resolvedBy = actor.fullName;
+    resetReq.resolutionNote = resolutionNote || 'Kata sandi baru telah ditetapkan oleh Administrator. Segera ubah sandi setelah login.';
+    resetReq.resolvedAt = nowIso;
+
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+      userId: targetUser.id,
+      title: 'Kata Sandi Akun Diperbarui oleh Admin',
+      message: `Permohonan reset kata sandi (${resetReq.ticketCode}) telah selesai diproses. Silakan ubah kata sandi Anda di menu Profil Pengguna.`,
+      type: 'TINDAK_LANJUT',
+      read: false,
+      createdAt: nowIso,
+    });
+
+    appendAudit(actor, 'PASSWORD_RESET_COMPLETED', 'AUTH', `Menetapkan ulang kata sandi akun ${targetUser.fullName} (${resetReq.ticketCode}).`, true);
+    res.json({ ok: true, resetRequest: resetReq });
+  });
+
+  // Exchange cryptographically verified Firebase Google ID Token for server API session
+  app.post('/api/auth/firebase-exchange', rateLimit('fb-exchange', 30, 15 * 60 * 1000), async (req, res) => {
+    const idToken = String(req.body?.idToken ?? '').trim();
+    if (!idToken) {
+      res.status(401).json({ error: 'Token autentikasi Firebase diperlukan.' });
+      return;
+    }
+
+    let verified;
+    try {
+      verified = await verifyFirebaseIdToken(idToken, FIREBASE_PROJECT_ID);
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Verifikasi token Firebase gagal.',
+      });
+      return;
+    }
+
+    const email = verified.email;
+    const displayName = sanitizePlainText(verified.displayName ?? '', 150);
+
+    const user = dataset.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) {
+      // No open self-registration that grants internal data access!
+      res.status(403).json({
+        error: 'Akun Google Anda belum terdaftar dalam database SIMA’HAD. Gunakan menu Daftar Akun untuk verifikasi Administrator.',
+      });
+      return;
+    }
+    if (user.status !== 'ACTIVE') {
+      res.status(403).json({ error: 'Akun Anda tidak aktif. Hubungi Administrator.' });
+      return;
+    }
+
+    user.uid = verified.uid;
+    if (displayName && user.role === 'SUPER_ADMIN' && user.fullName === 'Administrator Utama SIMA’HAD') {
+      user.fullName = displayName;
+    }
+    user.lastLoginAt = new Date().toISOString();
+    const token = issueSessionToken(user.id, 'FIREBASE_GOOGLE');
+    appendAudit(user, 'FIREBASE_GOOGLE_LOGIN', 'AUTH', `Autentikasi Firebase Google terverifikasi untuk ${user.email} (${user.role}).`, true);
+    res.json({ token, user, authMode: 'FIREBASE_GOOGLE' });
+  });
+
+  app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, res) => {
+    const newPassword = String(req.body?.newPassword ?? '');
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    const user = req.currentUser!;
+    userPasswordRecords.set(user.id, hashPassword(newPassword));
+    appendAudit(user, 'PASSWORD_CHANGED', 'AUTH', 'Pengguna memperbarui kata sandi akun.', true);
+    res.json({ ok: true, message: 'Kata sandi berhasil diperbarui.' });
+  });
+
+  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (req.sessionToken) {
+      activeSessions.delete(req.sessionToken);
+    }
+    appendAudit(req.currentUser!, 'LOGOUT', 'AUTH', 'Pengguna keluar dari sesi SIMA’HAD.', true);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ user: req.currentUser, authMode: req.authMode });
+  });
+
+  // =========================================================================
+  // USER PROFILE (COMPLETE SELF IDENTITY + SAFE SELF-EDITABLE CONTACT FIELDS)
+  // =========================================================================
+  app.get('/api/profile/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.currentUser!;
+    const linkedStudent = user.studentId
+      ? dataset.students.find((s) => s.id === user.studentId) || null
+      : null;
+
+    const studentDetails = linkedStudent
+      ? {
+          ...linkedStudent,
+          facultyName: dataset.faculties.find((f) => f.id === linkedStudent.facultyId)?.name || '-',
+          facultyCode: dataset.faculties.find((f) => f.id === linkedStudent.facultyId)?.code || '-',
+          studyProgramName: dataset.studyPrograms.find((p) => p.id === linkedStudent.studyProgramId)?.name || '-',
+          dormitoryName: dataset.dormitories.find((d) => d.id === linkedStudent.dormitoryId)?.name || '-',
+          floorName: dataset.floors.find((fl) => fl.id === linkedStudent.floorId)?.name || '-',
+          roomNumber: dataset.rooms.find((r) => r.id === linkedStudent.roomId)?.roomNumber || '-',
+          mentorName: dataset.users.find((u) => u.id === linkedStudent.mentorId)?.fullName || '-',
+          floorLeaderName: dataset.users.find((u) => u.id === linkedStudent.floorLeaderId)?.fullName || '-',
+        }
+      : null;
+
+    const scopeDorm = user.scopeDormitoryId
+      ? dataset.dormitories.find((d) => d.id === user.scopeDormitoryId)?.name || '-'
+      : user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN'
+        ? 'Seluruh Asrama UPT. Ma’had Al-Jami’ah'
+        : '-';
+    const scopeFloor = user.scopeFloorId
+      ? dataset.floors.find((fl) => fl.id === user.scopeFloorId)?.name || '-'
+      : user.role === 'PENGASUH'
+        ? 'Seluruh Lantai pada Asrama Binaan'
+        : user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN'
+          ? 'Seluruh Lantai (Putra & Putri)'
+          : '-';
+
+    const scopedStudents = dataset.students.filter((stu) => canUserAccessStudent(user, stu));
+    const scopedRooms = dataset.rooms.filter((r) => {
+      if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN') return true;
+      if (user.role === 'PENGASUH') return !user.scopeDormitoryId || r.dormitoryId === user.scopeDormitoryId;
+      if (user.role === 'MUDABBIR') return r.floorId === user.scopeFloorId;
+      return linkedStudent ? r.id === linkedStudent.roomId : false;
+    });
+
+    const myAttendances = linkedStudent
+      ? dataset.attendances.filter((a) => a.studentId === linkedStudent.id)
+      : [];
+    const myPresentCount = myAttendances.filter((a) => a.status === 'HADIR' || a.status === 'TERLAMBAT').length;
+    const myAttendanceRate =
+      myAttendances.length > 0 ? Math.round((myPresentCount / myAttendances.length) * 1000) / 10 : 0;
+    const publishedEval = linkedStudent
+      ? dataset.evaluationRecords.find((e) => e.studentId === linkedStudent.id && e.status === 'DIPUBLIKASIKAN')
+      : null;
+
+    res.json({
+      user,
+      authMode: req.authMode,
+      student: studentDetails,
+      scopeSummary: {
+        dormitoryName: scopeDorm,
+        floorName: scopeFloor,
+        managedStudentCount: scopedStudents.length,
+        managedRoomCount: scopedRooms.length,
+      },
+      personalSummary: {
+        attendanceRate: myAttendanceRate,
+        attendanceTotal: myAttendances.length,
+        permissionCount: linkedStudent
+          ? dataset.permissionRequests.filter((p) => p.studentId === linkedStudent.id).length
+          : 0,
+        achievementCount: linkedStudent
+          ? dataset.achievements.filter((a) => a.studentId === linkedStudent.id).length
+          : 0,
+        latestLhpmScore: publishedEval?.finalScore ?? null,
+        latestLhpmPredicate: publishedEval?.predicate ?? null,
+      },
+    });
+  });
+
+  app.put('/api/profile/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.currentUser!;
+    const body = req.body ?? {};
+
+    if (body.photoDataUrl !== undefined && body.photoDataUrl !== null && body.photoDataUrl !== '') {
+      const str = String(body.photoDataUrl);
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(str) || str.length > 450_000) {
+        res.status(400).json({ error: 'Format foto profil tidak valid. Gunakan PNG/JPG/WEBP maksimal 300 KB.' });
+        return;
+      }
+      user.photoDataUrl = str;
+    } else if (body.photoDataUrl === null || body.photoDataUrl === '') {
+      user.photoDataUrl = null;
+    }
+
+    if (body.phone !== undefined) {
+      user.phone = sanitizePlainText(body.phone, 30);
+    }
+    if (body.address !== undefined) {
+      user.address = sanitizePlainText(body.address, 240);
+    }
+    if (body.bioNote !== undefined) {
+      user.bioNote = sanitizePlainText(body.bioNote, 240);
+    }
+    if (user.role !== 'MAHASANTRI') {
+      if (body.fullName !== undefined) {
+        const cleanName = sanitizePlainText(body.fullName, 120);
+        if (cleanName.length < 3) {
+          res.status(400).json({ error: 'Nama lengkap minimal 3 karakter.' });
+          return;
+        }
+        user.fullName = cleanName;
+      }
+      if (body.nip !== undefined) {
+        user.nip = sanitizePlainText(body.nip, 40);
+      }
+      if (body.positionUnit !== undefined) {
+        user.positionUnit = sanitizePlainText(body.positionUnit, 120);
+      }
+    }
+
+    user.updatedAt = new Date().toISOString();
+
+    // Sync allowed self-editable fields to linked Student record (strictly locking NIM, Email, KIP, Room, Faculty, Role, Status)
+    if (user.studentId) {
+      const stu = dataset.students.find((s) => s.id === user.studentId);
+      if (stu) {
+        // Umum (biodata & kontak yang boleh diperbarui mandiri)
+        if (body.phone !== undefined) stu.phone = sanitizePlainText(body.phone, 30);
+        if (body.birthPlaceDate !== undefined) stu.birthPlaceDate = sanitizePlainText(body.birthPlaceDate, 100);
+        if (body.nik !== undefined) stu.nik = sanitizePlainText(body.nik, 24);
+        if (body.religion !== undefined) stu.religion = sanitizePlainText(body.religion, 40);
+        if (body.citizenship !== undefined) stu.citizenship = sanitizePlainText(body.citizenship, 50);
+        if (body.bloodType !== undefined) stu.bloodType = sanitizePlainText(body.bloodType, 10);
+
+        // Domisili
+        if (body.address !== undefined) stu.address = sanitizePlainText(body.address, 240);
+        if (body.rtRw !== undefined) stu.rtRw = sanitizePlainText(body.rtRw, 30);
+        if (body.village !== undefined) stu.village = sanitizePlainText(body.village, 100);
+        if (body.district !== undefined) stu.district = sanitizePlainText(body.district, 100);
+        if (body.city !== undefined) stu.city = sanitizePlainText(body.city, 100);
+        if (body.province !== undefined) stu.province = sanitizePlainText(body.province, 100);
+        if (body.postalCode !== undefined) stu.postalCode = sanitizePlainText(body.postalCode, 16);
+        if (body.residenceType !== undefined) stu.residenceType = sanitizePlainText(body.residenceType, 120);
+
+        // Orang Tua (Ayah & Ibu)
+        if (body.fatherName !== undefined) stu.fatherName = sanitizePlainText(body.fatherName, 120);
+        if (body.fatherAliveStatus !== undefined) stu.fatherAliveStatus = sanitizePlainText(body.fatherAliveStatus, 40);
+        if (body.fatherEducation !== undefined) stu.fatherEducation = sanitizePlainText(body.fatherEducation, 60);
+        if (body.fatherOccupation !== undefined) stu.fatherOccupation = sanitizePlainText(body.fatherOccupation, 80);
+        if (body.fatherIncomeRange !== undefined) stu.fatherIncomeRange = sanitizePlainText(body.fatherIncomeRange, 80);
+        if (body.fatherPhone !== undefined) stu.fatherPhone = sanitizePlainText(body.fatherPhone, 30);
+
+        if (body.motherName !== undefined) stu.motherName = sanitizePlainText(body.motherName, 120);
+        if (body.motherAliveStatus !== undefined) stu.motherAliveStatus = sanitizePlainText(body.motherAliveStatus, 40);
+        if (body.motherEducation !== undefined) stu.motherEducation = sanitizePlainText(body.motherEducation, 60);
+        if (body.motherOccupation !== undefined) stu.motherOccupation = sanitizePlainText(body.motherOccupation, 80);
+        if (body.motherIncomeRange !== undefined) stu.motherIncomeRange = sanitizePlainText(body.motherIncomeRange, 80);
+        if (body.motherPhone !== undefined) stu.motherPhone = sanitizePlainText(body.motherPhone, 30);
+        if (body.parentsAddress !== undefined) stu.parentsAddress = sanitizePlainText(body.parentsAddress, 260);
+
+        // Wali & Kontak Darurat
+        if (body.guardianName !== undefined) stu.guardianName = sanitizePlainText(body.guardianName, 120);
+        if (body.guardianRelation !== undefined) stu.guardianRelation = sanitizePlainText(body.guardianRelation, 60);
+        if (body.guardianOccupation !== undefined) stu.guardianOccupation = sanitizePlainText(body.guardianOccupation, 80);
+        if (body.guardianPhone !== undefined) stu.guardianPhone = sanitizePlainText(body.guardianPhone, 30);
+        if (body.guardianAddress !== undefined) stu.guardianAddress = sanitizePlainText(body.guardianAddress, 260);
+        if (body.emergencyContact !== undefined) stu.emergencyContact = sanitizePlainText(body.emergencyContact, 120);
+
+        if (body.guardianContact !== undefined) {
+          stu.guardianContact = sanitizePlainText(body.guardianContact, 140);
+        } else if (body.guardianName !== undefined || body.guardianPhone !== undefined) {
+          const gName = stu.guardianName || '';
+          const gPhone = stu.guardianPhone || '';
+          stu.guardianContact = gName && gPhone ? `${gName} (${gPhone})` : gName || gPhone;
+        }
+
+        stu.updatedAt = user.updatedAt;
+      }
+    }
+
+    appendAudit(user, 'UPDATE_OWN_PROFILE', 'PROFILE', `Pengguna ${user.fullName} memperbarui data profil pribadi.`, true);
+    res.json({ ok: true, user });
+  });
+
+  // =========================================================================
+  // SCOPED STATE FETCH
+  // =========================================================================
+  app.get('/api/state', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(buildScopedState(req.currentUser!));
+  });
+
+  // =========================================================================
+  // INSTITUTION SETTINGS & OFFICIAL LOGO UPLOAD (SUPER ADMIN ONLY)
+  // =========================================================================
+  app.put('/api/institution', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const logoDataUrl = body.logoDataUrl;
+    if (logoDataUrl !== undefined && logoDataUrl !== null && logoDataUrl !== '') {
+      const str = String(logoDataUrl);
+      if (!/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,/.test(str) || str.length > 350000) {
+        res.status(400).json({ error: 'Format logo harus PNG/JPG/WEBP/SVG dengan ukuran maksimal 250KB.' });
+        return;
+      }
+      dataset.institution.logoDataUrl = str;
+    } else if (logoDataUrl === null) {
+      dataset.institution.logoDataUrl = null;
+    }
+
+    const heroBannerDataUrl = body.heroBannerDataUrl;
+    if (heroBannerDataUrl !== undefined && heroBannerDataUrl !== null && heroBannerDataUrl !== '') {
+      const str = String(heroBannerDataUrl);
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,/.test(str) || str.length > 1400000) {
+        res.status(400).json({ error: 'Format banner beranda harus PNG/JPG/WEBP dengan ukuran maksimal 1MB.' });
+        return;
+      }
+      dataset.institution.heroBannerDataUrl = str;
+    } else if (heroBannerDataUrl === null) {
+      dataset.institution.heroBannerDataUrl = null;
+    }
+
+    const fields: (keyof typeof dataset.institution)[] = [
+      'appName', 'fullName', 'unitName', 'parentInstitution', 'tagline',
+      'leaderName', 'leaderTitle', 'leaderNip', 'address', 'phone', 'email',
+      'website', 'activeCoachingYear', 'activePeriod',
+    ];
+    for (const f of fields) {
+      if (typeof body[f] === 'string' && body[f].trim().length > 0) {
+        (dataset.institution as unknown as Record<string, unknown>)[f] = sanitizePlainText(body[f], 250);
+      }
+    }
+    if (typeof body.lateThresholdMinutes === 'number' && body.lateThresholdMinutes >= 5 && body.lateThresholdMinutes <= 60) {
+      dataset.institution.lateThresholdMinutes = Math.round(body.lateThresholdMinutes);
+    }
+    dataset.institution.updatedAt = new Date().toISOString();
+    appendAudit(req.currentUser!, 'UPDATE_INSTITUTION_SETTINGS', 'INSTITUTION', 'Memperbarui identitas kelembagaan / logo resmi.');
+    res.json({ institution: dataset.institution });
+  });
+
+  // =========================================================================
+  // WEBSITE MEDIA MANAGER (SUPER ADMIN ONLY) — Logo, Hero Banner, Dorm Photos
+  // =========================================================================
+  const DEFAULT_DORM_IMAGES: Record<string, string> = {
+    dorm_putra: '/assets/images/dorm_putra_exterior_1796254993036.jpg',
+    dorm_putri: '/assets/images/dorm_putri_exterior_1796254994268.jpg',
+  };
+
+  app.put('/api/admin/media', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const target = String(req.body?.target ?? '').toUpperCase();
+    const imageDataUrl = req.body?.imageDataUrl;
+    const dormitoryId = typeof req.body?.dormitoryId === 'string' ? req.body.dormitoryId.trim() : '';
+
+    if (target !== 'LOGO' && target !== 'HERO_BANNER' && target !== 'DORMITORY') {
+      res.status(400).json({ error: 'Target media tidak valid. Gunakan LOGO, HERO_BANNER, atau DORMITORY.' });
+      return;
+    }
+
+    const isReset = imageDataUrl === null || imageDataUrl === '';
+    if (!isReset) {
+      const str = String(imageDataUrl);
+      const mimeRegex = /^data:image\/(png|jpeg|jpg|webp);base64,/;
+      const maxChars = target === 'LOGO' ? 400000 : 1400000;
+      if (!mimeRegex.test(str) || str.length > maxChars) {
+        res.status(400).json({
+          error:
+            target === 'LOGO'
+              ? 'Format logo harus PNG/JPG/WEBP dengan ukuran maksimal 300KB.'
+              : 'Format gambar harus PNG/JPG/WEBP dengan ukuran maksimal 1MB.',
+        });
+        return;
+      }
+    }
+
+    if (target === 'LOGO') {
+      dataset.institution.logoDataUrl = isReset ? null : String(imageDataUrl);
+      dataset.institution.updatedAt = new Date().toISOString();
+      appendAudit(
+        req.currentUser!,
+        'UPDATE_WEBSITE_MEDIA',
+        'MEDIA',
+        isReset ? 'Super Admin mereset Logo Resmi ke tampilan default.' : 'Super Admin memperbarui Logo Resmi institusi.'
+      );
+      res.json({ ok: true, institution: dataset.institution });
+      return;
+    }
+
+    if (target === 'HERO_BANNER') {
+      dataset.institution.heroBannerDataUrl = isReset ? null : String(imageDataUrl);
+      dataset.institution.updatedAt = new Date().toISOString();
+      appendAudit(
+        req.currentUser!,
+        'UPDATE_WEBSITE_MEDIA',
+        'MEDIA',
+        isReset ? 'Super Admin mereset Foto Banner Beranda ke gambar bawaan.' : 'Super Admin memperbarui Foto Banner Beranda utama.'
+      );
+      res.json({ ok: true, institution: dataset.institution });
+      return;
+    }
+
+    // DORMITORY
+    const dorm = dataset.dormitories.find((d) => d.id === dormitoryId);
+    if (!dorm) {
+      res.status(404).json({ error: 'Gedung asrama tidak ditemukan.' });
+      return;
+    }
+    const fallbackUrl =
+      DEFAULT_DORM_IMAGES[dorm.id] ||
+      (dorm.category === 'PUTRI'
+        ? '/assets/images/dorm_putri_exterior_1796254994268.jpg'
+        : '/assets/images/dorm_putra_exterior_1796254993036.jpg');
+    dorm.imageUrl = isReset ? fallbackUrl : String(imageDataUrl);
+    appendAudit(
+      req.currentUser!,
+      'UPDATE_WEBSITE_MEDIA',
+      'MEDIA',
+      isReset
+        ? `Super Admin mereset Foto Gedung ${dorm.name} ke gambar bawaan.`
+        : `Super Admin memperbarui Foto Gedung ${dorm.name}.`
+    );
+    res.json({ ok: true, dormitory: dorm });
+  });
+
+  // =========================================================================
+  // USER & RBAC MANAGEMENT (SUPER ADMIN / ADMIN OPERATOR)
+  // =========================================================================
+  app.post('/api/users', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const fullName = sanitizePlainText(req.body?.fullName ?? '', 140);
+    const role = String(req.body?.role ?? '') as SystemRole;
+    const roleLabel = sanitizePlainText(req.body?.roleLabel || role, 80);
+    const gender = req.body?.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
+    const phone = sanitizePlainText(req.body?.phone ?? '', 30);
+
+    if (!email || !email.includes('@') || fullName.length < 2) {
+      res.status(400).json({ error: 'Email valid dan nama lengkap minimal 2 karakter wajib diisi.' });
+      return;
+    }
+    if (role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Hanya Super Admin yang dapat membuat akun Super Admin.' });
+      return;
+    }
+    if (dataset.users.some((u) => u.email.toLowerCase() === email)) {
+      res.status(409).json({ error: 'Email tersebut sudah terdaftar pada akun lain.' });
+      return;
+    }
+
+    const id = `usr_${crypto.randomBytes(6).toString('hex')}`;
+    const newUser: UserAccount = {
+      id,
+      uid: id,
+      email,
+      fullName,
+      gender,
+      phone,
+      role,
+      roleLabel,
+      status: 'ACTIVE',
+      scopeDormitoryId: sanitizePlainText(req.body?.scopeDormitoryId ?? '', 60) || undefined,
+      scopeFloorId: sanitizePlainText(req.body?.scopeFloorId ?? '', 60) || undefined,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    dataset.users.unshift(newUser);
+    appendAudit(actor, 'CREATE_USER', 'USER', `Membuat akun ${email} dengan peran ${role}.`);
+    res.status(201).json({ user: newUser });
+  });
+
+  app.patch('/api/users/:id/status', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const target = dataset.users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+    if (target.id === actor.id) {
+      res.status(400).json({ error: 'Tidak dapat menonaktifkan akun sendiri.' });
+      return;
+    }
+    if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Tidak memiliki kewenangan mengubah akun Super Admin.' });
+      return;
+    }
+    const status = req.body?.status;
+    if (status !== 'ACTIVE' && status !== 'INACTIVE' && status !== 'SUSPENDED') {
+      res.status(400).json({ error: 'Status akun tidak valid.' });
+      return;
+    }
+    target.status = status;
+    target.updatedAt = new Date().toISOString();
+    appendAudit(actor, 'UPDATE_USER_STATUS', 'USER', `Mengubah status ${target.email} menjadi ${status}.`);
+    res.json({ user: target });
+  });
+
+  app.patch('/api/users/:id/role', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const target = dataset.users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+      return;
+    }
+    if (target.id === actor.id) {
+      res.status(400).json({ error: 'Pengguna tidak boleh mengubah perannya sendiri.' });
+      return;
+    }
+    const role = req.body?.role as SystemRole;
+    if (!['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'].includes(role)) {
+      res.status(400).json({ error: 'Peran tidak valid.' });
+      return;
+    }
+    const prev = target.role;
+    target.role = role;
+    if (req.body?.roleLabel) target.roleLabel = sanitizePlainText(req.body.roleLabel, 80);
+    if (req.body?.scopeDormitoryId !== undefined) target.scopeDormitoryId = sanitizePlainText(req.body.scopeDormitoryId, 60) || undefined;
+    if (req.body?.scopeFloorId !== undefined) target.scopeFloorId = sanitizePlainText(req.body.scopeFloorId, 60) || undefined;
+    target.updatedAt = new Date().toISOString();
+    appendAudit(actor, 'CHANGE_USER_ROLE', 'USER', `Mengubah peran ${target.email} dari ${prev} ke ${role}.`);
+    res.json({ user: target });
+  });
+
+  // =========================================================================
+  // MASTER DATA MAHASANTRI (CRUD + BULK IMPORT WITH NIM VALIDATION)
+  // =========================================================================
+  app.post('/api/students', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const b = req.body ?? {};
+    const nim = sanitizePlainText(b.nim ?? '', 30);
+    const fullName = sanitizePlainText(b.fullName ?? '', 140);
+    const gender = b.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
+    if (!/^[0-9A-Za-z\-]{5,30}$/.test(nim) || fullName.length < 2) {
+      res.status(400).json({ error: 'NIM (5-30 karakter) dan Nama Lengkap wajib valid.' });
+      return;
+    }
+    if (dataset.students.some((s) => s.nim.toLowerCase() === nim.toLowerCase())) {
+      res.status(409).json({ error: `Duplikasi NIM: ${nim} sudah terdaftar.` });
+      return;
+    }
+
+    const targetRoom = dataset.rooms.find((r) => r.id === b.roomId);
+    const targetDorm = targetRoom ? dataset.dormitories.find((d) => d.id === targetRoom.dormitoryId) : undefined;
+    if (!targetRoom || !targetDorm) {
+      res.status(400).json({ error: 'Kamar penempatan wajib dipilih dan valid.' });
+      return;
+    }
+
+    const check = validateRoomPlacement({ gender, roomId: '' }, targetRoom, targetDorm);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const floor = dataset.floors.find((f) => f.id === targetRoom.floorId);
+    const studentId = `stu_${crypto.randomBytes(5).toString('hex')}`;
+    const userId = `usr_${studentId}`;
+    const email = sanitizePlainText(b.email || `${nim}@simahad.uinkendari.test`, 150).toLowerCase();
+    const nowIso = new Date().toISOString();
+
+    const newStudent: Student = {
+      id: studentId,
+      userId,
+      nim,
+      fullName,
+      gender,
+      birthPlaceDate: sanitizePlainText(b.birthPlaceDate || 'Kendari, 2006', 100),
+      facultyId: sanitizePlainText(b.facultyId || dataset.faculties[0]?.id || 'fac_ftik', 60),
+      studyProgramId: sanitizePlainText(b.studyProgramId || dataset.studyPrograms[0]?.id || 'prodi_pai', 60),
+      cohort: sanitizePlainText(b.cohort || '2025', 10),
+      phone: sanitizePlainText(b.phone || '-', 30),
+      email,
+      kipStatus: b.kipStatus === 'NON_KIP' || b.kipStatus === 'EVALUASI' ? b.kipStatus : 'AKTIF_KIP',
+      entryYear: sanitizePlainText(b.entryYear || '2025', 10),
+      coachingPeriod: dataset.institution.activePeriod,
+      coachingStatus: 'AKTIF',
+      dormitoryId: targetDorm.id,
+      floorId: targetRoom.floorId,
+      roomId: targetRoom.id,
+      mentorId: floor?.mentorId || 'usr_pengasuh_1',
+      floorLeaderId: floor?.floorLeaderId || 'usr_mudabbir_1',
+      coachingGroupId: `grp_${targetRoom.floorId}`,
+      address: sanitizePlainText(b.address || 'Kendari', 200),
+      emergencyContact: sanitizePlainText(b.emergencyContact || '-', 40),
+      guardianContact: sanitizePlainText(b.guardianContact || '-', 40),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    targetRoom.occupiedCount += 1;
+    dataset.students.unshift(newStudent);
+    dataset.users.push({
+      id: userId,
+      uid: userId,
+      email,
+      nim,
+      fullName,
+      gender,
+      phone: newStudent.phone,
+      role: 'MAHASANTRI',
+      roleLabel: gender === 'PUTRA' ? 'Mahasantri Putra' : 'Mahasantri Putri',
+      status: 'ACTIVE',
+      scopeDormitoryId: targetDorm.id,
+      scopeFloorId: targetRoom.floorId,
+      studentId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    appendAudit(req.currentUser!, 'CREATE_STUDENT', 'STUDENT', `Menambahkan mahasantri ${fullName} (${nim}) di kamar ${targetRoom.roomNumber}.`);
+    res.status(201).json({ student: newStudent });
+  });
+
+  app.put('/api/students/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const stu = dataset.students.find((s) => s.id === req.params.id);
+    if (!stu) {
+      res.status(404).json({ error: 'Data mahasantri tidak ditemukan.' });
+      return;
+    }
+    const b = req.body ?? {};
+    if (b.fullName) stu.fullName = sanitizePlainText(b.fullName, 140);
+    if (b.phone) stu.phone = sanitizePlainText(b.phone, 30);
+    if (b.address) stu.address = sanitizePlainText(b.address, 200);
+    if (b.coachingStatus && ['AKTIF', 'NONAKTIF', 'SELESAI', 'CUTI', 'MENGUNDURKAN_DIRI'].includes(b.coachingStatus)) {
+      stu.coachingStatus = b.coachingStatus;
+    }
+    if (b.kipStatus && ['AKTIF_KIP', 'NON_KIP', 'EVALUASI'].includes(b.kipStatus)) {
+      stu.kipStatus = b.kipStatus;
+    }
+    stu.updatedAt = new Date().toISOString();
+    appendAudit(req.currentUser!, 'UPDATE_STUDENT', 'STUDENT', `Memperbarui data mahasantri ${stu.fullName} (${stu.nim}) — status ${stu.coachingStatus}.`);
+    res.json({ student: stu });
+  });
+
+  app.post('/api/students/import', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const existingNims = new Set(dataset.students.map((s) => s.nim));
+    const validation = validateStudentImportRows(rows, existingNims);
+
+    const created: Student[] = [];
+    const placementErrors = [...validation.errors];
+
+    for (const row of validation.validRows) {
+      const gender = row.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
+      const matchingDorm = dataset.dormitories.find((d) => d.category === gender && d.status === 'AKTIF');
+      const availableRoom = matchingDorm
+        ? dataset.rooms.find((r) => r.dormitoryId === matchingDorm.id && r.status === 'AKTIF' && r.occupiedCount < r.capacity)
+        : undefined;
+
+      if (!matchingDorm || !availableRoom) {
+        placementErrors.push({
+          rowNumber: 0,
+          nim: row.nim,
+          message: `Tidak ada kamar ${gender} yang masih memiliki kapasitas tersedia.`,
+        });
+        continue;
+      }
+
+      const fac = dataset.faculties.find((f) => f.code.toUpperCase() === (row.facultyCode || '').toUpperCase()) || dataset.faculties[0];
+      const prodi = dataset.studyPrograms.find((p) => p.facultyId === fac.id) || dataset.studyPrograms[0];
+      const floor = dataset.floors.find((f) => f.id === availableRoom.floorId);
+      const studentId = `stu_${crypto.randomBytes(5).toString('hex')}`;
+      const userId = `usr_${studentId}`;
+      const nowIso = new Date().toISOString();
+      const email = sanitizePlainText(row.email || `${row.nim}@simahad.uinkendari.test`, 150).toLowerCase();
+
+      const stu: Student = {
+        id: studentId,
+        userId,
+        nim: row.nim,
+        fullName: sanitizePlainText(row.fullName, 140),
+        gender,
+        birthPlaceDate: 'Kendari, 2006',
+        facultyId: fac.id,
+        studyProgramId: prodi.id,
+        cohort: sanitizePlainText(row.cohort || '2025', 10),
+        phone: sanitizePlainText(row.phone || '-', 30),
+        email,
+        kipStatus: 'AKTIF_KIP',
+        entryYear: '2025',
+        coachingPeriod: dataset.institution.activePeriod,
+        coachingStatus: 'AKTIF',
+        dormitoryId: matchingDorm.id,
+        floorId: availableRoom.floorId,
+        roomId: availableRoom.id,
+        mentorId: floor?.mentorId || 'usr_pengasuh_1',
+        floorLeaderId: floor?.floorLeaderId || 'usr_mudabbir_1',
+        coachingGroupId: `grp_${availableRoom.floorId}`,
+        address: 'Kendari',
+        emergencyContact: '-',
+        guardianContact: '-',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      availableRoom.occupiedCount += 1;
+      dataset.students.unshift(stu);
+      dataset.users.push({
+        id: userId,
+        uid: userId,
+        email,
+        nim: stu.nim,
+        fullName: stu.fullName,
+        gender,
+        phone: stu.phone,
+        role: 'MAHASANTRI',
+        roleLabel: gender === 'PUTRA' ? 'Mahasantri Putra' : 'Mahasantri Putri',
+        status: 'ACTIVE',
+        scopeDormitoryId: matchingDorm.id,
+        scopeFloorId: availableRoom.floorId,
+        studentId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      created.push(stu);
+    }
+
+    appendAudit(req.currentUser!, 'IMPORT_STUDENTS', 'STUDENT', `Impor massal selesai: ${created.length} berhasil, ${placementErrors.length} ditolak.`);
+    res.json({ importedCount: created.length, errors: placementErrors });
+  });
+
+  // =========================================================================
+  // DORMITORY MANAGEMENT: ROOM TRANSFER & FACILITY REPORTS
+  // =========================================================================
+  app.post('/api/dormitories/transfer', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const studentId = String(req.body?.studentId ?? '');
+    const toRoomId = String(req.body?.toRoomId ?? '');
+    const reason = sanitizePlainText(req.body?.reason ?? '', 300);
+
+    const student = dataset.students.find((s) => s.id === studentId);
+    const toRoom = dataset.rooms.find((r) => r.id === toRoomId);
+    const toDorm = toRoom ? dataset.dormitories.find((d) => d.id === toRoom.dormitoryId) : undefined;
+    if (!student || !toRoom || !toDorm) {
+      res.status(404).json({ error: 'Mahasantri atau kamar tujuan tidak ditemukan.' });
+      return;
+    }
+    if (reason.length < 4) {
+      res.status(400).json({ error: 'Alasan mutasi kamar wajib diisi minimal 4 karakter.' });
+      return;
+    }
+
+    const check = validateRoomPlacement(student, toRoom, toDorm);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const fromRoom = dataset.rooms.find((r) => r.id === student.roomId);
+    const toFloor = dataset.floors.find((f) => f.id === toRoom.floorId);
+
+    if (fromRoom && fromRoom.occupiedCount > 0) {
+      fromRoom.occupiedCount -= 1;
+    }
+    toRoom.occupiedCount += 1;
+
+    const transferRecord = {
+      id: `trf_${crypto.randomBytes(5).toString('hex')}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      nim: student.nim,
+      fromDormitoryId: student.dormitoryId,
+      fromFloorId: student.floorId,
+      fromRoomId: student.roomId,
+      fromRoomNumber: fromRoom?.roomNumber || '-',
+      toDormitoryId: toDorm.id,
+      toFloorId: toRoom.floorId,
+      toRoomId: toRoom.id,
+      toRoomNumber: toRoom.roomNumber,
+      reason,
+      approvedBy: req.currentUser!.fullName,
+      createdAt: new Date().toISOString(),
+    };
+
+    student.dormitoryId = toDorm.id;
+    student.floorId = toRoom.floorId;
+    student.roomId = toRoom.id;
+    if (toFloor?.floorLeaderId) student.floorLeaderId = toFloor.floorLeaderId;
+    if (toFloor?.mentorId) student.mentorId = toFloor.mentorId;
+    student.updatedAt = new Date().toISOString();
+
+    const userAcc = dataset.users.find((u) => u.id === student.userId);
+    if (userAcc) {
+      userAcc.scopeDormitoryId = toDorm.id;
+      userAcc.scopeFloorId = toRoom.floorId;
+      userAcc.updatedAt = new Date().toISOString();
+    }
+
+    dataset.roomTransfers.unshift(transferRecord);
+    appendAudit(
+      req.currentUser!,
+      'ROOM_TRANSFER',
+      'DORMITORY',
+      `Mutasi ${student.fullName} (${student.nim}) dari ${transferRecord.fromRoomNumber} ke ${transferRecord.toRoomNumber}.`
+    );
+    res.json({ transfer: transferRecord, student });
+  });
+
+  app.post('/api/dormitories/facility-reports', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const roomId = String(req.body?.roomId ?? '');
+    const room = dataset.rooms.find((r) => r.id === roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Kamar tidak ditemukan.' });
+      return;
+    }
+    const itemName = sanitizePlainText(req.body?.itemName ?? '', 120);
+    const description = sanitizePlainText(req.body?.description ?? '', 400);
+    if (itemName.length < 2 || description.length < 5) {
+      res.status(400).json({ error: 'Nama fasilitas dan deskripsi kerusakan wajib diisi.' });
+      return;
+    }
+    const report = {
+      id: `facrep_${crypto.randomBytes(5).toString('hex')}`,
+      dormitoryId: room.dormitoryId,
+      floorId: room.floorId,
+      roomId: room.id,
+      roomNumber: room.roomNumber,
+      itemName,
+      description,
+      severity: (['RINGAN', 'SEDANG', 'BERAT'].includes(req.body?.severity) ? req.body.severity : 'RINGAN') as 'RINGAN' | 'SEDANG' | 'BERAT',
+      status: 'DILAPORKAN' as const,
+      reportedBy: req.currentUser!.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.facilityReports.unshift(report);
+    appendAudit(req.currentUser!, 'FACILITY_REPORT_CREATE', 'DORMITORY', `Laporan kerusakan ${itemName} di kamar ${room.roomNumber}.`);
+    res.status(201).json({ report });
+  });
+
+  app.patch('/api/dormitories/facility-reports/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const report = dataset.facilityReports.find((r) => r.id === req.params.id);
+    if (!report) {
+      res.status(404).json({ error: 'Laporan fasilitas tidak ditemukan.' });
+      return;
+    }
+    const nextStatus = String(req.body?.status ?? '').toUpperCase();
+    if (!['DILAPORKAN', 'DIPROSES', 'SELESAI'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Status laporan fasilitas tidak valid.' });
+      return;
+    }
+    report.status = nextStatus as 'DILAPORKAN' | 'DIPROSES' | 'SELESAI';
+    appendAudit(req.currentUser!, 'FACILITY_REPORT_UPDATE', 'DORMITORY', `Laporan ${report.itemName} (Kamar ${report.roomNumber}) → ${nextStatus}.`);
+    res.json({ report });
+  });
+
+  // =========================================================================
+  // COACHING ACTIVITIES & DYNAMIC CATEGORIES
+  // =========================================================================
+  app.post('/api/activity-categories', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const name = sanitizePlainText(req.body?.name ?? '', 100);
+    if (name.length < 3) {
+      res.status(400).json({ error: 'Nama kategori minimal 3 karakter.' });
+      return;
+    }
+    const cat = {
+      id: `cat_${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      mandatoryDefault: Boolean(req.body?.mandatoryDefault),
+      active: true,
+    };
+    dataset.activityCategories.push(cat);
+    appendAudit(req.currentUser!, 'CREATE_ACTIVITY_CATEGORY', 'ACTIVITY', `Menambahkan kategori kegiatan: ${name}.`);
+    res.status(201).json({ category: cat });
+  });
+
+  app.post('/api/activities', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const b = req.body ?? {};
+    const title = sanitizePlainText(b.title ?? '', 160);
+    const date = sanitizePlainText(b.date ?? '', 20);
+    const startTime = sanitizePlainText(b.startTime ?? '', 10);
+    const endTime = sanitizePlainText(b.endTime ?? '', 10);
+    if (title.length < 3 || !date || !startTime || !endTime) {
+      res.status(400).json({ error: 'Judul, tanggal, jam mulai, dan jam selesai kegiatan wajib diisi.' });
+      return;
+    }
+    const act: Activity = {
+      id: `act_${crypto.randomBytes(5).toString('hex')}`,
+      title,
+      categoryId: sanitizePlainText(b.categoryId || dataset.activityCategories[0]?.id || 'cat_lain', 60),
+      description: sanitizePlainText(b.description || '', 500),
+      date,
+      startTime,
+      endTime,
+      location: sanitizePlainText(b.location || 'Kompleks Ma’had Al-Jami’ah', 140),
+      picName: sanitizePlainText(b.picName || req.currentUser!.fullName, 120),
+      targetScope: (['SEMUA', 'PUTRA', 'PUTRI', 'LANTAI'].includes(b.targetScope) ? b.targetScope : 'SEMUA'),
+      targetFloorId: b.targetFloorId ? sanitizePlainText(b.targetFloorId, 60) : undefined,
+      mandatory: b.mandatory !== false,
+      recurrence: (['TUNGGAL', 'HARIAN', 'MINGGUAN'].includes(b.recurrence) ? b.recurrence : 'TUNGGAL'),
+      attendanceMethod: b.attendanceMethod === 'MANUAL' ? 'MANUAL' : 'QR_DINAMIS',
+      status: 'TERJADWAL',
+      createdAt: new Date().toISOString(),
+    };
+    dataset.activities.unshift(act);
+    appendAudit(req.currentUser!, 'CREATE_ACTIVITY', 'ACTIVITY', `Menjadwalkan kegiatan: ${title} (${date}).`);
+    res.status(201).json({ activity: act });
+  });
+
+  app.patch('/api/activities/:id/status', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const act = dataset.activities.find((a) => a.id === req.params.id);
+    if (!act) {
+      res.status(404).json({ error: 'Kegiatan tidak ditemukan.' });
+      return;
+    }
+    const nextStatus = String(req.body?.status ?? '').toUpperCase();
+    if (!['TERJADWAL', 'BERLANGSUNG', 'SELESAI', 'DIBATALKAN'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Status kegiatan tidak valid.' });
+      return;
+    }
+    act.status = nextStatus as Activity['status'];
+    appendAudit(req.currentUser!, 'UPDATE_ACTIVITY_STATUS', 'ACTIVITY', `Status kegiatan "${act.title}" → ${nextStatus}.`);
+    res.json({ activity: act });
+  });
+
+  // =========================================================================
+  // DYNAMIC QR CODE ATTENDANCE ENGINE (20-MIN ROTATION, SCOPE LOCKED)
+  // Hanya Mudabbir/Mudabbirah (khusus lantai binaannya) & Musyrif/Musyrifah/Pengasuh (seluruh mahasantri / lintas lantai).
+  // =========================================================================
+  app.post('/api/qr/sessions', requireAuth, requireRoles('PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const activityId = String(req.body?.activityId ?? '');
+    const rawScopeFloorId = String(req.body?.scopeFloorId || (actor.role === 'PENGASUH' ? 'ALL' : actor.scopeFloorId || ''));
+    const durationMinutes = Math.max(20, Math.min(240, Number(req.body?.durationMinutes) || 90));
+
+    const activity = dataset.activities.find((a) => a.id === activityId);
+    if (!activity) {
+      res.status(404).json({ error: 'Kegiatan pembinaan tidak ditemukan.' });
+      return;
+    }
+
+    let resolvedFloorId = rawScopeFloorId;
+    let resolvedDormitoryId = 'ALL';
+    let resolvedFloorName = 'Seluruh Mahasantri (Ma’had Putra & Ma’had Putri)';
+
+    if (rawScopeFloorId === 'ALL') {
+      if (actor.role !== 'PENGASUH') {
+        appendAudit(actor, 'QR_SESSION_DENIED', 'ATTENDANCE_SESSION', 'Mudabbir ditolak membuka sesi QR untuk seluruh mahasantri.', false);
+        res.status(403).json({
+          error: 'Akses ditolak: Mudabbir/Mudabbirah hanya berwenang menyediakan QR Presensi untuk lantai binaannya.',
+        });
+        return;
+      }
+    } else {
+      const floor = dataset.floors.find((f) => f.id === rawScopeFloorId);
+      if (!floor) {
+        res.status(404).json({ error: 'Lantai penugasan tidak ditemukan.' });
+        return;
+      }
+      if (!canOpenQrSessionForFloor(actor, floor.id, floor.dormitoryId)) {
+        appendAudit(actor, 'QR_SESSION_DENIED', 'ATTENDANCE_SESSION', `Ditolak membuka sesi QR lintas wilayah (${floor.name}).`, false);
+        res.status(403).json({ error: `Akses ditolak: Anda tidak berwenang membuka sesi presensi untuk ${floor.name}.` });
+        return;
+      }
+      resolvedFloorId = floor.id;
+      resolvedDormitoryId = floor.dormitoryId;
+      resolvedFloorName = floor.name;
+    }
+
+    const nowMs = Date.now();
+    const closesAtMs = nowMs + durationMinutes * 60 * 1000;
+    const sessionId = `sess_${crypto.randomBytes(6).toString('hex')}`;
+    const generated = generateDynamicQrToken({
+      sessionId,
+      activityId: activity.id,
+      scopeFloorId: resolvedFloorId,
+      sessionClosesAtMs: closesAtMs,
+      nowMs,
+      rotationTtlMs: QR_ROTATION_TTL_MS,
+      secret: QR_TOKEN_SECRET,
+    });
+
+    const session: AttendanceSession = {
+      id: sessionId,
+      activityId: activity.id,
+      activityTitle: activity.title,
+      scopeDormitoryId: resolvedDormitoryId,
+      scopeFloorId: resolvedFloorId,
+      scopeFloorName: resolvedFloorName,
+      openedBy: actor.id,
+      openedByName: actor.fullName,
+      openedAt: new Date(nowMs).toISOString(),
+      closesAt: new Date(closesAtMs).toISOString(),
+      status: 'OPEN',
+      activeTokenId: generated.tokenId,
+      activeToken: generated.token,
+      tokenIssuedAt: generated.issuedAt,
+      tokenExpiresAt: generated.expiresAt,
+      rotationCount: 0,
+    };
+
+    activity.status = 'BERLANGSUNG';
+    dataset.attendanceSessions.unshift(session);
+    appendAudit(actor, 'QR_SESSION_OPEN', 'ATTENDANCE_SESSION', `Membuka sesi QR dinamis ${activity.title} untuk ${resolvedFloorName}.`);
+    res.status(201).json({ session, serverTime: new Date(nowMs).toISOString() });
+  });
+
+  app.post('/api/qr/rotate', requireAuth, requireRoles('PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const session = dataset.attendanceSessions.find((s) => s.id === req.body?.sessionId);
+    if (!session) {
+      res.status(404).json({ error: 'Sesi presensi tidak ditemukan.' });
+      return;
+    }
+    if (session.status !== 'OPEN') {
+      res.status(400).json({ error: 'Sesi presensi sudah ditutup.' });
+      return;
+    }
+    if (!canOpenQrSessionForFloor(actor, session.scopeFloorId, session.scopeDormitoryId)) {
+      res.status(403).json({ error: 'Anda tidak berwenang memperbarui QR sesi wilayah lain.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const closesAtMs = Date.parse(session.closesAt);
+    if (nowMs >= closesAtMs) {
+      session.status = 'CLOSED';
+      res.status(400).json({ error: 'Waktu sesi telah berakhir sehingga QR tidak dapat diperbarui.' });
+      return;
+    }
+
+    const rotated = generateDynamicQrToken({
+      sessionId: session.id,
+      activityId: session.activityId,
+      scopeFloorId: session.scopeFloorId,
+      sessionClosesAtMs: closesAtMs,
+      nowMs,
+      rotationTtlMs: QR_ROTATION_TTL_MS,
+      secret: QR_TOKEN_SECRET,
+    });
+
+    session.activeTokenId = rotated.tokenId;
+    session.activeToken = rotated.token;
+    session.tokenIssuedAt = rotated.issuedAt;
+    session.tokenExpiresAt = rotated.expiresAt;
+    session.rotationCount += 1;
+
+    appendAudit(actor, 'QR_TOKEN_ROTATED', 'ATTENDANCE_SESSION', `Rotasi token QR #${session.rotationCount} untuk ${session.activityTitle} (${session.scopeFloorName}).`);
+    res.json({ session, serverTime: new Date(nowMs).toISOString() });
+  });
+
+  // Authoritative QR Validation endpoint (rate limited + atomic duplicate lock + cross-floor rejection)
+  app.post('/api/qr/validate', rateLimit('qr-scan', 30, 5 * 60 * 1000), requireAuth, (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    if (actor.role === 'PIMPINAN') {
+      res.status(403).json({ error: 'Akun Pimpinan tidak menggunakan fitur QR Presensi.' });
+      return;
+    }
+    const rawToken = String(req.body?.token ?? '').trim();
+    if (!rawToken) {
+      res.status(400).json({ error: 'Token QR Code wajib dipindai atau dimasukkan.' });
+      return;
+    }
+
+    // Identify target student: Mahasantri scans strictly for themselves!
+    let targetStudent: Student | undefined;
+    if (actor.role === 'MAHASANTRI') {
+      targetStudent = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
+    } else if (req.body?.simulateStudentId && (actor.role === 'PENGASUH' || actor.role === 'MUDABBIR')) {
+      targetStudent = dataset.students.find((s) => s.id === req.body.simulateStudentId);
+    }
+
+    if (!targetStudent) {
+      res.status(400).json({ error: 'Data mahasantri tidak ditemukan untuk pemindaian QR.' });
+      return;
+    }
+
+    // Locate session encoded inside token (or match activeToken)
+    const parts = rawToken.split('.');
+    let sessionIdFromPayload = '';
+    if (parts.length === 3) {
+      try {
+        const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        sessionIdFromPayload = String(decoded?.sid ?? '');
+      } catch {
+        // handled by validator
+      }
+    }
+
+    const session = dataset.attendanceSessions.find((s) => s.id === sessionIdFromPayload);
+    if (!session) {
+      appendAudit(actor, 'QR_SCAN_REJECTED', 'ATTENDANCE', 'Pemindaian QR ditolak: token/sesi tidak valid.', false);
+      res.status(400).json({ error: 'QR Code tidak valid atau sesi presensi tidak ditemukan.', code: 'MALFORMED_TOKEN' });
+      return;
+    }
+
+    const outcome = validateQrAttendanceScan({
+      rawToken,
+      student: targetStudent,
+      session,
+      existingAttendances: dataset.attendances,
+      activityStartIso: session.openedAt,
+      lateThresholdMinutes: dataset.institution.lateThresholdMinutes,
+      nowMs: Date.now(),
+      secret: QR_TOKEN_SECRET,
+    });
+
+    if (!outcome.ok || !outcome.status) {
+      appendAudit(
+        actor,
+        `QR_SCAN_REJECTED_${outcome.code}`,
+        'ATTENDANCE',
+        `Presensi QR ditolak untuk ${targetStudent.fullName} (${targetStudent.nim}): ${outcome.message}`,
+        false
+      );
+      res.status(400).json({ error: outcome.message, code: outcome.code });
+      return;
+    }
+
+    const record: AttendanceRecord = {
+      id: `att_${session.id}_${targetStudent.id}`,
+      sessionId: session.id,
+      activityId: session.activityId,
+      studentId: targetStudent.id,
+      userId: targetStudent.userId,
+      studentName: targetStudent.fullName,
+      nim: targetStudent.nim,
+      floorId: targetStudent.floorId,
+      status: outcome.status,
+      method: 'QR_DINAMIS',
+      recordedAt: new Date().toISOString(),
+      recordedBy: actor.id,
+    };
+
+    dataset.attendances.unshift(record);
+    appendAudit(
+      actor,
+      'QR_ATTENDANCE_RECORDED',
+      'ATTENDANCE',
+      `Presensi QR sah (${record.status}) untuk ${targetStudent.fullName} (${targetStudent.nim}) pada ${session.activityTitle}.`
+    );
+    res.status(201).json({ record, message: outcome.message });
+  });
+
+  // Authorized manual fallback attendance (device/network constraint with mandatory reason)
+  app.post('/api/qr/manual', requireAuth, requireRoles('PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const session = dataset.attendanceSessions.find((s) => s.id === req.body?.sessionId);
+    const student = dataset.students.find((s) => s.id === req.body?.studentId);
+    const status = req.body?.status;
+    const note = sanitizePlainText(req.body?.note ?? '', 250);
+
+    if (!session || !student) {
+      res.status(404).json({ error: 'Sesi presensi atau mahasantri tidak ditemukan.' });
+      return;
+    }
+    const studentMatchesSession = session.scopeFloorId === 'ALL' || student.floorId === session.scopeFloorId;
+    if (!canOpenQrSessionForFloor(actor, session.scopeFloorId, session.scopeDormitoryId) || !studentMatchesSession) {
+      res.status(403).json({ error: 'Presensi manual hanya diizinkan untuk mahasantri dalam wilayah penugasan sesi ini.' });
+      return;
+    }
+    if (!['HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT'].includes(status) || note.length < 5) {
+      res.status(400).json({ error: 'Status kehadiran dan alasan kendala perangkat/jaringan (min 5 karakter) wajib diisi.' });
+      return;
+    }
+    const existing = dataset.attendances.find((a) => a.sessionId === session.id && a.studentId === student.id);
+    if (existing) {
+      res.status(409).json({ error: 'Kehadiran mahasantri pada sesi ini sudah tercatat. Gunakan fitur Koreksi Presensi.' });
+      return;
+    }
+
+    const record: AttendanceRecord = {
+      id: `att_${session.id}_${student.id}`,
+      sessionId: session.id,
+      activityId: session.activityId,
+      studentId: student.id,
+      userId: student.userId,
+      studentName: student.fullName,
+      nim: student.nim,
+      floorId: student.floorId,
+      status,
+      method: 'MANUAL_OTORISASI',
+      recordedAt: new Date().toISOString(),
+      recordedBy: actor.id,
+      note,
+    };
+    dataset.attendances.unshift(record);
+    appendAudit(actor, 'MANUAL_ATTENDANCE', 'ATTENDANCE', `Presensi manual (${status}) untuk ${student.fullName}: ${note}.`);
+    res.status(201).json({ record });
+  });
+
+  // Close & Reconcile Session (Unmarked -> IZIN/SAKIT if approved permission, else ALPA)
+  app.post('/api/qr/close', requireAuth, requireRoles('PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const session = dataset.attendanceSessions.find((s) => s.id === req.body?.sessionId);
+    if (!session) {
+      res.status(404).json({ error: 'Sesi presensi tidak ditemukan.' });
+      return;
+    }
+    if (!canOpenQrSessionForFloor(actor, session.scopeFloorId, session.scopeDormitoryId)) {
+      res.status(403).json({ error: 'Anda tidak berwenang menutup sesi wilayah lain.' });
+      return;
+    }
+    if (session.status === 'RECONCILED') {
+      res.status(400).json({ error: 'Sesi sudah ditutup dan direkonsiliasi.' });
+      return;
+    }
+
+    const activity = dataset.activities.find((a) => a.id === session.activityId);
+    const activityDate = activity?.date || new Date().toISOString().slice(0, 10);
+    const scopedStudents = dataset.students.filter(
+      (s) => s.coachingStatus === 'AKTIF' && (session.scopeFloorId === 'ALL' || s.floorId === session.scopeFloorId)
+    );
+    const sessionRecords = dataset.attendances.filter((a) => a.sessionId === session.id);
+
+    let alpaCount = 0;
+    let izinCount = 0;
+    for (const stu of scopedStudents) {
+      const recon = reconcileUnmarkedStudentStatus(stu.id, session.activityId, activityDate, sessionRecords, dataset.permissionRequests);
+      if (!recon.alreadyMarked && recon.reconciledStatus && recon.method) {
+        dataset.attendances.unshift({
+          id: `att_${session.id}_${stu.id}`,
+          sessionId: session.id,
+          activityId: session.activityId,
+          studentId: stu.id,
+          userId: stu.userId,
+          studentName: stu.fullName,
+          nim: stu.nim,
+          floorId: stu.floorId,
+          status: recon.reconciledStatus,
+          method: recon.method,
+          recordedAt: new Date().toISOString(),
+          recordedBy: actor.id,
+          note: recon.method === 'REKONSILIASI_IZIN' ? 'Terintegrasi dari izin yang disetujui.' : 'Tidak tercatat hadir hingga sesi ditutup.',
+        });
+        if (recon.reconciledStatus === 'ALPA') alpaCount += 1;
+        else izinCount += 1;
+      }
+    }
+
+    session.status = 'RECONCILED';
+    session.activeToken = '';
+    appendAudit(
+      actor,
+      'QR_SESSION_CLOSED_RECONCILED',
+      'ATTENDANCE_SESSION',
+      `Menutup & rekonsiliasi sesi ${session.activityTitle} (${session.scopeFloorName}): ${izinCount} izin/sakit, ${alpaCount} alpa.`
+    );
+    res.json({ session, reconciled: { izinCount, alpaCount } });
+  });
+
+  // Attendance Correction Request & Approval
+  app.post('/api/qr/corrections', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const attendance = dataset.attendances.find((a) => a.id === req.body?.attendanceId);
+    const newStatus = req.body?.newStatus;
+    const reason = sanitizePlainText(req.body?.reason ?? '', 300);
+
+    if (!attendance || !['HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'ALPA'].includes(newStatus) || reason.length < 5) {
+      res.status(400).json({ error: 'Data presensi, status baru, dan alasan koreksi (min 5 karakter) wajib valid.' });
+      return;
+    }
+
+    const act = dataset.activities.find((a) => a.id === attendance.activityId);
+    const corr = {
+      id: `corr_${crypto.randomBytes(5).toString('hex')}`,
+      attendanceId: attendance.id,
+      studentId: attendance.studentId,
+      studentName: attendance.studentName,
+      activityTitle: act?.title || attendance.activityId,
+      previousStatus: attendance.status,
+      newStatus,
+      reason,
+      requestedBy: actor.fullName,
+      status: 'MENUNGGU' as const,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.attendanceCorrections.unshift(corr);
+    appendAudit(actor, 'ATTENDANCE_CORRECTION_REQUEST', 'ATTENDANCE', `Pengajuan koreksi ${attendance.studentName}: ${attendance.status} -> ${newStatus}.`);
+    res.status(201).json({ correction: corr });
+  });
+
+  app.post('/api/qr/corrections/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const corr = dataset.attendanceCorrections.find((c) => c.id === req.params.id);
+    if (!corr || corr.status !== 'MENUNGGU') {
+      res.status(404).json({ error: 'Pengajuan koreksi tidak ditemukan atau sudah diproses.' });
+      return;
+    }
+    const approve = Boolean(req.body?.approve);
+    corr.status = approve ? 'DISETUJUI' : 'DITOLAK';
+    corr.approvedBy = actor.fullName;
+    corr.resolvedAt = new Date().toISOString();
+
+    if (approve) {
+      const att = dataset.attendances.find((a) => a.id === corr.attendanceId);
+      if (att) {
+        att.status = corr.newStatus;
+        att.note = `Dikoreksi (${corr.previousStatus} → ${corr.newStatus}): ${corr.reason}`;
+      }
+    }
+    appendAudit(actor, 'ATTENDANCE_CORRECTION_RESOLVED', 'ATTENDANCE', `Koreksi presensi ${corr.studentName} ${corr.status} oleh ${actor.fullName}.`);
+    res.json({ correction: corr });
+  });
+
+  // =========================================================================
+  // PERMISSION REQUESTS WORKFLOW
+  // =========================================================================
+  app.post('/api/permissions', requireAuth, requireRoles('MAHASANTRI', 'SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student =
+      actor.role === 'MAHASANTRI'
+        ? dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id)
+        : dataset.students.find((s) => s.id === req.body?.studentId);
+
+    if (!student) {
+      res.status(404).json({ error: 'Data mahasantri tidak ditemukan.' });
+      return;
+    }
+
+    const type = sanitizePlainText(req.body?.type ?? '', 80);
+    const reason = sanitizePlainText(req.body?.reason ?? '', 500);
+    const destination = sanitizePlainText(req.body?.destination ?? '', 200);
+    const contactDuringLeave = sanitizePlainText(req.body?.contactDuringLeave || student.phone, 40);
+    const startTime = sanitizePlainText(req.body?.startTime ?? '', 40);
+    const endTime = sanitizePlainText(req.body?.endTime ?? '', 40);
+
+    if (!type || reason.length < 5 || !startTime || !endTime) {
+      res.status(400).json({ error: 'Jenis izin, alasan (min 5 karakter), dan waktu mulai/selesai wajib diisi.' });
+      return;
+    }
+
+    const requiresLeaderApproval = type.toLowerCase().includes('menginap') || type.toLowerCase().includes('pulang');
+    const nowIso = new Date().toISOString();
+    const perm: PermissionRequest = {
+      id: `perm_${crypto.randomBytes(5).toString('hex')}`,
+      code: `IZN-${new Date().getFullYear()}-${String(dataset.permissionRequests.length + 1).padStart(3, '0')}`,
+      studentId: student.id,
+      userId: student.userId,
+      studentName: student.fullName,
+      nim: student.nim,
+      dormitoryId: student.dormitoryId,
+      floorId: student.floorId,
+      type,
+      reason,
+      destination,
+      contactDuringLeave,
+      startTime,
+      endTime,
+      affectedActivityIds: Array.isArray(req.body?.affectedActivityIds) ? req.body.affectedActivityIds.slice(0, 10) : [],
+      status: 'MENUNGGU_VERIFIKASI',
+      requiresLeaderApproval,
+      history: [
+        {
+          step: 'Pengajuan Mahasantri',
+          actorId: actor.id,
+          actorName: actor.fullName,
+          actorRole: actor.role,
+          decision: 'DIAJUKAN',
+          note: reason,
+          timestamp: nowIso,
+        },
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    dataset.permissionRequests.unshift(perm);
+    appendAudit(actor, 'PERMISSION_SUBMIT', 'PERMISSION_REQUEST', `Pengajuan ${perm.code} (${type}) oleh ${student.fullName}.`);
+    res.status(201).json({ permission: perm });
+  });
+
+  app.post('/api/permissions/:id/action', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const perm = dataset.permissionRequests.find((p) => p.id === req.params.id);
+    if (!perm) {
+      res.status(404).json({ error: 'Data perizinan tidak ditemukan.' });
+      return;
+    }
+
+    // Scope guard for Mudabbir & Pengasuh
+    if (actor.role === 'MUDABBIR' && perm.floorId !== actor.scopeFloorId) {
+      res.status(403).json({ error: 'Akses ditolak: perizinan berada di luar lantai penugasan Anda.' });
+      return;
+    }
+    if (actor.role === 'PENGASUH' && actor.scopeDormitoryId && perm.dormitoryId !== actor.scopeDormitoryId) {
+      res.status(403).json({ error: 'Akses ditolak: perizinan berada di luar asrama binaan Anda.' });
+      return;
+    }
+
+    const decision = String(req.body?.decision ?? '');
+    const note = sanitizePlainText(req.body?.note || 'Diproses oleh petugas.', 300);
+    const nowIso = new Date().toISOString();
+
+    if (decision === 'VERIFIKASI') {
+      perm.status = 'MENUNGGU_PERSETUJUAN';
+    } else if (decision === 'REVISI') {
+      perm.status = 'PERLU_REVISI';
+    } else if (decision === 'DISETUJUI') {
+      if (actor.role === 'MUDABBIR') {
+        res.status(403).json({ error: 'Mudabbir/Mudabbirah hanya berwenang melakukan verifikasi awal, bukan persetujuan final.' });
+        return;
+      }
+      perm.status = 'DISETUJUI';
+    } else if (decision === 'DITOLAK') {
+      perm.status = 'DITOLAK';
+    } else if (decision === 'SELESAI') {
+      perm.status = 'SELESAI';
+      perm.returnedAt = nowIso;
+      perm.isLateReturn = Date.now() > Date.parse(perm.endTime);
+    } else {
+      res.status(400).json({ error: 'Keputusan persetujuan tidak valid.' });
+      return;
+    }
+
+    perm.history.push({
+      step: `${actor.roleLabel}`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      actorRole: actor.role,
+      decision: decision as 'VERIFIKASI' | 'REVISI' | 'DISETUJUI' | 'DITOLAK' | 'SELESAI',
+      note,
+      timestamp: nowIso,
+    });
+    perm.updatedAt = nowIso;
+
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+      userId: perm.userId,
+      title: `Status Izin ${perm.code}: ${perm.status.replace(/_/g, ' ')}`,
+      message: `${actor.fullName} memperbarui status pengajuan izin Anda (${note}).`,
+      type: 'IZIN',
+      read: false,
+      createdAt: nowIso,
+    });
+
+    appendAudit(actor, `PERMISSION_${decision}`, 'PERMISSION_REQUEST', `Perizinan ${perm.code} (${perm.studentName}) → ${perm.status}.`);
+    res.json({ permission: perm });
+  });
+
+  // =========================================================================
+  // DISCIPLINE (EDUCATIONAL) & ACHIEVEMENTS
+  // =========================================================================
+  app.post('/api/discipline/violations', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = dataset.students.find((s) => s.id === req.body?.studentId);
+    const rule = dataset.disciplineRules.find((r) => r.id === req.body?.ruleId);
+    const chronology = sanitizePlainText(req.body?.chronology ?? '', 500);
+    if (!student || !rule || chronology.length < 5) {
+      res.status(400).json({ error: 'Mahasantri, jenis tata tertib, dan kronologi wajib diisi.' });
+      return;
+    }
+    if (!canUserAccessStudent(actor, student)) {
+      res.status(403).json({ error: 'Mahasantri berada di luar wilayah binaan Anda.' });
+      return;
+    }
+    // Educational discipline: NEVER auto-impose sanctions solely by point calculation!
+    const vio = {
+      id: `vio_${crypto.randomBytes(5).toString('hex')}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      nim: student.nim,
+      floorId: student.floorId,
+      ruleId: rule.id,
+      ruleTitle: rule.title,
+      category: rule.category,
+      points: rule.points,
+      chronology,
+      status: 'DILAPORKAN' as const,
+      recordedBy: actor.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.violationRecords.unshift(vio);
+    appendAudit(actor, 'VIOLATION_RECORDED', 'DISCIPLINE', `Mencatat kejadian kedisiplinan ${student.fullName} (${rule.code}).`);
+    res.status(201).json({ violation: vio });
+  });
+
+  app.post('/api/discipline/violations/:id/followup', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const vio = dataset.violationRecords.find((v) => v.id === req.params.id);
+    if (!vio) {
+      res.status(404).json({ error: 'Catatan kedisiplinan tidak ditemukan.' });
+      return;
+    }
+    const followUpDecision = sanitizePlainText(req.body?.followUpDecision ?? '', 400);
+    const studentClarification = sanitizePlainText(req.body?.studentClarification ?? vio.studentClarification ?? '', 400);
+    const status = ['KLARIFIKASI', 'PEMBINAAN', 'SELESAI'].includes(req.body?.status) ? req.body.status : 'PEMBINAAN';
+    if (followUpDecision.length < 5) {
+      res.status(400).json({ error: 'Keputusan tindak lanjut pembinaan oleh petugas wajib diisi.' });
+      return;
+    }
+    vio.followUpDecision = followUpDecision;
+    vio.studentClarification = studentClarification;
+    vio.status = status;
+    vio.decidedBy = actor.fullName;
+    appendAudit(actor, 'DISCIPLINE_FOLLOWUP', 'DISCIPLINE', `Menetapkan tindak lanjut pembinaan ${vio.studentName} → ${status}.`);
+    res.json({ violation: vio });
+  });
+
+  app.post('/api/discipline/achievements', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = dataset.students.find((s) => s.id === req.body?.studentId);
+    const title = sanitizePlainText(req.body?.title ?? '', 180);
+    if (!student || title.length < 4) {
+      res.status(400).json({ error: 'Mahasantri dan judul prestasi wajib diisi.' });
+      return;
+    }
+    const ach = {
+      id: `ach_${crypto.randomBytes(5).toString('hex')}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      nim: student.nim,
+      floorId: student.floorId,
+      title,
+      category: sanitizePlainText(req.body?.category || 'Prestasi Pembinaan', 80),
+      level: (['MAHAD', 'KAMPUS', 'REGIONAL', 'NASIONAL'].includes(req.body?.level) ? req.body.level : 'MAHAD') as 'MAHAD' | 'KAMPUS' | 'REGIONAL' | 'NASIONAL',
+      date: sanitizePlainText(req.body?.date || new Date().toISOString().slice(0, 10), 20),
+      description: sanitizePlainText(req.body?.description || '', 400),
+      recordedBy: actor.fullName,
+    };
+    dataset.achievements.unshift(ach);
+    appendAudit(actor, 'ACHIEVEMENT_RECORDED', 'ACHIEVEMENT', `Mencatat prestasi ${title} untuk ${student.fullName}.`);
+    res.status(201).json({ achievement: ach });
+  });
+
+  // =========================================================================
+  // COACHING JOURNALS (GENERAL VS CONFIDENTIAL INDIVIDUAL)
+  // =========================================================================
+  app.post('/api/journals', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const journalType = req.body?.journalType === 'PENGASUHAN_INDIVIDUAL' ? 'PENGASUHAN_INDIVIDUAL' : 'UMUM_KEGIATAN';
+    const topic = sanitizePlainText(req.body?.topic ?? '', 180);
+    const observation = sanitizePlainText(req.body?.observation ?? '', 600);
+    if (topic.length < 3 || observation.length < 5) {
+      res.status(400).json({ error: 'Materi/topik dan hasil pengamatan wajib diisi.' });
+      return;
+    }
+    const student = req.body?.studentId ? dataset.students.find((s) => s.id === req.body.studentId) : undefined;
+    const jrn: CoachingJournal = {
+      id: `jrn_${crypto.randomBytes(5).toString('hex')}`,
+      journalType,
+      confidential: journalType === 'PENGASUHAN_INDIVIDUAL',
+      date: sanitizePlainText(req.body?.date || new Date().toISOString().slice(0, 10), 20),
+      coachingType: sanitizePlainText(req.body?.coachingType || 'Pembinaan Harian', 80),
+      authorId: actor.id,
+      authorName: actor.fullName,
+      authorRole: actor.role,
+      floorId: sanitizePlainText(req.body?.floorId || actor.scopeFloorId || student?.floorId || 'floor_putra_1', 60),
+      studentId: student?.id,
+      studentName: student?.fullName,
+      topic,
+      observation,
+      progressNote: sanitizePlainText(req.body?.progressNote || '', 500),
+      obstacles: sanitizePlainText(req.body?.obstacles || '-', 400),
+      recommendation: sanitizePlainText(req.body?.recommendation || '-', 400),
+      createdAt: new Date().toISOString(),
+    };
+    dataset.coachingJournals.unshift(jrn);
+    appendAudit(actor, 'JOURNAL_CREATED', 'COACHING_JOURNAL', `Menulis ${journalType} (${topic}).`);
+    res.status(201).json({ journal: jrn });
+  });
+
+  app.post('/api/journals/:id/verify', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+    const jrn = dataset.coachingJournals.find((j) => j.id === req.params.id);
+    if (!jrn) {
+      res.status(404).json({ error: 'Jurnal tidak ditemukan.' });
+      return;
+    }
+    jrn.verifiedBy = req.currentUser!.fullName;
+    jrn.verifiedAt = new Date().toISOString();
+    appendAudit(req.currentUser!, 'JOURNAL_VERIFIED', 'COACHING_JOURNAL', `Memverifikasi jurnal ${jrn.topic}.`);
+    res.json({ journal: jrn });
+  });
+
+  // =========================================================================
+  // COACHING EVALUATION & LHPM WORKFLOW
+  // =========================================================================
+  app.put('/api/evaluations/indicators', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const incoming = Array.isArray(req.body?.indicators) ? req.body.indicators : [];
+    const check = validateIndicatorWeights(incoming);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    dataset.evaluationIndicators = incoming;
+    appendAudit(req.currentUser!, 'UPDATE_EVALUATION_INDICATORS', 'EVALUATION', 'Memperbarui bobot indikator evaluasi (total 100%).');
+    res.json({ indicators: dataset.evaluationIndicators });
+  });
+
+  app.post('/api/evaluations/save', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const studentId = String(req.body?.studentId ?? '');
+    const student = dataset.students.find((s) => s.id === studentId);
+    if (!student) {
+      res.status(404).json({ error: 'Mahasantri tidak ditemukan.' });
+      return;
+    }
+    if (!canUserAccessStudent(actor, student)) {
+      res.status(403).json({ error: 'Mahasantri berada di luar wilayah pembinaan Anda.' });
+      return;
+    }
+
+    let record = dataset.evaluationRecords.find((e) => e.studentId === studentId);
+    if (record && !canEditEvaluationRecord(actor.role, record.status)) {
+      res.status(403).json({ error: 'Evaluasi telah difinalisasi/dipublikasikan dan terkunci. Diperlukan pembukaan resmi oleh Administrator.' });
+      return;
+    }
+
+    const rawScores = (req.body?.scores ?? {}) as Record<string, number | null>;
+    const sanitizedScores: Record<string, number | null> = {};
+    for (const ind of dataset.evaluationIndicators) {
+      const v = rawScores[ind.id];
+      sanitizedScores[ind.id] = v === null || v === undefined || String(v) === '' ? null : Math.max(0, Math.min(100, Number(v)));
+    }
+
+    const calc = calculateWeightedEvaluation(dataset.evaluationIndicators, sanitizedScores);
+    const dorm = dataset.dormitories.find((d) => d.id === student.dormitoryId);
+    const room = dataset.rooms.find((r) => r.id === student.roomId);
+    const fac = dataset.faculties.find((f) => f.id === student.facultyId);
+    const prodi = dataset.studyPrograms.find((p) => p.id === student.studyProgramId);
+
+    // Compute actual attendance summary from attendances collection
+    const stuAtt = dataset.attendances.filter((a) => a.studentId === student.id);
+    const hadir = stuAtt.filter((a) => a.status === 'HADIR').length;
+    const terlambat = stuAtt.filter((a) => a.status === 'TERLAMBAT').length;
+    const izin = stuAtt.filter((a) => a.status === 'IZIN').length;
+    const sakit = stuAtt.filter((a) => a.status === 'SAKIT').length;
+    const alpa = stuAtt.filter((a) => a.status === 'ALPA').length;
+    const total = stuAtt.length;
+    const percentage = total > 0 ? Math.round(((hadir + terlambat) / total) * 100) : 0;
+
+    if (!record) {
+      record = {
+        id: `eval_${student.id}`,
+        studentId: student.id,
+        userId: student.userId,
+        studentName: student.fullName,
+        nim: student.nim,
+        dormitoryName: dorm?.name || '-',
+        floorId: student.floorId,
+        roomNumber: room?.roomNumber || '-',
+        facultyName: fac?.name || '-',
+        studyProgramName: prodi?.name || '-',
+        periodId: 'per_2025_1',
+        periodName: dataset.institution.activePeriod,
+        scores: sanitizedScores,
+        finalScore: calc.finalScore,
+        predicate: calc.predicate,
+        attendanceSummary: { hadir, terlambat, izin, sakit, alpa, percentage },
+        publicNote: sanitizePlainText(req.body?.publicNote || '', 800),
+        recommendation: sanitizePlainText(req.body?.recommendation || '', 600),
+        status: 'DRAFT',
+        updatedAt: new Date().toISOString(),
+      };
+      dataset.evaluationRecords.unshift(record);
+    } else {
+      record.scores = sanitizedScores;
+      record.finalScore = calc.finalScore;
+      record.predicate = calc.predicate;
+      record.attendanceSummary = { hadir, terlambat, izin, sakit, alpa, percentage };
+      record.publicNote = sanitizePlainText(req.body?.publicNote ?? record.publicNote, 800);
+      record.recommendation = sanitizePlainText(req.body?.recommendation ?? record.recommendation, 600);
+      record.updatedAt = new Date().toISOString();
+    }
+
+    appendAudit(actor, 'EVALUATION_SAVED', 'EVALUATION', `Menyimpan evaluasi ${student.fullName} (Nilai: ${calc.finalScore ?? 'Belum Dinilai'}).`);
+    res.json({ evaluation: record });
+  });
+
+  app.post('/api/evaluations/:id/transition', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const ev = dataset.evaluationRecords.find((e) => e.id === req.params.id);
+    if (!ev) {
+      res.status(404).json({ error: 'Catatan evaluasi tidak ditemukan.' });
+      return;
+    }
+    const nextStatus = req.body?.nextStatus as EvaluationStatus;
+    const validFlow: Record<EvaluationStatus, EvaluationStatus[]> = {
+      DRAFT: ['TERVERIFIKASI'],
+      TERVERIFIKASI: ['FINAL', 'DRAFT'],
+      FINAL: ['DIPUBLIKASIKAN', 'DRAFT'],
+      DIPUBLIKASIKAN: ['ARSIP', 'DRAFT'],
+      ARSIP: ['DRAFT'],
+    };
+
+    if (!validFlow[ev.status]?.includes(nextStatus)) {
+      res.status(400).json({ error: `Transisi status dari ${ev.status} ke ${nextStatus} tidak diperbolehkan.` });
+      return;
+    }
+    if ((ev.status === 'FINAL' || ev.status === 'DIPUBLIKASIKAN' || ev.status === 'ARSIP') && nextStatus === 'DRAFT') {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_OPERATOR') {
+        res.status(403).json({ error: 'Pembukaan kembali evaluasi yang telah difinalisasi memerlukan otorisasi Administrator.' });
+        return;
+      }
+    }
+    if (nextStatus !== 'DRAFT' && ev.finalScore === null) {
+      res.status(400).json({ error: 'Evaluasi yang belum dinilai tidak dapat diverifikasi atau dipublikasikan.' });
+      return;
+    }
+
+    ev.status = nextStatus;
+    if (nextStatus === 'TERVERIFIKASI') ev.verifierName = actor.fullName;
+    if (nextStatus === 'FINAL' || nextStatus === 'DIPUBLIKASIKAN') ev.approverName = actor.fullName;
+    ev.updatedAt = new Date().toISOString();
+
+    if (nextStatus === 'DIPUBLIKASIKAN') {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: ev.userId,
+        title: 'LHPM Anda Telah Dipublikasikan',
+        message: `Laporan Hasil Pembinaan Mahasantri periode ${ev.periodName} kini dapat dilihat dan diunduh.`,
+        type: 'EVALUASI',
+        read: false,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    appendAudit(actor, `EVALUATION_${nextStatus}`, 'EVALUATION', `Status LHPM ${ev.studentName} diubah menjadi ${nextStatus}.`);
+    res.json({ evaluation: ev });
+  });
+
+  // =========================================================================
+  // LETTERS & CORRESPONDENCE
+  // =========================================================================
+  app.post('/api/letters', requireAuth, (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const type = sanitizePlainText(req.body?.type ?? '', 100);
+    const subject = sanitizePlainText(req.body?.subject ?? '', 220);
+    const direction =
+      actor.role === 'MAHASANTRI'
+        ? 'PENGAJUAN_MAHASANTRI'
+        : (['MASUK', 'KELUAR', 'PENGAJUAN_MAHASANTRI'].includes(req.body?.direction) ? req.body.direction : 'KELUAR');
+
+    if (type.length < 3 || subject.length < 5) {
+      res.status(400).json({ error: 'Jenis surat dan perihal wajib diisi.' });
+      return;
+    }
+
+    const seqNo = String(dataset.letters.length + 41).padStart(3, '0');
+    const letter: LetterRecord = {
+      id: `ltr_${crypto.randomBytes(5).toString('hex')}`,
+      direction,
+      letterNumber: direction === 'MASUK' ? sanitizePlainText(req.body?.letterNumber || `SM-${seqNo}`, 80) : `DRAFT-${new Date().getFullYear()}-${seqNo}`,
+      type,
+      subject,
+      requesterId: actor.id,
+      requesterName: sanitizePlainText(req.body?.requesterName || actor.fullName, 140),
+      status: 'DIAJUKAN',
+      createdAt: new Date().toISOString(),
+    };
+    dataset.letters.unshift(letter);
+    appendAudit(actor, 'LETTER_CREATED', 'LETTER', `Mengajukan/mencatat ${type}: ${subject}.`);
+    res.status(201).json({ letter });
+  });
+
+  app.post('/api/letters/:id/status', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const letter = dataset.letters.find((l) => l.id === req.params.id);
+    if (!letter) {
+      res.status(404).json({ error: 'Dokumen surat tidak ditemukan.' });
+      return;
+    }
+    const status = req.body?.status;
+    if (!['DIVERIFIKASI', 'DISETUJUI', 'DITERBITKAN', 'DIBATALKAN'].includes(status)) {
+      res.status(400).json({ error: 'Status surat tidak valid.' });
+      return;
+    }
+    if (status === 'DITERBITKAN' && letter.status !== 'DISETUJUI' && actor.role !== 'SUPER_ADMIN' && actor.role !== 'PIMPINAN') {
+      res.status(400).json({ error: 'Dokumen resmi hanya dapat diterbitkan setelah melalui persetujuan resmi.' });
+      return;
+    }
+    letter.status = status;
+    if (req.body?.dispositionNote) letter.dispositionNote = sanitizePlainText(req.body.dispositionNote, 300);
+    if (status === 'DISETUJUI' || status === 'DITERBITKAN') {
+      letter.approvedBy = actor.fullName;
+    }
+    if (status === 'DITERBITKAN') {
+      const month = String(new Date().getMonth() + 1).padStart(2, '0');
+      const year = new Date().getFullYear();
+      if (letter.letterNumber.startsWith('DRAFT-')) {
+        letter.letterNumber = `B-${String(dataset.letters.length + 100)}/Un.23/UPT.MA/PP.00.9/${month}/${year}`;
+      }
+      letter.issuedAt = new Date().toISOString();
+    }
+    appendAudit(actor, `LETTER_${status}`, 'LETTER', `Surat ${letter.letterNumber} → ${status}.`);
+    res.json({ letter });
+  });
+
+  // =========================================================================
+  // ANNOUNCEMENTS & NOTIFICATIONS
+  // =========================================================================
+  app.post('/api/announcements', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const title = sanitizePlainText(req.body?.title ?? '', 180);
+    const content = sanitizePlainText(req.body?.content ?? '', 2500);
+    const targetAudience = req.body?.targetAudience || 'SEMUA_PENGGUNA';
+    const isPublic = targetAudience === 'PUBLIK' && (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_OPERATOR' || actor.role === 'PIMPINAN');
+
+    if (title.length < 3 || content.length < 5) {
+      res.status(400).json({ error: 'Judul dan isi pengumuman wajib diisi.' });
+      return;
+    }
+
+    const ann: Announcement = {
+      id: `ann_${crypto.randomBytes(5).toString('hex')}`,
+      title,
+      content,
+      category: (['UMUM', 'KEGIATAN', 'ASRAMA', 'EVALUASI', 'DARURAT'].includes(req.body?.category) ? req.body.category : 'UMUM'),
+      targetAudience: actor.role === 'MUDABBIR' ? 'LANTAI_TERTENTU' : targetAudience,
+      targetFloorId: actor.role === 'MUDABBIR' ? actor.scopeFloorId : req.body?.targetFloorId,
+      isPublic,
+      createdBy: actor.id,
+      createdByName: actor.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.announcements.unshift(ann);
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+      userId: 'ALL',
+      title: `Pengumuman: ${title}`,
+      message: content.slice(0, 140),
+      type: 'PENGUMUMAN',
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+    appendAudit(actor, 'ANNOUNCEMENT_PUBLISHED', 'ANNOUNCEMENT', `Menerbitkan pengumuman "${title}" (Target: ${ann.targetAudience}).`);
+    res.status(201).json({ announcement: ann });
+  });
+
+  app.delete('/api/announcements/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const idx = dataset.announcements.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Pengumuman tidak ditemukan.' });
+      return;
+    }
+    const [removed] = dataset.announcements.splice(idx, 1);
+    appendAudit(req.currentUser!, 'ANNOUNCEMENT_DELETED', 'ANNOUNCEMENT', `Menghapus pengumuman "${removed.title}".`);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/notifications/:id/read', requireAuth, (req: AuthenticatedRequest, res) => {
+    const ntf = dataset.notifications.find((n) => n.id === req.params.id);
+    if (ntf) ntf.read = true;
+    res.json({ ok: true });
+  });
+
+  // =========================================================================
+  // DEMO DATA SEED & SAFE RESET (SUPER ADMIN ONLY)
+  // =========================================================================
+  app.post('/api/admin/seed-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const prevInstitution = dataset.institution;
+    const prevDormImages = new Map(dataset.dormitories.map((d) => [d.id, d.imageUrl]));
+    dataset = createSyntheticDemoDataset(QR_TOKEN_SECRET);
+    dataset.institution = {
+      ...dataset.institution,
+      logoDataUrl: prevInstitution.logoDataUrl,
+      heroBannerDataUrl: prevInstitution.heroBannerDataUrl ?? null,
+    };
+    for (const d of dataset.dormitories) {
+      const customImg = prevDormImages.get(d.id);
+      if (customImg && customImg.startsWith('data:image/')) {
+        d.imageUrl = customImg;
+      }
+    }
+    appendAudit(req.currentUser!, 'SEED_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis (2 gedung, 6 lantai, 24 kamar, 120 mahasantri) berhasil di-seed ulang.');
+    res.json({ ok: true, demoSeeded: true });
+  });
+
+  app.post('/api/admin/reset-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const prevInstitution = dataset.institution;
+    dataset = createEmptyDataset();
+    dataset.institution = {
+      ...dataset.institution,
+      logoDataUrl: prevInstitution.logoDataUrl,
+      heroBannerDataUrl: prevInstitution.heroBannerDataUrl ?? null,
+    };
+    appendAudit(req.currentUser!, 'RESET_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis dibersihkan secara aman.');
+    res.json({ ok: true, demoSeeded: false });
+  });
+
+  // Audit log entry for sensitive report exports
+  app.post('/api/audit/export', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const reportName = sanitizePlainText(req.body?.reportName || 'Laporan SIMA’HAD', 120);
+    const format = sanitizePlainText(req.body?.format || 'PDF', 20);
+    appendAudit(req.currentUser!, 'EXPORT_REPORT', 'REPORT', `Mengekspor ${reportName} dalam format ${format}.`);
+    res.json({ ok: true });
+  });
+
+  const httpServer = http.createServer(app);
+
+  // =========================================================================
+  // VITE DEV MIDDLEWARE OR PRODUCTION STATIC DIST
+  // =========================================================================
+  if (!IS_PROD) {
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distPath, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build belum tersedia. Jalankan npm run build.');
+      }
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`SIMA’HAD server aktif pada http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Gagal menjalankan server SIMA’HAD:', err);
+  process.exit(1);
+});

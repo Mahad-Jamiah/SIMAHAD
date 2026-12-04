@@ -1,0 +1,62 @@
+# Dokumentasi Teknis & Panduan SIMA’HAD V1.0
+**Sistem Informasi Ma’had Al-Jami’ah — Universitas Islam Negeri Kendari**
+
+## 1. Arsitektur Sistem
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router DOM, Recharts, Lucide Icons, `qrcode`, `html5-qrcode`, `xlsx`, `jspdf` + `jspdf-autotable`.
+- **Backend**: Node.js + Express (`server.ts`) dengan REST API modular, validasi sisi server, otorisasi berbasis peran (RBAC) dan cakupan wilayah (*scope-based authorization*), rate limiting, dan penandatanganan HMAC-SHA256 untuk Dynamic QR Code.
+- **Database & Autentikasi**: Firebase Authentication (Google Auth & dukungan Email/Password) + Cloud Firestore (`firebase-blueprint.json`, `firestore.rules`) + Development Server Store yang dapat di-seed dan di-reset secara aman.
+- **Zona Waktu & Format**: `Asia/Makassar` (WITA), tanggal `DD MMMM YYYY`, waktu 24 jam.
+
+## 2. Conceptual Entity Relationship Diagram (ERD)
+```text
+InstitutionSettings (1)
+CoachingYears (1) ───< CoachingPeriods (N)
+Faculties (1) ───────< StudyPrograms (N) ───< Students (N)
+Dormitories (1) ─────< Floors (N) ──────────< Rooms (N) ───< RoomAssignments (N) >─── Students (1)
+                                              └── RoomTransfers (History)
+Users (1) ───────────< UserAssignments (Scope: Dormitory / Floor / Group)
+Activities (1) ──────< AttendanceSessions (N) ──< AttendanceTokens (HMAC 20m TTL)
+                       └── Attendances (Unique: sessionId + studentId)
+                       └── AttendanceCorrections (Audit Trail)
+Students (1) ────────< PermissionRequests (N) ──< ApprovalHistories (N)
+Students (1) ────────< ViolationRecords (N) ────< DisciplinaryActions (N)
+Students (1) ────────< Achievements (N)
+Students (1) ────────< EvaluationRecords (N) ──> LHPM (Laporan Hasil Pembinaan Mahasantri A4/PDF)
+CoachingGroups (1) ──< CoachingJournals (N) (Jurnal Umum vs Catatan Pengasuhan Individual Rahasia)
+Letters (N) ─────────> LetterTemplates (1)
+Announcements (N) ───> Notifications (N)
+AuditLogs (Append-Only Global Ledger)
+```
+
+## 3. Data Dictionary & Indeks Komposit Firestore
+Indeks komposit yang direkomendasikan untuk produksi:
+1. `students`: `(dormitoryId ASC, floorId ASC, coachingStatus ASC)`
+2. `attendances`: `(sessionId ASC, status ASC)` dan `(studentId ASC, createdAt DESC)`
+3. `permissionRequests`: `(floorId ASC, status ASC, createdAt DESC)` dan `(studentId ASC, createdAt DESC)`
+4. `evaluationRecords`: `(periodId ASC, status ASC)` dan `(userId ASC, status ASC)`
+5. `announcements`: `(isPublic ASC, createdAt DESC)`
+6. `auditLogs`: `(entity ASC, createdAt DESC)`
+
+## 4. Dokumentasi REST API Utama
+Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
+- `GET /api/public/overview` — Identitas lembaga & pengumuman publik (tanpa PII/statistik sensitif).
+- `GET /api/auth/bootstrap-status` & `POST /api/auth/bootstrap` — Inisialisasi aman Super Admin pertama (satu kali pakai, hash `scrypt`).
+- `POST /api/auth/login` — Login dengan Email atau NIM + Password (rate-limited, audit-logged).
+- `GET /api/state` — Mengambil data terfilter sesuai Role dan cakupan wilayah pengguna.
+- `POST /api/students`, `PUT /api/students/:id`, `POST /api/students/import` — Manajemen dan impor massal Mahasantri dengan validasi duplikasi NIM.
+- `POST /api/dormitories/transfer` — Mutasi kamar dengan validasi kapasitas & kesesuaian kategori Putra/Putri serta pencatatan riwayat.
+- `POST /api/qr/sessions`, `POST /api/qr/rotate`, `POST /api/qr/validate`, `POST /api/qr/close`, `POST /api/qr/correction` — Siklus penuh presensi QR dinamis 20 menit.
+- `POST /api/permissions`, `POST /api/permissions/:id/action` — Pengajuan & persetujuan berjenjang perizinan (terintegrasi dengan presensi).
+- `POST /api/discipline/violations`, `POST /api/discipline/achievements` — Kedisiplinan edukatif & penghargaan.
+- `POST /api/journals` — Jurnal umum kegiatan & catatan pengasuhan individual.
+- `POST /api/evaluations/save`, `POST /api/evaluations/:id/transition` — Alur `DRAFT → TERVERIFIKASI → FINAL → DIPUBLIKASIKAN → ARSIP`.
+- `POST /api/letters`, `POST /api/letters/:id/status` — Administrasi persuratan & penomoran otomatis.
+- `POST /api/announcements` — Publikasi pengumuman bertarget & notifikasi internal.
+- `PUT /api/institution` — Pembaruan identitas lembaga & unggah logo resmi UIN Kendari.
+- `POST /api/admin/seed-demo` & `POST /api/admin/reset-demo` — Seed dan reset data demonstrasi sintetis (2 Gedung, 6 Lantai, 24 Kamar, 120 Mahasantri, 6 Mudabbir/ah, 4 Pengasuh, 2 Pimpinan, 1 Admin, 1 Super Admin).
+
+## 5. Panduan Instalasi & Deployment
+1. Konfigurasi variabel lingkungan sesuai `.env.example`.
+2. Pastikan `firebase-applet-config.json` terhubung ke proyek Firebase dan deploy `firestore.rules`.
+3. Untuk mengaktifkan login Email/Password pada Firebase Authentication secara langsung di produksi, aktifkan provider **Email/Password** di Firebase Console → Authentication → Sign-in method.
+4. Jalankan `npm run build` dan `npm start`.

@@ -1,0 +1,386 @@
+import React, { useState } from 'react';
+import { Check, FileCheck2, Plus, X } from 'lucide-react';
+import { useSimahad } from '../context/SimahadContext';
+import { EmptyState, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { formatDateTimeWita } from '../lib/domainLogic';
+import type { PermissionRequest } from '../types/simahad';
+
+const PERMISSION_TYPES = [
+  'Izin Keluar Asrama',
+  'Izin Menginap di Luar Asrama',
+  'Izin Pulang',
+  'Izin Tidak Mengikuti Kegiatan',
+  'Izin Sakit',
+  'Izin Kepentingan Akademik',
+  'Izin Keluarga',
+  'Izin Lainnya',
+];
+
+export default function PermissionsPage() {
+  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detailPerm, setDetailPerm] = useState<PermissionRequest | null>(null);
+  const [actionNote, setActionNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const nowLocal = new Date().toISOString().slice(0, 16);
+  const laterLocal = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 16);
+
+  const [form, setForm] = useState({
+    studentId: '',
+    type: PERMISSION_TYPES[0],
+    reason: '',
+    destination: '',
+    contactDuringLeave: '',
+    startTime: nowLocal,
+    endTime: laterLocal,
+    affectedActivityIds: [] as string[],
+  });
+
+  if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
+
+  const canSubmit = user.role === 'MAHASANTRI' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
+  const canReview = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'].includes(user.role);
+
+  const filtered = dataset.permissionRequests.filter((p) => statusFilter === 'ALL' || p.status === statusFilter);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/permissions', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          startTime: new Date(form.startTime).toISOString(),
+          endTime: new Date(form.endTime).toISOString(),
+        }),
+      });
+      await refreshState();
+      setCreateOpen(false);
+      setForm({ ...form, reason: '', destination: '' });
+      pushToast('success', 'Pengajuan izin digital berhasil dikirim ke alur verifikasi.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAction(permId: string, decision: string) {
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ permission: PermissionRequest }>(`/api/permissions/${permId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, note: actionNote || `Keputusan ${decision} oleh ${user!.roleLabel}` }),
+      });
+      await refreshState();
+      setDetailPerm(res.permission);
+      setActionNote('');
+      pushToast('success', `Status izin diperbarui menjadi ${res.permission.status.replace(/_/g, ' ')}.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses perizinan.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-[#093F69]">Layanan Perizinan Mahasantri</h1>
+          <p className="text-xs text-[#64748B]">
+            Alur berjenjang: Mahasantri → Mudabbir/Mudabbirah → Pengasuh → Pimpinan. Pengajuan belum disetujui tidak otomatis mengubah presensi.
+          </p>
+        </div>
+        {canSubmit && (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Ajukan Izin Digital
+          </button>
+        )}
+      </div>
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        {['ALL', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PERSETUJUAN', 'DISETUJUI', 'DITOLAK', 'SELESAI'].map((st) => (
+          <button
+            key={st}
+            type="button"
+            onClick={() => setStatusFilter(st)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+              statusFilter === st
+                ? 'bg-[#005F99] text-white border-[#005F99]'
+                : 'bg-white text-[#64748B] border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {st === 'ALL' ? `Semua (${dataset.permissionRequests.length})` : st.replace(/_/g, ' ')}
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState title="Belum ada data perizinan" description="Tidak ditemukan pengajuan izin pada filter yang dipilih." />
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[820px] text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-[#64748B]">
+                <th className="py-2.5 px-3">Kode</th>
+                <th className="py-2.5 px-3">Mahasantri</th>
+                <th className="py-2.5 px-3">Jenis &amp; Tujuan</th>
+                <th className="py-2.5 px-3">Rentang Waktu (WITA)</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 px-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((p) => (
+                <tr key={p.id} className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-3 font-mono font-semibold text-[#005F99]">{p.code}</td>
+                  <td className="py-2.5 px-3">
+                    <p className="font-semibold text-[#1E293B]">{p.studentName}</p>
+                    <p className="font-mono text-[11px] text-[#64748B]">{p.nim}</p>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <p className="font-medium text-[#1E293B]">{p.type}</p>
+                    <p className="text-[11px] text-[#64748B] truncate max-w-[220px]">{p.destination}</p>
+                  </td>
+                  <td className="py-2.5 px-3 text-[#64748B] tabular-nums">
+                    <p>{formatDateTimeWita(p.startTime)}</p>
+                    <p>s.d. {formatDateTimeWita(p.endTime)}</p>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <StatusText status={p.status} />
+                    {p.isLateReturn && <p className="text-[10px] text-[#DC2626] font-semibold mt-0.5">Terlambat Kembali</p>}
+                  </td>
+                  <td className="py-2.5 px-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setDetailPerm(p)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5" />
+                      Detail &amp; Proses
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Create Permission Modal */}
+      <Modal open={createOpen} title="Formulir Pengajuan Izin Digital" onClose={() => setCreateOpen(false)}>
+        <form onSubmit={handleCreate} className="space-y-4 text-xs">
+          {user.role !== 'MAHASANTRI' && (
+            <div>
+              <label className="block font-medium mb-1">Mahasantri</label>
+              <select
+                required
+                value={form.studentId}
+                onChange={(e) => setForm({ ...form, studentId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="">-- Pilih Mahasantri --</option>
+                {dataset.students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nim} — {s.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium mb-1">Jenis Izin</label>
+              <select
+                value={form.type}
+                onChange={(e) => setForm({ ...form, type: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                {PERMISSION_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Kontak Dapat Dihubungi</label>
+              <input
+                type="text"
+                required
+                value={form.contactDuringLeave}
+                onChange={(e) => setForm({ ...form, contactDuringLeave: e.target.value })}
+                placeholder="No. HP / WhatsApp"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Waktu Mulai</label>
+              <input
+                type="datetime-local"
+                required
+                value={form.startTime}
+                onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Waktu Kembali</label>
+              <input
+                type="datetime-local"
+                required
+                value={form.endTime}
+                onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Tujuan / Lokasi</label>
+            <input
+              type="text"
+              required
+              value={form.destination}
+              onChange={(e) => setForm({ ...form, destination: e.target.value })}
+              placeholder="Contoh: Fakultas Tarbiyah / Rumah Orang Tua"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Alasan Pengajuan</label>
+            <textarea
+              required
+              minLength={5}
+              rows={3}
+              value={form.reason}
+              onChange={(e) => setForm({ ...form, reason: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+            >
+              Kirim Pengajuan
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Permission Detail, Digital Proof & Approval Actions Modal */}
+      <Modal
+        open={Boolean(detailPerm)}
+        title={detailPerm ? `Bukti & Riwayat Izin ${detailPerm.code}` : ''}
+        subtitle={detailPerm ? `${detailPerm.studentName} (${detailPerm.nim}) · ${detailPerm.type}` : ''}
+        onClose={() => setDetailPerm(null)}
+        maxWidth="max-w-xl"
+      >
+        {detailPerm && (
+          <div className="space-y-5 text-xs">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#1E293B]">Status Saat Ini</span>
+                <StatusText status={detailPerm.status} />
+              </div>
+              <p className="text-[#64748B]">
+                <strong>Tujuan:</strong> {detailPerm.destination} · <strong>Kontak:</strong> {detailPerm.contactDuringLeave}
+              </p>
+              <p className="text-[#1E293B]">
+                <strong>Alasan:</strong> {detailPerm.reason}
+              </p>
+              <p className="text-[#64748B] tabular-nums">
+                <strong>Periode:</strong> {formatDateTimeWita(detailPerm.startTime)} s.d. {formatDateTimeWita(detailPerm.endTime)}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-semibold text-[#1E293B]">Riwayat Verifikasi &amp; Persetujuan</p>
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                {detailPerm.history.map((h, i) => (
+                  <div key={i} className="p-3 space-y-0.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[#1E293B]">{h.step} — {h.actorName}</span>
+                      <StatusText status={h.decision} />
+                    </div>
+                    <p className="text-[#64748B]">{h.note}</p>
+                    <p className="text-[10px] text-slate-400 tabular-nums">{formatDateTimeWita(h.timestamp)}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {canReview && !['SELESAI', 'DITOLAK', 'DIBATALKAN'].includes(detailPerm.status) && (
+              <div className="space-y-3 pt-3 border-t border-slate-200">
+                <div>
+                  <label className="block font-medium mb-1">Catatan Petugas</label>
+                  <input
+                    type="text"
+                    value={actionNote}
+                    onChange={(e) => setActionNote(e.target.value)}
+                    placeholder="Tuliskan catatan verifikasi/persetujuan..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {detailPerm.status === 'MENUNGGU_VERIFIKASI' && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleAction(detailPerm.id, 'VERIFIKASI')}
+                      className="px-3.5 py-2 font-semibold text-white bg-[#0075BA] rounded-lg"
+                    >
+                      Verifikasi &amp; Teruskan
+                    </button>
+                  )}
+                  {user.role !== 'MUDABBIR' && detailPerm.status !== 'DISETUJUI' && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleAction(detailPerm.id, 'DISETUJUI')}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#16A34A] rounded-lg"
+                    >
+                      <Check className="w-3.5 h-3.5" /> Setujui Izin
+                    </button>
+                  )}
+                  {detailPerm.status === 'DISETUJUI' && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleAction(detailPerm.id, 'SELESAI')}
+                      className="px-3.5 py-2 font-semibold text-white bg-[#005F99] rounded-lg"
+                    >
+                      Konfirmasi Sudah Kembali (Selesai)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleAction(detailPerm.id, 'DITOLAK')}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#DC2626] rounded-lg"
+                  >
+                    <X className="w-3.5 h-3.5" /> Tolak
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

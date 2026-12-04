@@ -1,0 +1,289 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Akun pengguna SIMA’HAD dengan peran RBAC dan cakupan wilayah penugasan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN_OPERATOR", "PIMPINAN", "PENGASUH", "MUDABBIR", "MAHASANTRI"] },
+        "roleLabel": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "SUSPENDED"] },
+        "scopeDormitoryId": { "type": "string", "maxLength": 128 },
+        "scopeFloorId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Informasi PII terisolasi milik pengguna (email, telepon, NIM).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "nim": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "InstitutionSetting": {
+      "title": "InstitutionSetting",
+      "description": "Identitas lembaga UPT. Ma’had Al-Jami’ah UIN Kendari yang dapat dikonfigurasi.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "maxLength": 60 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "unitName": { "type": "string", "maxLength": 150 },
+        "parentInstitution": { "type": "string", "maxLength": 150 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "leaderName": { "type": "string", "maxLength": 150 },
+        "leaderTitle": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 150 },
+        "logoDataUrl": { "type": "string", "maxLength": 300000 },
+        "activeCoachingYear": { "type": "string", "maxLength": 40 },
+        "activePeriod": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appName", "fullName", "unitName", "parentInstitution", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data induk mahasantri penerima Beasiswa KIP Kuliah di asrama Ma’had.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "nim": { "type": "string", "minLength": 5, "maxLength": 30, "pattern": "^[0-9A-Za-z\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "gender": { "type": "string", "enum": ["PUTRA", "PUTRI"] },
+        "facultyId": { "type": "string", "maxLength": 128 },
+        "studyProgramId": { "type": "string", "maxLength": 128 },
+        "cohort": { "type": "string", "maxLength": 10 },
+        "kipStatus": { "type": "string", "enum": ["AKTIF_KIP", "NON_KIP", "EVALUASI"] },
+        "coachingStatus": { "type": "string", "enum": ["AKTIF", "NONAKTIF", "SELESAI", "CUTI", "MENGUNDURKAN_DIRI"] },
+        "dormitoryId": { "type": "string", "maxLength": 128 },
+        "floorId": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "mentorId": { "type": "string", "maxLength": 128 },
+        "floorLeaderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nim", "fullName", "gender", "facultyId", "studyProgramId", "coachingStatus", "createdAt", "updatedAt"]
+    },
+    "Dormitory": {
+      "title": "Dormitory",
+      "description": "Gedung asrama putra atau putri.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "enum": ["PUTRA", "PUTRI"] },
+        "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "category", "status", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Kamar asrama dengan kapasitas dan penghuni aktif.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "dormitoryId": { "type": "string", "maxLength": 128 },
+        "floorId": { "type": "string", "maxLength": 128 },
+        "roomNumber": { "type": "string", "maxLength": 20 },
+        "capacity": { "type": "integer" },
+        "occupiedCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["AKTIF", "PERBAIKAN", "NONAKTIF"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dormitoryId", "floorId", "roomNumber", "capacity", "occupiedCount", "status", "updatedAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Kegiatan pembinaan nonakademik Ma’had.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "location": { "type": "string", "maxLength": 150 },
+        "mandatory": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["TERJADWAL", "BERLANGSUNG", "SELESAI", "DIBATALKAN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "categoryId", "date", "startTime", "endTime", "mandatory", "status", "createdAt", "updatedAt"]
+    },
+    "AttendanceSession": {
+      "title": "AttendanceSession",
+      "description": "Sesi presensi QR Code dinamis yang dibuka oleh Mudabbir/Mudabbirah.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "activityId": { "type": "string", "maxLength": 128 },
+        "scopeDormitoryId": { "type": "string", "maxLength": 128 },
+        "scopeFloorId": { "type": "string", "maxLength": 128 },
+        "openedBy": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED", "RECONCILED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "activityId", "scopeFloorId", "openedBy", "status", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Catatan presensi unik per sesi dan mahasantri.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "activityId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "floorId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["HADIR", "TERLAMBAT", "IZIN", "SAKIT", "ALPA", "BELUM_TERCATAT"] },
+        "method": { "type": "string", "enum": ["QR_DINAMIS", "MANUAL_OTORISASI", "REKONSILIASI_IZIN", "REKONSILIASI_ALPA"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "activityId", "studentId", "userId", "status", "method", "createdAt", "updatedAt"]
+    },
+    "PermissionRequest": {
+      "title": "PermissionRequest",
+      "description": "Pengajuan perizinan mahasantri dengan alur persetujuan berjenjang.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "floorId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "destination": { "type": "string", "maxLength": 200 },
+        "startTime": { "type": "string", "maxLength": 40 },
+        "endTime": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["DRAFT", "DIAJUKAN", "MENUNGGU_VERIFIKASI", "MENUNGGU_PERSETUJUAN", "PERLU_REVISI", "DISETUJUI", "DITOLAK", "DIBATALKAN", "SELESAI"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "userId", "type", "reason", "startTime", "endTime", "status", "createdAt", "updatedAt"]
+    },
+    "EvaluationRecord": {
+      "title": "EvaluationRecord",
+      "description": "Hasil evaluasi nonakademik mahasantri (LHPM).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "periodId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["DRAFT", "TERVERIFIKASI", "FINAL", "DIPUBLIKASIKAN", "ARSIP"] },
+        "finalScore": { "type": "number" },
+        "publicNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "userId", "periodId", "status", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Pengumuman publik atau internal berdasarkan target penerima.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "content": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "targetAudience": { "type": "string", "enum": ["PUBLIK", "SEMUA_PENGGUNA", "MAHASANTRI", "PUTRA", "PUTRI", "PENGASUH", "MUDABBIR", "PIMPINAN", "LANTAI_TERTENTU"] },
+        "isPublic": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "content", "targetAudience", "isPublic", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Jejak audit aktivitas sistem yang bersifat append-only (tidak dapat diubah atau dihapus).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 100 },
+        "entity": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "success": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "role", "action", "entity", "summary", "success", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Profil peran RBAC dan wilayah penugasan pengguna."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Data PII pengguna yang terisolasi khusus pemilik atau admin."
+    },
+    "/institutionSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/InstitutionSetting" },
+      "description": "Konfigurasi identitas lembaga UPT. Ma’had Al-Jami’ah UIN Kendari."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Master data mahasantri."
+    },
+    "/dormitories/{dormitoryId}": {
+      "schema": { "$ref": "#/entities/Dormitory" },
+      "description": "Data gedung asrama putra dan putri."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Data kamar asrama dan okupansi."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Jadwal kegiatan pembinaan Ma’had."
+    },
+    "/attendanceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AttendanceSession" },
+      "description": "Sesi presensi QR dinamis."
+    },
+    "/attendances/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Catatan kehadiran mahasantri per sesi."
+    },
+    "/permissionRequests/{permissionId}": {
+      "schema": { "$ref": "#/entities/PermissionRequest" },
+      "description": "Pengajuan perizinan mahasantri."
+    },
+    "/evaluationRecords/{evaluationId}": {
+      "schema": { "$ref": "#/entities/EvaluationRecord" },
+      "description": "Catatan evaluasi pembinaan mahasantri (LHPM)."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Pengumuman publik dan internal."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Jejak audit append-only."
+    }
+  }
+}

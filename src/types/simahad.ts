@@ -1,0 +1,563 @@
+export type SystemRole =
+  | 'SUPER_ADMIN'
+  | 'ADMIN_OPERATOR'
+  | 'PIMPINAN'
+  | 'PENGASUH'
+  | 'MUDABBIR'
+  | 'MAHASANTRI';
+
+export type PortalCategory =
+  | 'MAHASANTRI'
+  | 'MUDABBIR'
+  | 'PENGASUH'
+  | 'PIMPINAN'
+  | 'ADMIN';
+
+export type GenderType = 'PUTRA' | 'PUTRI';
+export type AccountStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+export type CoachingStatus = 'AKTIF' | 'NONAKTIF' | 'SELESAI' | 'CUTI' | 'MENGUNDURKAN_DIRI';
+export type AttendanceStatus = 'HADIR' | 'TERLAMBAT' | 'IZIN' | 'SAKIT' | 'ALPA' | 'BELUM_TERCATAT';
+export type AttendanceMethod = 'QR_DINAMIS' | 'MANUAL_OTORISASI' | 'REKONSILIASI_IZIN' | 'REKONSILIASI_ALPA';
+export type PermissionStatus =
+  | 'DRAFT'
+  | 'DIAJUKAN'
+  | 'MENUNGGU_VERIFIKASI'
+  | 'MENUNGGU_PERSETUJUAN'
+  | 'PERLU_REVISI'
+  | 'DISETUJUI'
+  | 'DITOLAK'
+  | 'DIBATALKAN'
+  | 'SELESAI';
+
+export type EvaluationStatus = 'DRAFT' | 'TERVERIFIKASI' | 'FINAL' | 'DIPUBLIKASIKAN' | 'ARSIP';
+export type LetterStatus = 'DRAFT' | 'DIAJUKAN' | 'DIVERIFIKASI' | 'DISETUJUI' | 'DITERBITKAN' | 'DIBATALKAN';
+
+export interface InstitutionSettings {
+  id: string;
+  appName: string;
+  fullName: string;
+  unitName: string;
+  parentInstitution: string;
+  tagline: string;
+  leaderName: string;
+  leaderTitle: string;
+  leaderNip: string;
+  address: string;
+  phone: string;
+  email: string;
+  website: string;
+  logoDataUrl: string | null;
+  heroBannerDataUrl?: string | null;
+  activeCoachingYear: string;
+  activePeriod: string;
+  qrRotationMinutes: number;
+  lateThresholdMinutes: number;
+  updatedAt: string;
+}
+
+export interface UserAccount {
+  id: string;
+  uid: string;
+  email: string;
+  nim?: string;
+  nip?: string;
+  fullName: string;
+  gender: GenderType;
+  phone: string;
+  address?: string;
+  positionUnit?: string;
+  bioNote?: string;
+  photoDataUrl?: string | null;
+  role: SystemRole;
+  roleLabel: string; // e.g., "Mudabbir", "Mudabbirah", "Musyrif", "Musyrifah", "Kepala UPT"
+  status: AccountStatus;
+  scopeDormitoryId?: string;
+  scopeFloorId?: string;
+  scopeGroupIds?: string[];
+  studentId?: string;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Faculty {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface StudyProgram {
+  id: string;
+  facultyId: string;
+  code: string;
+  name: string;
+}
+
+export interface Dormitory {
+  id: string;
+  code: string;
+  name: string;
+  category: GenderType;
+  status: 'AKTIF' | 'NONAKTIF';
+  addressNote: string;
+  imageUrl: string;
+}
+
+export interface Floor {
+  id: string;
+  dormitoryId: string;
+  floorNumber: number;
+  name: string;
+  floorLeaderId?: string;
+  mentorId?: string;
+}
+
+export interface Room {
+  id: string;
+  dormitoryId: string;
+  floorId: string;
+  roomNumber: string;
+  capacity: number;
+  occupiedCount: number;
+  status: 'AKTIF' | 'PERBAIKAN' | 'NONAKTIF';
+  inventorySummary: string;
+}
+
+export interface RoomTransfer {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  fromDormitoryId: string;
+  fromFloorId: string;
+  fromRoomId: string;
+  fromRoomNumber: string;
+  toDormitoryId: string;
+  toFloorId: string;
+  toRoomId: string;
+  toRoomNumber: string;
+  reason: string;
+  approvedBy: string;
+  createdAt: string;
+}
+
+export interface FacilityReport {
+  id: string;
+  dormitoryId: string;
+  floorId: string;
+  roomId: string;
+  roomNumber: string;
+  itemName: string;
+  description: string;
+  severity: 'RINGAN' | 'SEDANG' | 'BERAT';
+  status: 'DILAPORKAN' | 'DIPROSES' | 'SELESAI';
+  reportedBy: string;
+  createdAt: string;
+}
+
+export interface Student {
+  id: string;
+  userId: string;
+  nim: string;
+  fullName: string;
+  gender: GenderType;
+  birthPlaceDate: string;
+  nik?: string;
+  religion?: string;
+  citizenship?: string;
+  bloodType?: string;
+  facultyId: string;
+  studyProgramId: string;
+  cohort: string;
+  phone: string;
+  email: string;
+  kipStatus: 'AKTIF_KIP' | 'NON_KIP' | 'EVALUASI';
+  entryYear: string;
+  coachingPeriod: string;
+  coachingStatus: CoachingStatus;
+  dormitoryId: string;
+  floorId: string;
+  roomId: string;
+  mentorId: string;
+  floorLeaderId: string;
+  coachingGroupId: string;
+  // Domisili asal
+  address: string;
+  rtRw?: string;
+  village?: string;
+  district?: string;
+  city?: string;
+  province?: string;
+  postalCode?: string;
+  residenceType?: string;
+  // Data Orang Tua (Ayah & Ibu)
+  fatherName?: string;
+  fatherAliveStatus?: string;
+  fatherEducation?: string;
+  fatherOccupation?: string;
+  fatherIncomeRange?: string;
+  fatherPhone?: string;
+  motherName?: string;
+  motherAliveStatus?: string;
+  motherEducation?: string;
+  motherOccupation?: string;
+  motherIncomeRange?: string;
+  motherPhone?: string;
+  parentsAddress?: string;
+  // Data Wali & Kontak Darurat
+  guardianName?: string;
+  guardianRelation?: string;
+  guardianOccupation?: string;
+  guardianPhone?: string;
+  guardianAddress?: string;
+  emergencyContact: string;
+  guardianContact: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActivityCategory {
+  id: string;
+  name: string;
+  mandatoryDefault: boolean;
+  active: boolean;
+}
+
+export interface Activity {
+  id: string;
+  title: string;
+  categoryId: string;
+  description: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  location: string;
+  picName: string;
+  mentorId?: string;
+  targetScope: 'SEMUA' | 'PUTRA' | 'PUTRI' | 'LANTAI';
+  targetFloorId?: string;
+  mandatory: boolean;
+  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN';
+  attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
+  status: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN';
+  evaluationNote?: string;
+  createdAt: string;
+}
+
+export interface AttendanceSession {
+  id: string;
+  activityId: string;
+  activityTitle: string;
+  scopeDormitoryId: string;
+  scopeFloorId: string;
+  scopeFloorName: string;
+  openedBy: string;
+  openedByName: string;
+  openedAt: string;
+  closesAt: string;
+  status: 'OPEN' | 'CLOSED' | 'RECONCILED';
+  activeTokenId: string;
+  activeToken: string;
+  tokenIssuedAt: string;
+  tokenExpiresAt: string;
+  rotationCount: number;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  sessionId: string;
+  activityId: string;
+  studentId: string;
+  userId: string;
+  studentName: string;
+  nim: string;
+  floorId: string;
+  status: AttendanceStatus;
+  method: AttendanceMethod;
+  recordedAt: string;
+  recordedBy: string;
+  note?: string;
+}
+
+export interface AttendanceCorrection {
+  id: string;
+  attendanceId: string;
+  studentId: string;
+  studentName: string;
+  activityTitle: string;
+  previousStatus: AttendanceStatus;
+  newStatus: AttendanceStatus;
+  reason: string;
+  requestedBy: string;
+  approvedBy?: string;
+  status: 'MENUNGGU' | 'DISETUJUI' | 'DITOLAK';
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface ApprovalStepLog {
+  step: string;
+  actorId: string;
+  actorName: string;
+  actorRole: SystemRole;
+  decision: 'DIAJUKAN' | 'VERIFIKASI' | 'REVISI' | 'DISETUJUI' | 'DITOLAK' | 'SELESAI';
+  note: string;
+  timestamp: string;
+}
+
+export interface PermissionRequest {
+  id: string;
+  code: string;
+  studentId: string;
+  userId: string;
+  studentName: string;
+  nim: string;
+  dormitoryId: string;
+  floorId: string;
+  type: string;
+  reason: string;
+  destination: string;
+  contactDuringLeave: string;
+  startTime: string;
+  endTime: string;
+  affectedActivityIds: string[];
+  status: PermissionStatus;
+  requiresLeaderApproval: boolean;
+  checkedOutAt?: string;
+  returnedAt?: string;
+  isLateReturn?: boolean;
+  history: ApprovalStepLog[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DisciplineRule {
+  id: string;
+  code: string;
+  category: 'RINGAN' | 'SEDANG' | 'BERAT';
+  title: string;
+  points: number;
+  guidanceNote: string;
+}
+
+export interface ViolationRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  floorId: string;
+  ruleId: string;
+  ruleTitle: string;
+  category: 'RINGAN' | 'SEDANG' | 'BERAT';
+  points: number;
+  chronology: string;
+  studentClarification?: string;
+  status: 'DILAPORKAN' | 'KLARIFIKASI' | 'PEMBINAAN' | 'SELESAI';
+  followUpDecision?: string;
+  decidedBy?: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface Achievement {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  floorId: string;
+  title: string;
+  category: string;
+  level: 'MAHAD' | 'KAMPUS' | 'REGIONAL' | 'NASIONAL';
+  date: string;
+  description: string;
+  recordedBy: string;
+}
+
+export interface CoachingJournal {
+  id: string;
+  journalType: 'UMUM_KEGIATAN' | 'PENGASUHAN_INDIVIDUAL';
+  confidential: boolean;
+  date: string;
+  coachingType: string;
+  authorId: string;
+  authorName: string;
+  authorRole: SystemRole;
+  floorId: string;
+  studentId?: string;
+  studentName?: string;
+  topic: string;
+  observation: string;
+  progressNote: string;
+  obstacles: string;
+  recommendation: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  createdAt: string;
+}
+
+export interface EvaluationIndicator {
+  id: string;
+  name: string;
+  weight: number; // Sum across active indicators MUST equal 100
+  description: string;
+  active: boolean;
+}
+
+export interface EvaluationRecord {
+  id: string;
+  studentId: string;
+  userId: string;
+  studentName: string;
+  nim: string;
+  dormitoryName: string;
+  floorId: string;
+  roomNumber: string;
+  facultyName: string;
+  studyProgramName: string;
+  periodId: string;
+  periodName: string;
+  scores: Record<string, number | null>; // null = belum dinilai (distinct from 0)
+  finalScore: number | null;
+  predicate: string;
+  attendanceSummary: {
+    hadir: number;
+    terlambat: number;
+    izin: number;
+    sakit: number;
+    alpa: number;
+    percentage: number;
+  };
+  publicNote: string;
+  recommendation: string;
+  status: EvaluationStatus;
+  verifierName?: string;
+  approverName?: string;
+  updatedAt: string;
+}
+
+export interface LetterRecord {
+  id: string;
+  direction: 'MASUK' | 'KELUAR' | 'PENGAJUAN_MAHASANTRI';
+  letterNumber: string;
+  type: string;
+  subject: string;
+  requesterId?: string;
+  requesterName: string;
+  status: LetterStatus;
+  dispositionNote?: string;
+  approvedBy?: string;
+  issuedAt?: string;
+  createdAt: string;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  content: string;
+  category: 'UMUM' | 'KEGIATAN' | 'ASRAMA' | 'EVALUASI' | 'DARURAT';
+  targetAudience:
+    | 'PUBLIK'
+    | 'SEMUA_PENGGUNA'
+    | 'MAHASANTRI'
+    | 'PUTRA'
+    | 'PUTRI'
+    | 'PENGASUH'
+    | 'MUDABBIR'
+    | 'PIMPINAN'
+    | 'LANTAI_TERTENTU';
+  targetFloorId?: string;
+  isPublic: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string; // or 'ALL'
+  title: string;
+  message: string;
+  type: 'JADWAL' | 'PRESENSI' | 'IZIN' | 'EVALUASI' | 'PENGUMUMAN' | 'TINDAK_LANJUT';
+  read: boolean;
+  createdAt: string;
+}
+
+export interface AccountRegistrationRequest {
+  id: string;
+  ticketCode: string;
+  fullName: string;
+  email: string;
+  nim?: string;
+  nip?: string;
+  phone: string;
+  gender: GenderType;
+  requestedRole: 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH';
+  facultyId?: string;
+  studyProgramId?: string;
+  note?: string;
+  status: 'MENUNGGU_VERIFIKASI' | 'DISETUJUI' | 'DITOLAK';
+  reviewedBy?: string;
+  reviewNote?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface PasswordResetRequest {
+  id: string;
+  ticketCode: string;
+  identifier: string;
+  matchedUserId?: string;
+  matchedUserName?: string;
+  matchedUserRole?: string;
+  contactPhone?: string;
+  reason?: string;
+  status: 'MENUNGGU_VERIFIKASI' | 'SELESAI' | 'DITOLAK';
+  resolvedBy?: string;
+  resolutionNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  userId: string;
+  userName: string;
+  role: SystemRole;
+  action: string;
+  entity: string;
+  summary: string;
+  success: boolean;
+  createdAt: string;
+}
+
+export interface SimahadDataset {
+  institution: InstitutionSettings;
+  users: UserAccount[];
+  faculties: Faculty[];
+  studyPrograms: StudyProgram[];
+  dormitories: Dormitory[];
+  floors: Floor[];
+  rooms: Room[];
+  roomTransfers: RoomTransfer[];
+  facilityReports: FacilityReport[];
+  students: Student[];
+  activityCategories: ActivityCategory[];
+  activities: Activity[];
+  attendanceSessions: AttendanceSession[];
+  attendances: AttendanceRecord[];
+  attendanceCorrections: AttendanceCorrection[];
+  permissionRequests: PermissionRequest[];
+  disciplineRules: DisciplineRule[];
+  violationRecords: ViolationRecord[];
+  achievements: Achievement[];
+  coachingJournals: CoachingJournal[];
+  evaluationIndicators: EvaluationIndicator[];
+  evaluationRecords: EvaluationRecord[];
+  letters: LetterRecord[];
+  announcements: Announcement[];
+  notifications: NotificationItem[];
+  registrationRequests: AccountRegistrationRequest[];
+  passwordResetRequests: PasswordResetRequest[];
+  auditLogs: AuditLog[];
+  demoSeeded: boolean;
+}

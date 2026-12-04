@@ -1,0 +1,6 @@
+{
+  "name": "SIMA’HAD — Sistem Informasi Ma’had Al-Jami’ah UIN Kendari",
+  "description": "Sistem Informasi Manajemen Terpadu UPT. Ma’had Al-Jami’ah Universitas Islam Negeri Kendari untuk integrasi digital pembinaan, pengasuhan, presensi QR Code dinamis, asrama, perizinan, dan evaluasi mahasantri.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

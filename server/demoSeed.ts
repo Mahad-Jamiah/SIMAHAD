@@ -1,0 +1,1428 @@
+import { generateDynamicQrToken } from '../src/lib/qrTokenEngine';
+import type {
+  Achievement,
+  Activity,
+  ActivityCategory,
+  Announcement,
+  AttendanceCorrection,
+  AttendanceRecord,
+  AttendanceSession,
+  AuditLog,
+  CoachingJournal,
+  DisciplineRule,
+  Dormitory,
+  EvaluationIndicator,
+  EvaluationRecord,
+  FacilityReport,
+  Faculty,
+  Floor,
+  InstitutionSettings,
+  LetterRecord,
+  NotificationItem,
+  PermissionRequest,
+  Room,
+  RoomTransfer,
+  SimahadDataset,
+  Student,
+  StudyProgram,
+  UserAccount,
+  ViolationRecord,
+} from '../src/types/simahad';
+
+const MALE_FIRST_NAMES = [
+  'Ahmad', 'Muhammad', 'Fauzan', 'Rizky', 'Ilham', 'Rahmat', 'Arif', 'Hidayat', 'Zulfikar', 'Irfan',
+  'Syarif', 'Wahyu', 'Fajar', 'Farhan', 'Hafizh', 'Akbar', 'Yusuf', 'Imran', 'Lukman', 'Naufal',
+  'Salman', 'Rasyid', 'Kamil', 'Iqbal', 'Haikal', 'Dzaki', 'Alif', 'Fikri', 'Taufiq', 'Ridwan',
+];
+
+const MALE_LAST_NAMES = [
+  'Pratama', 'Hidayatullah', 'Saputra', 'Ramadhan', 'Mubarok', 'Hakim', 'Nugroho', 'Maulana', 'Firdaus', 'Anwar',
+  'Kurniawan', 'Syahputra', 'Al-Faruq', 'Nasution', 'Hasibuan', 'Wijaya', 'Setiawan', 'Basyir', 'Aziz', 'Mansur',
+];
+
+const FEMALE_FIRST_NAMES = [
+  'Aisyah', 'Siti', 'Nurul', 'Fatimah', 'Rahmawati', 'Khairunnisa', 'Nabila', 'Salwa', 'Zahra', 'Hafsah',
+  'Mawaddah', 'Syifa', 'Aulia', 'Humaira', 'Annisa', 'Safira', 'Wardah', 'Luthfiyah', 'Hasnah', 'Raudhah',
+  'Amirah', 'Nadia', 'Rizka', 'Salsabila', 'Mutmainnah', 'Fauziah', 'Zakia', 'Balqis', 'Miftahul', 'Shofiyah',
+];
+
+const FEMALE_LAST_NAMES = [
+  'Azzahra', 'Ramadhani', 'Putri', 'Sari', 'Fitriani', 'Mulyani', 'Lestari', 'Hasan', 'Kamilah', 'Maharani',
+  'Wulandari', 'Ningsih', 'Puspita', 'Cahyani', 'Kusuma', 'Amalia', 'Rahma', 'Fadillah', 'Kartika', 'Utami',
+];
+
+export function createInitialInstitution(): InstitutionSettings {
+  return {
+    id: 'main',
+    appName: 'SIMA’HAD',
+    fullName: 'Sistem Informasi Ma’had Al-Jami’ah UIN Kendari',
+    unitName: 'UPT. Ma’had Al-Jami’ah',
+    parentInstitution: 'Universitas Islam Negeri Kendari',
+    tagline: 'Integrasi Digital Pembinaan dan Pengasuhan Mahasantri',
+    leaderName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+    leaderTitle: 'Kepala UPT. Ma’had Al-Jami’ah',
+    leaderNip: '197605122005011004',
+    address: 'Jl. Sultan Qaimuddin No. 17, Baruga, Kota Kendari, Sulawesi Tenggara 93116',
+    phone: '(0401) 3193710',
+    email: 'mahad@iainkendari.ac.id',
+    website: 'mahad.uinkendari.ac.id',
+    logoDataUrl: null,
+    heroBannerDataUrl: null,
+    activeCoachingYear: '2025/2026',
+    activePeriod: 'Semester Ganjil 2025/2026',
+    qrRotationMinutes: 20,
+    lateThresholdMinutes: 15,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const todayYmd = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Makassar',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
+  const faculties: Faculty[] = [
+    { id: 'fac_ftik', code: 'FTIK', name: 'Fakultas Tarbiyah dan Ilmu Keguruan' },
+    { id: 'fac_febi', code: 'FEBI', name: 'Fakultas Ekonomi dan Bisnis Islam' },
+    { id: 'fac_fuad', code: 'FUAD', name: 'Fakultas Ushuluddin, Adab, dan Dakwah' },
+    { id: 'fac_fasya', code: 'FASYA', name: 'Fakultas Syariah' },
+  ];
+
+  const studyPrograms: StudyProgram[] = [
+    { id: 'prodi_pai', facultyId: 'fac_ftik', code: 'PAI', name: 'Pendidikan Agama Islam' },
+    { id: 'prodi_pba', facultyId: 'fac_ftik', code: 'PBA', name: 'Pendidikan Bahasa Arab' },
+    { id: 'prodi_tbi', facultyId: 'fac_ftik', code: 'TBI', name: 'Tadris Bahasa Inggris' },
+    { id: 'prodi_pbs', facultyId: 'fac_febi', code: 'PBS', name: 'Perbankan Syariah' },
+    { id: 'prodi_es', facultyId: 'fac_febi', code: 'ES', name: 'Ekonomi Syariah' },
+    { id: 'prodi_iat', facultyId: 'fac_fuad', code: 'IAT', name: 'Ilmu Al-Qur’an dan Tafsir' },
+    { id: 'prodi_kpi', facultyId: 'fac_fuad', code: 'KPI', name: 'Komunikasi dan Penyiaran Islam' },
+    { id: 'prodi_hki', facultyId: 'fac_fasya', code: 'HKI', name: 'Hukum Keluarga Islam' },
+  ];
+
+  // 2 Gedung Ma’had (Ma’had Putra & Ma’had Putri)
+  const dormitories: Dormitory[] = [
+    {
+      id: 'dorm_putra',
+      code: 'MP-01',
+      name: 'Ma’had Putra',
+      category: 'PUTRA',
+      status: 'AKTIF',
+      addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Sektor Putra',
+      imageUrl: '/assets/images/dorm_putra_exterior_1796254993036.jpg',
+    },
+    {
+      id: 'dorm_putri',
+      code: 'MI-02',
+      name: 'Ma’had Putri',
+      category: 'PUTRI',
+      status: 'AKTIF',
+      addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Sektor Putri',
+      imageUrl: '/assets/images/dorm_putri_exterior_1796254994268.jpg',
+    },
+  ];
+
+  // Staff Accounts: 1 Super Admin, 1 Admin/Operator, 2 Pimpinan, 4 Pengasuh, 6 Mudabbir/Mudabbirah
+  const staffUsers: UserAccount[] = [
+    {
+      id: 'usr_super_admin',
+      uid: 'usr_super_admin',
+      email: 'susenlatu971@gmail.com',
+      fullName: 'Administrator Utama SIMA’HAD',
+      gender: 'PUTRA',
+      phone: '08114001000',
+      role: 'SUPER_ADMIN',
+      roleLabel: 'Super Admin',
+      status: 'ACTIVE',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_admin_op',
+      uid: 'usr_admin_op',
+      email: 'operator@simahad.uinkendari.test',
+      fullName: 'Andi Rahmatullah, S.Kom.',
+      gender: 'PUTRA',
+      phone: '08114001001',
+      role: 'ADMIN_OPERATOR',
+      roleLabel: 'Administrator / Operator',
+      status: 'ACTIVE',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_pimpinan_1',
+      uid: 'usr_pimpinan_1',
+      email: 'kepala.mahad@simahad.uinkendari.test',
+      fullName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      gender: 'PUTRA',
+      phone: '08114001002',
+      role: 'PIMPINAN',
+      roleLabel: 'Kepala UPT. Ma’had Al-Jami’ah',
+      status: 'ACTIVE',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_pimpinan_2',
+      uid: 'usr_pimpinan_2',
+      email: 'sekretaris.mahad@simahad.uinkendari.test',
+      fullName: 'Dra. Hj. St. Halimah, M.Pd.I.',
+      gender: 'PUTRI',
+      phone: '08114001003',
+      role: 'PIMPINAN',
+      roleLabel: 'Sekretaris UPT. Ma’had Al-Jami’ah',
+      status: 'ACTIVE',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    // 4 Pengasuh (2 Musyrif Putra, 2 Musyrifah Putri)
+    {
+      id: 'usr_pengasuh_1',
+      uid: 'usr_pengasuh_1',
+      email: 'musyrif.1@simahad.uinkendari.test',
+      fullName: 'Ust. Abdul Karim, Lc., M.H.',
+      gender: 'PUTRA',
+      phone: '08124002001',
+      role: 'PENGASUH',
+      roleLabel: 'Musyrif (Pengasuh Putra)',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putra',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_pengasuh_2',
+      uid: 'usr_pengasuh_2',
+      email: 'musyrif.2@simahad.uinkendari.test',
+      fullName: 'Ust. Ahmad Syafii, M.Pd.',
+      gender: 'PUTRA',
+      phone: '08124002002',
+      role: 'PENGASUH',
+      roleLabel: 'Musyrif (Pengasuh Putra)',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putra',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_pengasuh_3',
+      uid: 'usr_pengasuh_3',
+      email: 'musyrifah.1@simahad.uinkendari.test',
+      fullName: 'Ustzh. Nurhayati, M.Ag.',
+      gender: 'PUTRI',
+      phone: '08124002003',
+      role: 'PENGASUH',
+      roleLabel: 'Musyrifah (Pengasuh Putri)',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putri',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_pengasuh_4',
+      uid: 'usr_pengasuh_4',
+      email: 'musyrifah.2@simahad.uinkendari.test',
+      fullName: 'Ustzh. Rahmawati Hasan, M.Pd.I.',
+      gender: 'PUTRI',
+      phone: '08124002004',
+      role: 'PENGASUH',
+      roleLabel: 'Musyrifah (Pengasuh Putri)',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putri',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    // 6 Mudabbir / Mudabbirah (1 per lantai)
+    {
+      id: 'usr_mudabbir_1',
+      uid: 'usr_mudabbir_1',
+      email: 'mudabbir.p1@simahad.uinkendari.test',
+      fullName: 'Muhammad Farhan Al-Azhar',
+      gender: 'PUTRA',
+      phone: '08134003001',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbir Lantai 1 Putra',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putra',
+      scopeFloorId: 'floor_putra_1',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_mudabbir_2',
+      uid: 'usr_mudabbir_2',
+      email: 'mudabbir.p2@simahad.uinkendari.test',
+      fullName: 'Zulfikar Ramadhan',
+      gender: 'PUTRA',
+      phone: '08134003002',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbir Lantai 2 Putra',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putra',
+      scopeFloorId: 'floor_putra_2',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_mudabbir_3',
+      uid: 'usr_mudabbir_3',
+      email: 'mudabbir.p3@simahad.uinkendari.test',
+      fullName: 'Ahmad Naufal Hakim',
+      gender: 'PUTRA',
+      phone: '08134003003',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbir Lantai 3 Putra',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putra',
+      scopeFloorId: 'floor_putra_3',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_mudabbir_4',
+      uid: 'usr_mudabbir_4',
+      email: 'mudabbirah.i1@simahad.uinkendari.test',
+      fullName: 'Aisyah Khairunnisa',
+      gender: 'PUTRI',
+      phone: '08134003004',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbirah Lantai 1 Putri',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putri',
+      scopeFloorId: 'floor_putri_1',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_mudabbir_5',
+      uid: 'usr_mudabbir_5',
+      email: 'mudabbirah.i2@simahad.uinkendari.test',
+      fullName: 'Fatimah Azzahra Putri',
+      gender: 'PUTRI',
+      phone: '08134003005',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbirah Lantai 2 Putri',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putri',
+      scopeFloorId: 'floor_putri_2',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    {
+      id: 'usr_mudabbir_6',
+      uid: 'usr_mudabbir_6',
+      email: 'mudabbirah.i3@simahad.uinkendari.test',
+      fullName: 'Nurul Mawaddah Sari',
+      gender: 'PUTRI',
+      phone: '08134003006',
+      role: 'MUDABBIR',
+      roleLabel: 'Mudabbirah Lantai 3 Putri',
+      status: 'ACTIVE',
+      scopeDormitoryId: 'dorm_putri',
+      scopeFloorId: 'floor_putri_3',
+      createdAt: '2025-08-01T01:00:00.000Z',
+      updatedAt: nowIso,
+    },
+  ];
+
+  // 6 Lantai (3 Putra, 3 Putri)
+  const floors: Floor[] = [
+    { id: 'floor_putra_1', dormitoryId: 'dorm_putra', floorNumber: 1, name: 'Lantai 1 Putra', floorLeaderId: 'usr_mudabbir_1', mentorId: 'usr_pengasuh_1' },
+    { id: 'floor_putra_2', dormitoryId: 'dorm_putra', floorNumber: 2, name: 'Lantai 2 Putra', floorLeaderId: 'usr_mudabbir_2', mentorId: 'usr_pengasuh_1' },
+    { id: 'floor_putra_3', dormitoryId: 'dorm_putra', floorNumber: 3, name: 'Lantai 3 Putra', floorLeaderId: 'usr_mudabbir_3', mentorId: 'usr_pengasuh_2' },
+    { id: 'floor_putri_1', dormitoryId: 'dorm_putri', floorNumber: 1, name: 'Lantai 1 Putri', floorLeaderId: 'usr_mudabbir_4', mentorId: 'usr_pengasuh_3' },
+    { id: 'floor_putri_2', dormitoryId: 'dorm_putri', floorNumber: 2, name: 'Lantai 2 Putri', floorLeaderId: 'usr_mudabbir_5', mentorId: 'usr_pengasuh_3' },
+    { id: 'floor_putri_3', dormitoryId: 'dorm_putri', floorNumber: 3, name: 'Lantai 3 Putri', floorLeaderId: 'usr_mudabbir_6', mentorId: 'usr_pengasuh_4' },
+  ];
+
+  // 24 Kamar (4 kamar per lantai, kapasitas 5–6 -> total 132 bed, 120 mahasantri)
+  const rooms: Room[] = [];
+  floors.forEach((fl) => {
+    const prefix = fl.dormitoryId === 'dorm_putra' ? 'P' : 'I';
+    for (let r = 1; r <= 4; r++) {
+      const roomNum = `${prefix}-${fl.floorNumber}0${r}`;
+      const capacity = r <= 2 ? 6 : 5; // 2 rooms cap 6, 2 rooms cap 5 => 22 per floor, 132 total
+      rooms.push({
+        id: `room_${fl.id}_${r}`,
+        dormitoryId: fl.dormitoryId,
+        floorId: fl.id,
+        roomNumber: roomNum,
+        capacity,
+        occupiedCount: 0,
+        status: 'AKTIF',
+        inventorySummary: `${capacity} Dipan, ${capacity} Lemari, 2 Meja Belajar, 1 Kipas Angin`,
+      });
+    }
+  });
+
+  // 120 Mahasantri (60 Putra, 60 Putri -> 20 per lantai -> 5 per kamar)
+  const students: Student[] = [];
+  const studentUsers: UserAccount[] = [];
+  let seq = 1;
+
+  floors.forEach((fl) => {
+    const isPutra = fl.dormitoryId === 'dorm_putra';
+    const floorRooms = rooms.filter((rm) => rm.floorId === fl.id);
+
+    for (let idxOnFloor = 0; idxOnFloor < 20; idxOnFloor++) {
+      const room = floorRooms[Math.floor(idxOnFloor / 5)];
+      room.occupiedCount += 1;
+
+      const firstPool = isPutra ? MALE_FIRST_NAMES : FEMALE_FIRST_NAMES;
+      const lastPool = isPutra ? MALE_LAST_NAMES : FEMALE_LAST_NAMES;
+      const firstName = firstPool[(seq * 3 + idxOnFloor) % firstPool.length];
+      const lastName = lastPool[(seq * 5 + fl.floorNumber) % lastPool.length];
+      const fullName = `${firstName} ${lastName}`;
+
+      const prodi = studyPrograms[seq % studyPrograms.length];
+      const nim = `2025${String(prodi.facultyId === 'fac_ftik' ? '01' : prodi.facultyId === 'fac_febi' ? '02' : prodi.facultyId === 'fac_fuad' ? '03' : '04')}${String(seq).padStart(4, '0')}`;
+      const studentId = `stu_${String(seq).padStart(3, '0')}`;
+      const userId = `usr_${studentId}`;
+      const email = `mahasantri.${String(seq).padStart(3, '0')}@simahad.uinkendari.test`;
+
+      const sultraOrigins = [
+        { city: 'Kota Kendari', district: 'Baruga', village: 'Baruga', postal: '93116', street: 'Jl. Sultan Qaimuddin No.' },
+        { city: 'Kab. Konawe', district: 'Unaaha', village: 'Tuoy', postal: '93411', street: 'Jl. Poros Unaaha No.' },
+        { city: 'Kab. Konawe Selatan', district: 'Andoolo', village: 'Potoro', postal: '93811', street: 'Jl. Trans Sulawesi No.' },
+        { city: 'Kab. Kolaka', district: 'Kolaka', village: 'Lamokato', postal: '93511', street: 'Jl. Pemuda Kolaka No.' },
+        { city: 'Kota Baubau', district: 'Murhum', village: 'Wajo', postal: '93724', street: 'Jl. Betoambari No.' },
+        { city: 'Kab. Muna', district: 'Katobu', village: 'Raha I', postal: '93611', street: 'Jl. Jend. Sudirman Raha No.' },
+        { city: 'Kab. Bombana', district: 'Rumbia', village: 'Kasipute', postal: '93771', street: 'Jl. Poros Kasipute No.' },
+        { city: 'Kab. Kolaka Utara', district: 'Lasusua', village: 'Lasusua', postal: '93911', street: 'Jl. Trans Lasusua No.' },
+        { city: 'Kab. Buton', district: 'Pasarwajo', village: 'Pasarwajo', postal: '93754', street: 'Jl. Raya Pasarwajo No.' },
+        { city: 'Kab. Wakatobi', district: 'Wangi-Wangi', village: 'Pongo', postal: '93791', street: 'Jl. Merdeka Wangi-Wangi No.' },
+        { city: 'Kab. Konawe Utara', district: 'Asera', village: 'Wanggudu', postal: '93354', street: 'Jl. Poros Asera No.' },
+        { city: 'Kab. Kolaka Timur', district: 'Tirawuta', village: 'Rate-Rate', postal: '93572', street: 'Jl. Poros Rate-Rate No.' },
+      ];
+      const origin = sultraOrigins[seq % sultraOrigins.length];
+      const fatherNames = ['H. La Ode Syamsuddin', 'Abdul Rahman', 'Muh. Darwis', 'H. Hasanuddin', 'Irwan Setiawan', 'Samsul Bahri', 'H. Rustam Efendi', 'Zainuddin', 'M. Nasir', 'Bachtiar'];
+      const motherNames = ['Hj. St. Aminah', 'Nurhayati', 'Rahmawati', 'St. Fatimah', 'Hasniati', 'Murniati', 'Suharni', 'Rosmawati', 'Nurlaila', 'Marwah'];
+      const fatherJobs = ['Petani / Pekebun', 'Wiraswasta', 'Nelayan', 'Pedagang', 'Buruh Harian', 'PNS / ASN', 'Sopir / Jasa Transportasi'];
+      const motherJobs = ['Ibu Rumah Tangga', 'Pedagang Kecil', 'Penjahit', 'Petani / Pekebun', 'Guru Honorer'];
+      const educations = ['SD / Sederajat', 'SMP / Sederajat', 'SMA / MA / SMK', 'D3 / Sarjana (S1)'];
+      const incomes = ['< Rp 1.000.000', 'Rp 1.000.000 – Rp 2.000.000', 'Rp 2.000.000 – Rp 3.500.000'];
+      const bloodTypes = ['O', 'A', 'B', 'AB'];
+
+      const fatherName = fatherNames[(seq * 2) % fatherNames.length];
+      const motherName = motherNames[(seq * 3) % motherNames.length];
+      const fatherPhone = `0812${String(71000000 + seq)}`;
+      const motherPhone = `0853${String(81000000 + seq)}`;
+      const guardianUsesUncle = seq % 5 === 0;
+      const guardianName = guardianUsesUncle ? `H. ${lastName} (Paman)` : fatherName;
+      const guardianRelation = guardianUsesUncle ? 'Paman / Keluarga Terdekat' : 'Ayah Kandung';
+      const guardianPhone = guardianUsesUncle ? `0853${String(91000000 + seq)}` : fatherPhone;
+      const fullStreet = `${origin.street} ${(seq % 48) + 1}`;
+      const rtRw = `00${(seq % 6) + 1} / 00${(seq % 4) + 1}`;
+      const fullAddressText = `${fullStreet}, Kel/Desa ${origin.village}, Kec. ${origin.district}, ${origin.city}, Sulawesi Tenggara`;
+
+      students.push({
+        id: studentId,
+        userId,
+        nim,
+        fullName,
+        gender: isPutra ? 'PUTRA' : 'PUTRI',
+        birthPlaceDate: `${origin.city.replace(/^Kab\. |^Kota /, '')}, ${String((seq % 27) + 1).padStart(2, '0')} ${['Januari', 'Maret', 'Mei', 'Agustus', 'Oktober'][seq % 5]} 2006`,
+        nik: `7471${String((seq % 12) + 10)}${String((seq % 27) + 1).padStart(2, '0')}0506${String(1000 + seq)}`,
+        religion: 'Islam',
+        citizenship: 'WNI (Indonesia)',
+        bloodType: bloodTypes[seq % bloodTypes.length],
+        facultyId: prodi.facultyId,
+        studyProgramId: prodi.id,
+        cohort: seq % 4 === 0 ? '2024' : '2025',
+        phone: `0852${String(41000000 + seq)}`,
+        email,
+        kipStatus: seq % 15 === 0 ? 'EVALUASI' : 'AKTIF_KIP',
+        entryYear: seq % 4 === 0 ? '2024' : '2025',
+        coachingPeriod: 'Semester Ganjil 2025/2026',
+        coachingStatus: seq === 119 ? 'CUTI' : 'AKTIF',
+        dormitoryId: fl.dormitoryId,
+        floorId: fl.id,
+        roomId: room.id,
+        mentorId: fl.mentorId ?? 'usr_pengasuh_1',
+        floorLeaderId: fl.floorLeaderId ?? 'usr_mudabbir_1',
+        coachingGroupId: `grp_${fl.id}`,
+        address: fullStreet,
+        rtRw,
+        village: origin.village,
+        district: origin.district,
+        city: origin.city,
+        province: 'Sulawesi Tenggara',
+        postalCode: origin.postal,
+        residenceType: 'Asrama UPT. Ma’had Al-Jami’ah (Domisili Asal Bersama Orang Tua)',
+        fatherName,
+        fatherAliveStatus: 'Masih Hidup',
+        fatherEducation: educations[seq % educations.length],
+        fatherOccupation: fatherJobs[seq % fatherJobs.length],
+        fatherIncomeRange: incomes[seq % incomes.length],
+        fatherPhone,
+        motherName,
+        motherAliveStatus: 'Masih Hidup',
+        motherEducation: educations[(seq + 1) % educations.length],
+        motherOccupation: motherJobs[seq % motherJobs.length],
+        motherIncomeRange: incomes[0],
+        motherPhone,
+        parentsAddress: fullAddressText,
+        guardianName,
+        guardianRelation,
+        guardianOccupation: guardianUsesUncle ? 'Wiraswasta' : fatherJobs[seq % fatherJobs.length],
+        guardianPhone,
+        guardianAddress: fullAddressText,
+        emergencyContact: `${motherName} (${motherPhone})`,
+        guardianContact: `${guardianName} (${guardianPhone})`,
+        createdAt: '2025-08-15T02:00:00.000Z',
+        updatedAt: nowIso,
+      });
+
+      studentUsers.push({
+        id: userId,
+        uid: userId,
+        email,
+        nim,
+        fullName,
+        gender: isPutra ? 'PUTRA' : 'PUTRI',
+        phone: `0852${String(41000000 + seq)}`,
+        role: 'MAHASANTRI',
+        roleLabel: isPutra ? 'Mahasantri Putra' : 'Mahasantri Putri',
+        status: 'ACTIVE',
+        scopeDormitoryId: fl.dormitoryId,
+        scopeFloorId: fl.id,
+        studentId,
+        createdAt: '2025-08-15T02:00:00.000Z',
+        updatedAt: nowIso,
+      });
+
+      seq += 1;
+    }
+  });
+
+  // 13 Dynamic Activity Categories
+  const activityCategories: ActivityCategory[] = [
+    { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
+    { id: 'cat_tahsin', name: 'Tahsin Al-Qur’an', mandatoryDefault: true, active: true },
+    { id: 'cat_tahfiz', name: 'Tahfiz Al-Qur’an', mandatoryDefault: true, active: true },
+    { id: 'cat_kajian', name: 'Kajian Keislaman', mandatoryDefault: true, active: true },
+    { id: 'cat_arab', name: 'Pembinaan Bahasa Arab', mandatoryDefault: true, active: true },
+    { id: 'cat_inggris', name: 'Pembinaan Bahasa Inggris', mandatoryDefault: true, active: true },
+    { id: 'cat_akhlak', name: 'Pembinaan Akhlak & Karakter', mandatoryDefault: true, active: true },
+    { id: 'cat_asrama', name: 'Kegiatan Keasramaan', mandatoryDefault: true, active: true },
+    { id: 'cat_bakti', name: 'Kerja Bakti', mandatoryDefault: true, active: true },
+    { id: 'cat_disiplin', name: 'Pembinaan Kedisiplinan', mandatoryDefault: true, active: true },
+    { id: 'cat_skill', name: 'Pengembangan Keterampilan', mandatoryDefault: false, active: true },
+    { id: 'cat_sosial', name: 'Kegiatan Sosial & Kemahasantrian', mandatoryDefault: false, active: true },
+    { id: 'cat_lain', name: 'Kegiatan Lainnya', mandatoryDefault: false, active: true },
+  ];
+
+  const activities: Activity[] = [
+    {
+      id: 'act_subuh_today',
+      title: 'Salat Subuh Berjamaah & Kultum Pagi',
+      categoryId: 'cat_salat',
+      description: 'Salat Subuh berjamaah dilanjutkan pembacaan dzikir pagi dan kultum tematik.',
+      date: todayYmd,
+      startTime: '04:45',
+      endTime: '05:45',
+      location: 'Masjid Baitul Hikmah UIN Kendari',
+      picName: 'Ust. Abdul Karim, Lc., M.H.',
+      mentorId: 'usr_pengasuh_1',
+      targetScope: 'SEMUA',
+      mandatory: true,
+      recurrence: 'HARIAN',
+      attendanceMethod: 'QR_DINAMIS',
+      status: 'SELESAI',
+      evaluationNote: 'Pelaksanaan berjalan tertib dan kondusif.',
+      createdAt: '2025-11-25T00:00:00.000Z',
+    },
+    {
+      id: 'act_tahsin_today',
+      title: 'Halaqah Tahsin Al-Qur’an & Tajwid',
+      categoryId: 'cat_tahsin',
+      description: 'Pembinaan bacaan Al-Qur’an per kelompok lantai dengan bimbingan Mudabbir/Mudabbirah.',
+      date: todayYmd,
+      startTime: '18:30',
+      endTime: '20:00',
+      location: 'Aula Lantai Masing-Masing',
+      picName: 'Tim Mudabbir & Mudabbirah',
+      mentorId: 'usr_pengasuh_1',
+      targetScope: 'SEMUA',
+      mandatory: true,
+      recurrence: 'HARIAN',
+      attendanceMethod: 'QR_DINAMIS',
+      status: 'BERLANGSUNG',
+      createdAt: '2025-11-25T00:00:00.000Z',
+    },
+    {
+      id: 'act_arab_week',
+      title: 'Muhadatsah & Pembinaan Bahasa Arab',
+      categoryId: 'cat_arab',
+      description: 'Latihan percakapan Bahasa Arab dasar dan mufradat harian asrama.',
+      date: todayYmd,
+      startTime: '20:15',
+      endTime: '21:30',
+      location: 'Ruang Pembinaan Gedung Putra & Putri',
+      picName: 'Ustzh. Nurhayati, M.Ag.',
+      mentorId: 'usr_pengasuh_3',
+      targetScope: 'SEMUA',
+      mandatory: true,
+      recurrence: 'MINGGUAN',
+      attendanceMethod: 'QR_DINAMIS',
+      status: 'TERJADWAL',
+      createdAt: '2025-11-26T00:00:00.000Z',
+    },
+    {
+      id: 'act_kajian_jumat',
+      title: 'Kajian Kitab Adabul Alim wal Muta’allim',
+      categoryId: 'cat_kajian',
+      description: 'Kajian akhlak penuntut ilmu bersama Pimpinan dan Pengasuh Ma’had.',
+      date: todayYmd,
+      startTime: '19:45',
+      endTime: '21:00',
+      location: 'Masjid Baitul Hikmah UIN Kendari',
+      picName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      targetScope: 'SEMUA',
+      mandatory: true,
+      recurrence: 'MINGGUAN',
+      attendanceMethod: 'QR_DINAMIS',
+      status: 'SELESAI',
+      createdAt: '2025-11-20T00:00:00.000Z',
+    },
+    {
+      id: 'act_kerjabakti',
+      title: 'Kerja Bakti & Evaluasi Kebersihan Kamar',
+      categoryId: 'cat_bakti',
+      description: 'Pembersihan serentak lorong asrama, taman, dan penilaian kebersihan kamar.',
+      date: todayYmd,
+      startTime: '06:30',
+      endTime: '08:00',
+      location: 'Seluruh Kompleks Asrama Putra & Putri',
+      picName: 'Koordinator Kebersihan Ma’had',
+      targetScope: 'SEMUA',
+      mandatory: true,
+      recurrence: 'MINGGUAN',
+      attendanceMethod: 'QR_DINAMIS',
+      status: 'SELESAI',
+      createdAt: '2025-11-22T00:00:00.000Z',
+    },
+  ];
+
+  // Live Active QR Session for Lantai 1 Putra + Historical Reconciled Sessions
+  const nowMs = now.getTime();
+  const closesAtMs = nowMs + 90 * 60 * 1000;
+  const liveQr = generateDynamicQrToken({
+    sessionId: 'sess_tahsin_p1_live',
+    activityId: 'act_tahsin_today',
+    scopeFloorId: 'floor_putra_1',
+    sessionClosesAtMs: closesAtMs,
+    nowMs,
+    secret: qrSecret,
+  });
+
+  const liveQrPutri = generateDynamicQrToken({
+    sessionId: 'sess_tahsin_i1_live',
+    activityId: 'act_tahsin_today',
+    scopeFloorId: 'floor_putri_1',
+    sessionClosesAtMs: closesAtMs,
+    nowMs,
+    secret: qrSecret,
+  });
+
+  const attendanceSessions: AttendanceSession[] = [
+    {
+      id: 'sess_tahsin_p1_live',
+      activityId: 'act_tahsin_today',
+      activityTitle: 'Halaqah Tahsin Al-Qur’an & Tajwid',
+      scopeDormitoryId: 'dorm_putra',
+      scopeFloorId: 'floor_putra_1',
+      scopeFloorName: 'Lantai 1 Putra',
+      openedBy: 'usr_mudabbir_1',
+      openedByName: 'Muhammad Farhan Al-Azhar',
+      openedAt: new Date(nowMs - 5 * 60 * 1000).toISOString(),
+      closesAt: new Date(closesAtMs).toISOString(),
+      status: 'OPEN',
+      activeTokenId: liveQr.tokenId,
+      activeToken: liveQr.token,
+      tokenIssuedAt: liveQr.issuedAt,
+      tokenExpiresAt: liveQr.expiresAt,
+      rotationCount: 0,
+    },
+    {
+      id: 'sess_tahsin_i1_live',
+      activityId: 'act_tahsin_today',
+      activityTitle: 'Halaqah Tahsin Al-Qur’an & Tajwid',
+      scopeDormitoryId: 'dorm_putri',
+      scopeFloorId: 'floor_putri_1',
+      scopeFloorName: 'Lantai 1 Putri',
+      openedBy: 'usr_mudabbir_4',
+      openedByName: 'Aisyah Khairunnisa',
+      openedAt: new Date(nowMs - 4 * 60 * 1000).toISOString(),
+      closesAt: new Date(closesAtMs).toISOString(),
+      status: 'OPEN',
+      activeTokenId: liveQrPutri.tokenId,
+      activeToken: liveQrPutri.token,
+      tokenIssuedAt: liveQrPutri.issuedAt,
+      tokenExpiresAt: liveQrPutri.expiresAt,
+      rotationCount: 0,
+    },
+    {
+      id: 'sess_subuh_reconciled',
+      activityId: 'act_subuh_today',
+      activityTitle: 'Salat Subuh Berjamaah & Kultum Pagi',
+      scopeDormitoryId: 'dorm_putra',
+      scopeFloorId: 'floor_putra_1',
+      scopeFloorName: 'Seluruh Lantai (Rekap)',
+      openedBy: 'usr_mudabbir_1',
+      openedByName: 'Muhammad Farhan Al-Azhar',
+      openedAt: `${todayYmd}T04:40:00.000Z`,
+      closesAt: `${todayYmd}T05:50:00.000Z`,
+      status: 'RECONCILED',
+      activeTokenId: 'qr_closed_1',
+      activeToken: '',
+      tokenIssuedAt: `${todayYmd}T04:40:00.000Z`,
+      tokenExpiresAt: `${todayYmd}T05:00:00.000Z`,
+      rotationCount: 2,
+    },
+  ];
+
+  // Generate realistic historical attendance across all 120 students for Subuh & Kajian + partial live scans for Tahsin
+  const attendances: AttendanceRecord[] = [];
+  let attSeq = 1;
+  students.forEach((stu, i) => {
+    const subuhStatus =
+      i % 25 === 0 ? 'ALPA' : i % 17 === 0 ? 'IZIN' : i % 19 === 0 ? 'SAKIT' : i % 9 === 0 ? 'TERLAMBAT' : 'HADIR';
+    attendances.push({
+      id: `att_${attSeq++}`,
+      sessionId: 'sess_subuh_reconciled',
+      activityId: 'act_subuh_today',
+      studentId: stu.id,
+      userId: stu.userId,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      floorId: stu.floorId,
+      status: subuhStatus,
+      method: subuhStatus === 'ALPA' ? 'REKONSILIASI_ALPA' : subuhStatus === 'IZIN' || subuhStatus === 'SAKIT' ? 'REKONSILIASI_IZIN' : 'QR_DINAMIS',
+      recordedAt: `${todayYmd}T04:50:00.000Z`,
+      recordedBy: stu.userId,
+    });
+
+    const kajianStatus = i % 29 === 0 ? 'ALPA' : i % 14 === 0 ? 'IZIN' : i % 11 === 0 ? 'TERLAMBAT' : 'HADIR';
+    attendances.push({
+      id: `att_${attSeq++}`,
+      sessionId: 'sess_kajian_reconciled',
+      activityId: 'act_kajian_jumat',
+      studentId: stu.id,
+      userId: stu.userId,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      floorId: stu.floorId,
+      status: kajianStatus,
+      method: kajianStatus === 'ALPA' ? 'REKONSILIASI_ALPA' : 'QR_DINAMIS',
+      recordedAt: `${todayYmd}T19:50:00.000Z`,
+      recordedBy: stu.userId,
+    });
+
+    // Live session: 10 students from Lantai 1 Putra (indices 2..11) already scanned so student #1 (stu_001) can still scan live!
+    if (stu.floorId === 'floor_putra_1' && i >= 2 && i <= 11) {
+      attendances.push({
+        id: `att_${attSeq++}`,
+        sessionId: 'sess_tahsin_p1_live',
+        activityId: 'act_tahsin_today',
+        studentId: stu.id,
+        userId: stu.userId,
+        studentName: stu.fullName,
+        nim: stu.nim,
+        floorId: stu.floorId,
+        status: 'HADIR',
+        method: 'QR_DINAMIS',
+        recordedAt: new Date(nowMs - (12 - i) * 30000).toISOString(),
+        recordedBy: stu.userId,
+      });
+    }
+  });
+
+  const attendanceCorrections: AttendanceCorrection[] = [
+    {
+      id: 'corr_001',
+      attendanceId: attendances[0].id,
+      studentId: students[0].id,
+      studentName: students[0].fullName,
+      activityTitle: 'Salat Subuh Berjamaah & Kultum Pagi',
+      previousStatus: 'ALPA',
+      newStatus: 'HADIR',
+      reason: 'Kendala kamera smartphone saat pemindaian; terkonfirmasi hadir di saf kedua oleh Mudabbir.',
+      requestedBy: 'Muhammad Farhan Al-Azhar',
+      status: 'MENUNGGU',
+      createdAt: nowIso,
+    },
+  ];
+
+  // Permissions
+  const permissionRequests: PermissionRequest[] = [
+    {
+      id: 'perm_001',
+      code: 'IZN-2026-001',
+      studentId: students[0].id,
+      userId: students[0].userId,
+      studentName: students[0].fullName,
+      nim: students[0].nim,
+      dormitoryId: students[0].dormitoryId,
+      floorId: students[0].floorId,
+      type: 'Izin Kepentingan Akademik',
+      reason: 'Mengikuti praktikum dan bimbingan proposal di Fakultas Tarbiyah hingga pukul 19.30 WITA.',
+      destination: 'Gedung Laboratorium FTIK UIN Kendari',
+      contactDuringLeave: students[0].phone,
+      startTime: `${todayYmd}T16:00:00.000Z`,
+      endTime: `${todayYmd}T19:30:00.000Z`,
+      affectedActivityIds: ['act_tahsin_today'],
+      status: 'MENUNGGU_PERSETUJUAN',
+      requiresLeaderApproval: false,
+      history: [
+        {
+          step: 'Pengajuan Mahasantri',
+          actorId: students[0].userId,
+          actorName: students[0].fullName,
+          actorRole: 'MAHASANTRI',
+          decision: 'DIAJUKAN',
+          note: 'Melampirkan jadwal praktikum resmi.',
+          timestamp: new Date(nowMs - 3600000).toISOString(),
+        },
+        {
+          step: 'Verifikasi Mudabbir',
+          actorId: 'usr_mudabbir_1',
+          actorName: 'Muhammad Farhan Al-Azhar',
+          actorRole: 'MUDABBIR',
+          decision: 'VERIFIKASI',
+          note: 'Jadwal valid, diteruskan ke Musyrif.',
+          timestamp: new Date(nowMs - 1800000).toISOString(),
+        },
+      ],
+      createdAt: new Date(nowMs - 3600000).toISOString(),
+      updatedAt: new Date(nowMs - 1800000).toISOString(),
+    },
+    {
+      id: 'perm_002',
+      code: 'IZN-2026-002',
+      studentId: students[60].id,
+      userId: students[60].userId,
+      studentName: students[60].fullName,
+      nim: students[60].nim,
+      dormitoryId: students[60].dormitoryId,
+      floorId: students[60].floorId,
+      type: 'Izin Menginap di Luar Asrama',
+      reason: 'Menghadiri acara pernikahan kakak kandung di Konawe Selatan.',
+      destination: 'Kec. Ranomeeto, Konawe Selatan',
+      contactDuringLeave: students[60].guardianContact,
+      startTime: `${todayYmd}T14:00:00.000Z`,
+      endTime: new Date(nowMs + 48 * 3600000).toISOString(),
+      affectedActivityIds: ['act_tahsin_today', 'act_arab_week'],
+      status: 'MENUNGGU_VERIFIKASI',
+      requiresLeaderApproval: true,
+      history: [
+        {
+          step: 'Pengajuan Mahasantri',
+          actorId: students[60].userId,
+          actorName: students[60].fullName,
+          actorRole: 'MAHASANTRI',
+          decision: 'DIAJUKAN',
+          note: 'Wali sudah mengonfirmasi melalui telepon.',
+          timestamp: new Date(nowMs - 5400000).toISOString(),
+        },
+      ],
+      createdAt: new Date(nowMs - 5400000).toISOString(),
+      updatedAt: new Date(nowMs - 5400000).toISOString(),
+    },
+    {
+      id: 'perm_003',
+      code: 'IZN-2026-003',
+      studentId: students[4].id,
+      userId: students[4].userId,
+      studentName: students[4].fullName,
+      nim: students[4].nim,
+      dormitoryId: students[4].dormitoryId,
+      floorId: students[4].floorId,
+      type: 'Izin Sakit',
+      reason: 'Demam ringan dan beristirahat di klinik kampus berdasarkan surat keterangan dokter.',
+      destination: 'Klinik Pratama UIN Kendari',
+      contactDuringLeave: students[4].phone,
+      startTime: `${todayYmd}T07:00:00.000Z`,
+      endTime: `${todayYmd}T22:00:00.000Z`,
+      affectedActivityIds: ['act_tahsin_today'],
+      status: 'DISETUJUI',
+      requiresLeaderApproval: false,
+      checkedOutAt: `${todayYmd}T07:15:00.000Z`,
+      history: [
+        {
+          step: 'Pengajuan Mahasantri',
+          actorId: students[4].userId,
+          actorName: students[4].fullName,
+          actorRole: 'MAHASANTRI',
+          decision: 'DIAJUKAN',
+          note: 'Surat istirahat klinik terlampir.',
+          timestamp: `${todayYmd}T06:50:00.000Z`,
+        },
+        {
+          step: 'Persetujuan Pengasuh',
+          actorId: 'usr_pengasuh_1',
+          actorName: 'Ust. Abdul Karim, Lc., M.H.',
+          actorRole: 'PENGASUH',
+          decision: 'DISETUJUI',
+          note: 'Disetujui, harap beristirahat dan lapor saat kondisi membaik.',
+          timestamp: `${todayYmd}T07:05:00.000Z`,
+        },
+      ],
+      createdAt: `${todayYmd}T06:50:00.000Z`,
+      updatedAt: `${todayYmd}T07:05:00.000Z`,
+    },
+  ];
+
+  // Discipline Rules, Violations & Achievements
+  const disciplineRules: DisciplineRule[] = [
+    { id: 'rule_01', code: 'TT-01', category: 'RINGAN', title: 'Terlambat mengikuti salat berjamaah tanpa keterangan', points: 5, guidanceNote: 'Teguran lisan & pembinaan manajemen waktu oleh Mudabbir.' },
+    { id: 'rule_02', code: 'TT-02', category: 'RINGAN', title: 'Kamar tidak tertib saat inspeksi kebersihan mingguan', points: 5, guidanceNote: 'Pembinaan kebersihan bersama teman sekamar.' },
+    { id: 'rule_03', code: 'TT-03', category: 'SEDANG', title: 'Kembali melewati batas jam malam asrama (22.00 WITA)', points: 15, guidanceNote: 'Klarifikasi & bimbingan khusus bersama Musyrif/Musyrifah.' },
+    { id: 'rule_04', code: 'TT-04', category: 'SEDANG', title: 'Tidak mengikuti kegiatan wajib 3 kali berturut-turut tanpa izin', points: 20, guidanceNote: 'Konseling pembinaan & surat pembinaan tertulis.' },
+    { id: 'rule_05', code: 'TT-05', category: 'BERAT', title: 'Meninggalkan asrama bermalam tanpa izin resmi', points: 35, guidanceNote: 'Pemanggilan klarifikasi bersama Pengasuh dan Pimpinan Ma’had.' },
+  ];
+
+  const violationRecords: ViolationRecord[] = [
+    {
+      id: 'vio_001',
+      studentId: students[5].id,
+      studentName: students[5].fullName,
+      nim: students[5].nim,
+      floorId: students[5].floorId,
+      ruleId: 'rule_03',
+      ruleTitle: 'Kembali melewati batas jam malam asrama (22.00 WITA)',
+      category: 'SEDANG',
+      points: 15,
+      chronology: 'Kembali ke asrama pukul 22.35 WITA setelah kegiatan organisasi kemahasiswaan tanpa pengajuan izin terlambat.',
+      studentClarification: 'Rapat panitia kampus selesai terlambat dan baterai ponsel habis.',
+      status: 'PEMBINAAN',
+      followUpDecision: 'Pembinaan lisan oleh Musyrif & komitmen mengajukan izin digital sebelum pukul 21.00 WITA.',
+      decidedBy: 'Ust. Abdul Karim, Lc., M.H.',
+      recordedBy: 'Muhammad Farhan Al-Azhar',
+      createdAt: new Date(nowMs - 86400000 * 2).toISOString(),
+    },
+    {
+      id: 'vio_002',
+      studentId: students[64].id,
+      studentName: students[64].fullName,
+      nim: students[64].nim,
+      floorId: students[64].floorId,
+      ruleId: 'rule_01',
+      ruleTitle: 'Terlambat mengikuti salat berjamaah tanpa keterangan',
+      category: 'RINGAN',
+      points: 5,
+      chronology: 'Terlambat 20 menit pada Salat Subuh berjamaah.',
+      status: 'KLARIFIKASI',
+      recordedBy: 'Aisyah Khairunnisa',
+      createdAt: new Date(nowMs - 86400000).toISOString(),
+    },
+  ];
+
+  const achievements: Achievement[] = [
+    {
+      id: 'ach_001',
+      studentId: students[0].id,
+      studentName: students[0].fullName,
+      nim: students[0].nim,
+      floorId: students[0].floorId,
+      title: 'Juara 1 Musabaqah Hifzhil Qur’an 5 Juz Tingkat Universitas',
+      category: 'Tahfiz Al-Qur’an',
+      level: 'KAMPUS',
+      date: '2026-10-18',
+      description: 'Meraih peringkat pertama pada MTQ Mahasiswa UIN Kendari cabang 5 Juz.',
+      recordedBy: 'Ust. Abdul Karim, Lc., M.H.',
+    },
+    {
+      id: 'ach_002',
+      studentId: students[60].id,
+      studentName: students[60].fullName,
+      nim: students[60].nim,
+      floorId: students[60].floorId,
+      title: 'Mahasantri Teladan Kebersihan & Kedisiplinan Bulan November',
+      category: 'Karakter & Keasramaan',
+      level: 'MAHAD',
+      date: '2026-11-28',
+      description: 'Kehadiran 100% kegiatan wajib dan kamar terbersih Lantai 1 Putri.',
+      recordedBy: 'Ustzh. Nurhayati, M.Ag.',
+    },
+  ];
+
+  // Coaching Journals (General vs Confidential Individual)
+  const coachingJournals: CoachingJournal[] = [
+    {
+      id: 'jrn_001',
+      journalType: 'UMUM_KEGIATAN',
+      confidential: false,
+      date: todayYmd,
+      coachingType: 'Tahsin Al-Qur’an',
+      authorId: 'usr_mudabbir_1',
+      authorName: 'Muhammad Farhan Al-Azhar',
+      authorRole: 'MUDABBIR',
+      floorId: 'floor_putra_1',
+      topic: 'Makharijul Huruf & Hukum Mad Thabi’i',
+      observation: 'Sebanyak 18 dari 20 mahasantri Lantai 1 Putra sudah mampu mempraktikkan makhraj huruf halqiyah dengan baik.',
+      progressNote: 'Peningkatan kelancaran bacaan signifikan dibandingkan bulan Oktober.',
+      obstacles: '2 mahasantri masih perlu pendampingan privat pada hukum idgham.',
+      recommendation: 'Adakan kelas klinik tajwid tambahan setiap hari Ahad pagi.',
+      verifiedBy: 'Ust. Abdul Karim, Lc., M.H.',
+      verifiedAt: nowIso,
+      createdAt: nowIso,
+    },
+    {
+      id: 'jrn_002',
+      journalType: 'PENGASUHAN_INDIVIDUAL',
+      confidential: true,
+      date: todayYmd,
+      coachingType: 'Konseling Pengasuhan',
+      authorId: 'usr_pengasuh_1',
+      authorName: 'Ust. Abdul Karim, Lc., M.H.',
+      authorRole: 'PENGASUH',
+      floorId: 'floor_putra_1',
+      studentId: students[5].id,
+      studentName: students[5].fullName,
+      topic: 'Adaptasi Jadwal Perkuliahan & Kehidupan Berasrama',
+      observation: 'Mahasantri memiliki semangat organisasi tinggi namun kesulitan mengatur waktu istirahat malam.',
+      progressNote: 'Menunjukkan sikap terbuka dan berkomitmen menyusun jadwal harian.',
+      obstacles: 'Kegiatan kepanitiaan kampus kerap berlangsung hingga larut.',
+      recommendation: 'Monitoring mingguan bersama Mudabbir Lantai 1 dan evaluasi ulang akhir bulan.',
+      createdAt: nowIso,
+    },
+  ];
+
+  // Evaluation Indicators (Exact Sum = 100%)
+  const evaluationIndicators: EvaluationIndicator[] = [
+    { id: 'ind_hadir', name: 'Kehadiran Kegiatan Wajib', weight: 25, description: 'Rekap presensi digital harian & mingguan', active: true },
+    { id: 'ind_disiplin', name: 'Kedisiplinan & Tata Tertib', weight: 15, description: 'Kepatuhan jam malam, izin, dan aturan asrama', active: true },
+    { id: 'ind_quran', name: 'Tahsin & Hafalan Al-Qur’an', weight: 20, description: 'Kualitas tajwid dan capaian setoran hafalan', active: true },
+    { id: 'ind_bahasa', name: 'Pembinaan Bahasa (Arab/Inggris)', weight: 15, description: 'Keaktifan muhadatsah dan penguasaan kosakata', active: true },
+    { id: 'ind_akhlak', name: 'Akhlak, Karakter & Kebersihan', weight: 15, description: 'Adab bermasyarakat, tanggung jawab, kebersihan kamar', active: true },
+    { id: 'ind_sosial', name: 'Partisipasi Sosial & Prestasi', weight: 10, description: 'Kontribusi kegiatan sosial kemahasantrian & prestasi', active: true },
+  ];
+
+  const evaluationRecords: EvaluationRecord[] = students.slice(0, 24).map((stu, idx) => {
+    const dorm = dormitories.find((d) => d.id === stu.dormitoryId)!;
+    const room = rooms.find((r) => r.id === stu.roomId)!;
+    const fac = faculties.find((f) => f.id === stu.facultyId)!;
+    const prodi = studyPrograms.find((p) => p.id === stu.studyProgramId)!;
+    const isUnassessed = idx === 22 || idx === 23;
+    const scores: Record<string, number | null> = isUnassessed
+      ? { ind_hadir: null, ind_disiplin: null, ind_quran: null, ind_bahasa: null, ind_akhlak: null, ind_sosial: null }
+      : {
+          ind_hadir: 86 + (idx % 12),
+          ind_disiplin: 82 + (idx % 15),
+          ind_quran: 84 + (idx % 14),
+          ind_bahasa: 78 + (idx % 16),
+          ind_akhlak: 88 + (idx % 10),
+          ind_sosial: 80 + (idx % 15),
+        };
+    const finalScore = isUnassessed
+      ? null
+      : Math.round(
+          ((scores.ind_hadir! * 25 +
+            scores.ind_disiplin! * 15 +
+            scores.ind_quran! * 20 +
+            scores.ind_bahasa! * 15 +
+            scores.ind_akhlak! * 15 +
+            scores.ind_sosial! * 10) /
+            100) *
+            10
+        ) / 10;
+
+    const status = isUnassessed
+      ? 'DRAFT'
+      : idx < 12
+        ? 'DIPUBLIKASIKAN'
+        : idx < 16
+          ? 'FINAL'
+          : idx < 20
+            ? 'TERVERIFIKASI'
+            : 'DRAFT';
+
+    return {
+      id: `eval_${stu.id}`,
+      studentId: stu.id,
+      userId: stu.userId,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      dormitoryName: dorm.name,
+      floorId: stu.floorId,
+      roomNumber: room.roomNumber,
+      facultyName: fac.name,
+      studyProgramName: prodi.name,
+      periodId: 'per_2025_1',
+      periodName: 'Semester Ganjil 2025/2026',
+      scores,
+      finalScore,
+      predicate:
+        finalScore === null
+          ? 'Belum Dinilai'
+          : finalScore >= 90
+            ? 'Mumtaz (Sangat Baik)'
+            : finalScore >= 80
+              ? 'Jayyid Jiddan (Baik Sekali)'
+              : 'Jayyid (Baik)',
+      attendanceSummary: {
+        hadir: 42 - (idx % 4),
+        terlambat: idx % 3,
+        izin: idx % 2,
+        sakit: idx % 5 === 0 ? 1 : 0,
+        alpa: idx % 7 === 0 ? 1 : 0,
+        percentage: 92 - (idx % 6),
+      },
+      publicNote: isUnassessed
+        ? ''
+        : 'Menunjukkan konsistensi ibadah berjamaah, adab berasrama yang baik, dan kemajuan positif dalam halaqah tahsin Al-Qur’an.',
+      recommendation: isUnassessed
+        ? ''
+        : 'Pertahankan kedisiplinan harian dan tingkatkan target hafalan juz amma serta keaktifan muhadatsah Bahasa Arab.',
+      status,
+      verifierName: status !== 'DRAFT' ? 'Ust. Abdul Karim, Lc., M.H.' : undefined,
+      approverName: status === 'FINAL' || status === 'DIPUBLIKASIKAN' ? 'Dr. H. Muh. Ikhsan, M.Ag.' : undefined,
+      updatedAt: nowIso,
+    };
+  });
+
+  // Also ensure Putri student #60 has a published evaluation record
+  const stu60 = students[60];
+  evaluationRecords.push({
+    id: `eval_${stu60.id}`,
+    studentId: stu60.id,
+    userId: stu60.userId,
+    studentName: stu60.fullName,
+    nim: stu60.nim,
+    dormitoryName: dormitories[1].name,
+    floorId: stu60.floorId,
+    roomNumber: rooms.find((r) => r.id === stu60.roomId)!.roomNumber,
+    facultyName: faculties.find((f) => f.id === stu60.facultyId)!.name,
+    studyProgramName: studyPrograms.find((p) => p.id === stu60.studyProgramId)!.name,
+    periodId: 'per_2025_1',
+    periodName: 'Semester Ganjil 2025/2026',
+    scores: { ind_hadir: 96, ind_disiplin: 94, ind_quran: 92, ind_bahasa: 89, ind_akhlak: 95, ind_sosial: 90 },
+    finalScore: 93.2,
+    predicate: 'Mumtaz (Sangat Baik)',
+    attendanceSummary: { hadir: 45, terlambat: 1, izin: 1, sakit: 0, alpa: 0, percentage: 97 },
+    publicNote: 'Sangat teladan dalam kedisiplinan kamar, keaktifan kajian keislaman, dan pembinaan bahasa.',
+    recommendation: 'Direkomendasikan sebagai calon asisten Mudabbirah pada periode pembinaan berikutnya.',
+    status: 'DIPUBLIKASIKAN',
+    verifierName: 'Ustzh. Nurhayati, M.Ag.',
+    approverName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+    updatedAt: nowIso,
+  });
+
+  // Letters & Correspondence
+  const letters: LetterRecord[] = [
+    {
+      id: 'ltr_001',
+      direction: 'PENGAJUAN_MAHASANTRI',
+      letterNumber: 'B-041/Un.23/UPT.MA/PP.00.9/12/2026',
+      type: 'Surat Keterangan Tinggal di Asrama',
+      subject: 'Permohonan Surat Keterangan Domisili Asrama untuk Administrasi KIP Kuliah',
+      requesterId: students[0].userId,
+      requesterName: students[0].fullName,
+      status: 'DITERBITKAN',
+      approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      issuedAt: new Date(nowMs - 86400000 * 3).toISOString(),
+      createdAt: new Date(nowMs - 86400000 * 4).toISOString(),
+    },
+    {
+      id: 'ltr_002',
+      direction: 'PENGAJUAN_MAHASANTRI',
+      letterNumber: 'DRAFT-2026-042',
+      type: 'Surat Keterangan Aktif Pembinaan',
+      subject: 'Pengajuan Surat Keterangan Aktif Pembinaan Ma’had',
+      requesterId: students[60].userId,
+      requesterName: students[60].fullName,
+      status: 'DIVERIFIKASI',
+      dispositionNote: 'Berkas lengkap, menunggu persetujuan Kepala UPT.',
+      createdAt: new Date(nowMs - 86400000).toISOString(),
+    },
+    {
+      id: 'ltr_003',
+      direction: 'MASUK',
+      letterNumber: '089/WR.III/UIN-KDI/XI/2026',
+      type: 'Surat Masuk',
+      subject: 'Undangan Rapat Koordinasi Evaluasi Penerima Beasiswa KIP Kuliah Semester Ganjil',
+      requesterName: 'Wakil Rektor III Bidang Kemahasiswaan UIN Kendari',
+      status: 'DISETUJUI',
+      dispositionNote: 'Disposisi ke Sekretaris UPT dan Koordinator Pengasuh untuk menyiapkan rekap kehadiran.',
+      approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      createdAt: new Date(nowMs - 86400000 * 2).toISOString(),
+    },
+  ];
+
+  // Public & Internal Announcements
+  const announcements: Announcement[] = [
+    {
+      id: 'ann_pub_001',
+      title: 'Pemberlakuan Presensi Digital QR Code Dinamis Semester Ganjil 2025/2026',
+      content: 'Seluruh kegiatan pembinaan wajib di lingkungan UPT. Ma’had Al-Jami’ah UIN Kendari menggunakan sistem presensi QR Code dinamis yang diperbarui setiap 20 menit oleh Mudabbir/Mudabbirah masing-masing lantai.',
+      category: 'KEGIATAN',
+      targetAudience: 'PUBLIK',
+      isPublic: true,
+      createdBy: 'usr_pimpinan_1',
+      createdByName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      createdAt: new Date(nowMs - 86400000 * 2).toISOString(),
+    },
+    {
+      id: 'ann_pub_002',
+      title: 'Jadwal Layanan Administrasi & Verifikasi Perizinan Mahasantri',
+      content: 'Pengajuan izin keluar asrama, izin menginap, serta permohonan surat keterangan tinggal di asrama dilakukan secara digital melalui Portal Mahasantri SIMA’HAD maksimal 3 jam sebelum keberangkatan.',
+      category: 'UMUM',
+      targetAudience: 'PUBLIK',
+      isPublic: true,
+      createdBy: 'usr_admin_op',
+      createdByName: 'Andi Rahmatullah, S.Kom.',
+      createdAt: new Date(nowMs - 86400000 * 5).toISOString(),
+    },
+    {
+      id: 'ann_pub_003',
+      title: 'Publikasi Laporan Hasil Pembinaan Mahasantri (LHPM) Tengah Semester',
+      content: 'Mahasantri dapat memantau capaian evaluasi pembinaan nonakademik yang telah diverifikasi dan dipublikasikan melalui menu Evaluasi Pembinaan pada Portal Mahasantri.',
+      category: 'EVALUASI',
+      targetAudience: 'PUBLIK',
+      isPublic: true,
+      createdBy: 'usr_pimpinan_2',
+      createdByName: 'Dra. Hj. St. Halimah, M.Pd.I.',
+      createdAt: new Date(nowMs - 86400000 * 7).toISOString(),
+    },
+    {
+      id: 'ann_int_001',
+      title: 'Rapat Koordinasi Pengasuh dan Mudabbir/Mudabbirah Pekan Ini',
+      content: 'Dimohon kehadiran seluruh Musyrif, Musyrifah, Mudabbir, dan Mudabbirah pada hari Jumat pukul 16.00 WITA di Ruang Rapat UPT. Ma’had untuk evaluasi kedisiplinan bulanan.',
+      category: 'ASRAMA',
+      targetAudience: 'PENGASUH',
+      isPublic: false,
+      createdBy: 'usr_pimpinan_1',
+      createdByName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      createdAt: new Date(nowMs - 3600000 * 6).toISOString(),
+    },
+  ];
+
+  const roomTransfers: RoomTransfer[] = [
+    {
+      id: 'trf_001',
+      studentId: students[2].id,
+      studentName: students[2].fullName,
+      nim: students[2].nim,
+      fromDormitoryId: 'dorm_putra',
+      fromFloorId: 'floor_putra_1',
+      fromRoomId: 'room_floor_putra_1_2',
+      fromRoomNumber: 'P-102',
+      toDormitoryId: 'dorm_putra',
+      toFloorId: 'floor_putra_1',
+      toRoomId: 'room_floor_putra_1_1',
+      toRoomNumber: 'P-101',
+      reason: 'Penyesuaian kelompok halaqah tahsin tingkat lanjut.',
+      approvedBy: 'Andi Rahmatullah, S.Kom.',
+      createdAt: new Date(nowMs - 86400000 * 10).toISOString(),
+    },
+  ];
+
+  const facilityReports: FacilityReport[] = [
+    {
+      id: 'facrep_001',
+      dormitoryId: 'dorm_putra',
+      floorId: 'floor_putra_2',
+      roomId: 'room_floor_putra_2_3',
+      roomNumber: 'P-203',
+      itemName: 'Lampu LED Kamar',
+      description: 'Lampu utama berkedip dan perlu penggantian ballast.',
+      severity: 'RINGAN',
+      status: 'DIPROSES',
+      reportedBy: 'Zulfikar Ramadhan',
+      createdAt: new Date(nowMs - 86400000).toISOString(),
+    },
+    {
+      id: 'facrep_002',
+      dormitoryId: 'dorm_putri',
+      floorId: 'floor_putri_1',
+      roomId: 'room_floor_putri_1_2',
+      roomNumber: 'I-102',
+      itemName: 'Kran Air Kamar Mandi',
+      description: 'Kran bocor halus di sisi kanan, perlu penggantian seal.',
+      severity: 'SEDANG',
+      status: 'DILAPORKAN',
+      reportedBy: 'Aisyah Khairunnisa',
+      createdAt: new Date(nowMs - 43200000).toISOString(),
+    },
+  ];
+
+  const notifications: NotificationItem[] = [
+    {
+      id: 'ntf_001',
+      userId: 'ALL',
+      title: 'Sesi Presensi QR Tahsin Dibuka',
+      message: 'Sesi presensi Halaqah Tahsin Al-Qur’an Lantai 1 Putra & Putri sedang aktif. Segera pindai QR Code dari Mudabbir/Mudabbirah.',
+      type: 'PRESENSI',
+      read: false,
+      createdAt: new Date(nowMs - 300000).toISOString(),
+    },
+    {
+      id: 'ntf_002',
+      userId: 'usr_pengasuh_1',
+      title: 'Permohonan Izin Menunggu Persetujuan',
+      message: `Pengajuan izin ${students[0].fullName} (${students[0].nim}) telah diverifikasi Mudabbir dan menunggu persetujuan Anda.`,
+      type: 'IZIN',
+      read: false,
+      createdAt: new Date(nowMs - 1800000).toISOString(),
+    },
+    {
+      id: 'ntf_003',
+      userId: students[0].userId,
+      title: 'LHPM Semester Ganjil Dipublikasikan',
+      message: 'Laporan Hasil Pembinaan Mahasantri (LHPM) Anda telah dipublikasikan dan siap diunduh dalam format PDF A4.',
+      type: 'EVALUASI',
+      read: false,
+      createdAt: new Date(nowMs - 7200000).toISOString(),
+    },
+  ];
+
+  const auditLogs: AuditLog[] = [
+    {
+      id: 'aud_001',
+      userId: 'usr_super_admin',
+      userName: 'Administrator Utama SIMA’HAD',
+      role: 'SUPER_ADMIN',
+      action: 'SEED_DEMO_DATA',
+      entity: 'SYSTEM',
+      summary: 'Inisialisasi dataset demonstrasi sintetis: 2 gedung, 6 lantai, 24 kamar, 120 mahasantri, 14 pengelola.',
+      success: true,
+      createdAt: new Date(nowMs - 86400000).toISOString(),
+    },
+    {
+      id: 'aud_002',
+      userId: 'usr_mudabbir_1',
+      userName: 'Muhammad Farhan Al-Azhar',
+      role: 'MUDABBIR',
+      action: 'QR_SESSION_OPEN',
+      entity: 'ATTENDANCE_SESSION',
+      summary: 'Membuka sesi presensi QR dinamis (20 menit) untuk Halaqah Tahsin Al-Qur’an — Lantai 1 Putra.',
+      success: true,
+      createdAt: new Date(nowMs - 300000).toISOString(),
+    },
+    {
+      id: 'aud_003',
+      userId: 'usr_pengasuh_1',
+      userName: 'Ust. Abdul Karim, Lc., M.H.',
+      role: 'PENGASUH',
+      action: 'PERMISSION_APPROVE',
+      entity: 'PERMISSION_REQUEST',
+      summary: `Menyetujui izin sakit IZN-2026-003 atas nama ${students[4].fullName}.`,
+      success: true,
+      createdAt: `${todayYmd}T07:05:00.000Z`,
+    },
+  ];
+
+  return {
+    institution: createInitialInstitution(),
+    users: [...staffUsers, ...studentUsers],
+    faculties,
+    studyPrograms,
+    dormitories,
+    floors,
+    rooms,
+    roomTransfers,
+    facilityReports,
+    students,
+    activityCategories,
+    activities,
+    attendanceSessions,
+    attendances,
+    attendanceCorrections,
+    permissionRequests,
+    disciplineRules,
+    violationRecords,
+    achievements,
+    coachingJournals,
+    evaluationIndicators,
+    evaluationRecords,
+    letters,
+    announcements,
+    notifications,
+    registrationRequests: [],
+    passwordResetRequests: [],
+    auditLogs,
+    demoSeeded: true,
+  };
+}
+
+export function createEmptyDataset(): SimahadDataset {
+  const nowIso = new Date().toISOString();
+  return {
+    institution: createInitialInstitution(),
+    users: [
+      {
+        id: 'usr_super_admin',
+        uid: 'usr_super_admin',
+        email: 'susenlatu971@gmail.com',
+        fullName: 'Administrator Utama SIMA’HAD',
+        gender: 'PUTRA',
+        phone: '08114001000',
+        role: 'SUPER_ADMIN',
+        roleLabel: 'Super Admin',
+        status: 'ACTIVE',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    faculties: [
+      { id: 'fac_ftik', code: 'FTIK', name: 'Fakultas Tarbiyah dan Ilmu Keguruan' },
+      { id: 'fac_febi', code: 'FEBI', name: 'Fakultas Ekonomi dan Bisnis Islam' },
+      { id: 'fac_fuad', code: 'FUAD', name: 'Fakultas Ushuluddin, Adab, dan Dakwah' },
+      { id: 'fac_fasya', code: 'FASYA', name: 'Fakultas Syariah' },
+    ],
+    studyPrograms: [
+      { id: 'prodi_pai', facultyId: 'fac_ftik', code: 'PAI', name: 'Pendidikan Agama Islam' },
+      { id: 'prodi_pbs', facultyId: 'fac_febi', code: 'PBS', name: 'Perbankan Syariah' },
+    ],
+    dormitories: [],
+    floors: [],
+    rooms: [],
+    roomTransfers: [],
+    facilityReports: [],
+    students: [],
+    activityCategories: [
+      { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
+      { id: 'cat_tahsin', name: 'Tahsin Al-Qur’an', mandatoryDefault: true, active: true },
+    ],
+    activities: [],
+    attendanceSessions: [],
+    attendances: [],
+    attendanceCorrections: [],
+    permissionRequests: [],
+    disciplineRules: [],
+    violationRecords: [],
+    achievements: [],
+    coachingJournals: [],
+    evaluationIndicators: [
+      { id: 'ind_hadir', name: 'Kehadiran Kegiatan Wajib', weight: 40, description: 'Rekap kehadiran', active: true },
+      { id: 'ind_disiplin', name: 'Kedisiplinan & Tata Tertib', weight: 30, description: 'Kepatuhan aturan', active: true },
+      { id: 'ind_quran', name: 'Tahsin & Hafalan Al-Qur’an', weight: 30, description: 'Capaian Al-Qur’an', active: true },
+    ],
+    evaluationRecords: [],
+    letters: [],
+    announcements: [
+      {
+        id: 'ann_pub_init',
+        title: 'Sistem Informasi Ma’had Al-Jami’ah UIN Kendari Siap Digunakan',
+        content: 'Silakan masuk melalui portal sesuai kewenangan untuk memulai pengelolaan data pembinaan.',
+        category: 'UMUM',
+        targetAudience: 'PUBLIK',
+        isPublic: true,
+        createdBy: 'usr_super_admin',
+        createdByName: 'Administrator Utama SIMA’HAD',
+        createdAt: nowIso,
+      },
+    ],
+    notifications: [],
+    registrationRequests: [],
+    passwordResetRequests: [],
+    auditLogs: [],
+    demoSeeded: false,
+  };
+}

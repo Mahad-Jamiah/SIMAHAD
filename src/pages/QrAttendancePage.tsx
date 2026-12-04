@@ -1,0 +1,916 @@
+import React, { useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
+import {
+  Camera,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Lock,
+  Plus,
+  QrCode as QrIcon,
+  RefreshCw,
+  ShieldCheck,
+  UserPlus,
+  XCircle,
+} from 'lucide-react';
+import { useSimahad } from '../context/SimahadContext';
+import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { formatDateTimeWita } from '../lib/domainLogic';
+
+function QrCanvas({ value }: { value: string }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (!canvasRef.current || !value) return;
+    QRCode.toCanvas(canvasRef.current, value, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#093F69', light: '#FFFFFF' },
+    }).catch(() => {});
+  }, [value]);
+  return <canvas ref={canvasRef} className="rounded-lg border border-slate-200 bg-white mx-auto" />;
+}
+
+export default function QrAttendancePage() {
+  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
+
+  const isMahasantri = user?.role === 'MAHASANTRI';
+  const isPimpinan = user?.role === 'PIMPINAN';
+  const isPengasuh = user?.role === 'PENGASUH';
+  const canOpenSession = ['PENGASUH', 'MUDABBIR'].includes(user?.role || '');
+  const canApproveCorrection = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user?.role || '');
+
+  const [tab, setTab] = useState<'LIVE' | 'RIWAYAT' | 'KOREKSI'>('LIVE');
+  const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Open new session modal
+  const [openModal, setOpenModal] = useState(false);
+  const [newSessionForm, setNewSessionForm] = useState({ activityId: '', scopeFloorId: '', durationMinutes: 90 });
+
+  // Manual fallback attendance modal
+  const [manualModal, setManualModal] = useState(false);
+  const [manualForm, setManualForm] = useState({ studentId: '', status: 'HADIR', note: '' });
+
+  // Correction modal
+  const [corrModal, setCorrModal] = useState(false);
+  const [corrForm, setCorrForm] = useState({ attendanceId: '', newStatus: 'HADIR', reason: '' });
+
+  // Close session confirm dialog
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+
+  // Mahasantri camera / token scan state
+  const [scanToken, setScanToken] = useState('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [scanResult, setScanResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [simStudentId, setSimStudentId] = useState('');
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scannerBusyRef = useRef(false);
+
+  async function safeStopScanner() {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (!scanner) return;
+    try {
+      if (scanner.isScanning) {
+        await scanner.stop();
+      }
+    } catch {
+      // Ignore if scanner was already stopped or never started
+    }
+    try {
+      scanner.clear();
+    } catch {
+      // Ignore DOM cleanup errors if container already unmounted
+    }
+  }
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'LIVE' && cameraActive) {
+      void safeStopScanner().finally(() => setCameraActive(false));
+    }
+  }, [tab, cameraActive]);
+
+  useEffect(() => {
+    return () => {
+      void safeStopScanner();
+    };
+  }, []);
+
+  if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
+
+  if (isPimpinan) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-2xl space-y-3">
+        <h1 className="text-lg font-bold text-[#093F69]">Fitur QR Presensi Tidak Tersedia untuk Akun Pimpinan</h1>
+        <p className="text-xs text-[#64748B] leading-relaxed">
+          Penyediaan QR Presensi dikelola oleh <strong>Mudabbir/Mudabbirah</strong> (khusus lantai binaan) serta{' '}
+          <strong>Musyrif/Musyrifah &amp; Pengasuh</strong> (tersedia untuk seluruh mahasantri). Pimpinan dapat memantau rekapitulasi kehadiran melalui menu <strong>Dashboard</strong> dan <strong>Monitoring &amp; Laporan</strong>.
+        </p>
+      </div>
+    );
+  }
+
+  const openSessions = dataset.attendanceSessions.filter((s) => s.status === 'OPEN');
+  const activeSession =
+    openSessions.find((s) => s.id === selectedSessionId) || openSessions[0] || dataset.attendanceSessions[0];
+
+  const remainingSec = activeSession
+    ? Math.max(0, Math.floor((Date.parse(activeSession.tokenExpiresAt) - nowMs) / 1000))
+    : 0;
+  const countdownText = `${String(Math.floor(remainingSec / 60)).padStart(2, '0')}:${String(remainingSec % 60).padStart(2, '0')}`;
+
+  const eligibleFloorsForUser = dataset.floors.filter((f) => {
+    if (user.role === 'MUDABBIR') return f.id === user.scopeFloorId;
+    if (user.role === 'PENGASUH') return true;
+    return false;
+  });
+
+  const sessionAttendances = activeSession
+    ? dataset.attendances.filter((a) => a.sessionId === activeSession.id)
+    : [];
+
+  async function handleOpenSession(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const res = await apiFetch<{ session: { id: string } }>('/api/qr/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          activityId: newSessionForm.activityId || dataset!.activities[0]?.id,
+          scopeFloorId: newSessionForm.scopeFloorId || (isPengasuh ? 'ALL' : eligibleFloorsForUser[0]?.id),
+          durationMinutes: newSessionForm.durationMinutes,
+        }),
+      });
+      await refreshState();
+      setSelectedSessionId(res.session.id);
+      setOpenModal(false);
+      pushToast('success', 'Sesi presensi QR Code dinamis (20 menit) berhasil dibuka.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal membuka sesi QR.');
+    }
+  }
+
+  async function handleRotateQr() {
+    if (!activeSession) return;
+    try {
+      await apiFetch('/api/qr/rotate', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: activeSession.id }),
+      });
+      await refreshState();
+      pushToast('success', 'Token QR baru diterbitkan. QR sebelumnya otomatis tidak berlaku.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal merotasi QR.');
+    }
+  }
+
+  async function handleCloseSession() {
+    if (!activeSession) return;
+    try {
+      const res = await apiFetch<{ reconciled: { izinCount: number; alpaCount: number } }>('/api/qr/close', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: activeSession.id }),
+      });
+      await refreshState();
+      setCloseConfirmOpen(false);
+      pushToast(
+        'success',
+        `Sesi ditutup & direkonsiliasi: ${res.reconciled.izinCount} izin/sakit terintegrasi, ${res.reconciled.alpaCount} alpa.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menutup sesi.');
+    }
+  }
+
+  async function submitQrToken(tokenValue: string, simulateStudentId?: string) {
+    setScanResult(null);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/qr/validate', {
+        method: 'POST',
+        body: JSON.stringify({ token: tokenValue, simulateStudentId }),
+      });
+      await refreshState();
+      setScanResult({ ok: true, message: res.message });
+      setScanToken('');
+      pushToast('success', res.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Validasi presensi QR gagal.';
+      setScanResult({ ok: false, message: msg });
+      pushToast('error', msg);
+    }
+  }
+
+  async function toggleCameraScanner() {
+    if (scannerBusyRef.current) return;
+    if (cameraActive) {
+      scannerBusyRef.current = true;
+      try {
+        await safeStopScanner();
+      } finally {
+        setCameraActive(false);
+        scannerBusyRef.current = false;
+      }
+      return;
+    }
+    scannerBusyRef.current = true;
+    try {
+      await safeStopScanner();
+      const container = document.getElementById('simahad-qr-reader');
+      if (!container) {
+        throw new Error('Elemen pemindai tidak ditemukan.');
+      }
+      const scanner = new Html5Qrcode('simahad-qr-reader');
+      scannerRef.current = scanner;
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          void safeStopScanner().finally(() => {
+            setCameraActive(false);
+            void submitQrToken(decodedText);
+          });
+        },
+        () => {}
+      );
+      setCameraActive(true);
+    } catch {
+      await safeStopScanner();
+      setCameraActive(false);
+      pushToast('info', 'Kamera tidak tersedia pada perangkat ini. Gunakan kolom validasi token QR di bawah.');
+    } finally {
+      scannerBusyRef.current = false;
+    }
+  }
+
+  async function handleManualAttendance(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSession) return;
+    try {
+      await apiFetch('/api/qr/manual', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: activeSession.id, ...manualForm }),
+      });
+      await refreshState();
+      setManualModal(false);
+      setManualForm({ studentId: '', status: 'HADIR', note: '' });
+      pushToast('success', 'Presensi manual terbatas berhasil dicatat dengan alasan resmi.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mencatat presensi manual.');
+    }
+  }
+
+  async function handleRequestCorrection(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/qr/corrections', { method: 'POST', body: JSON.stringify(corrForm) });
+      await refreshState();
+      setCorrModal(false);
+      setCorrForm({ attendanceId: '', newStatus: 'HADIR', reason: '' });
+      pushToast('success', 'Pengajuan koreksi presensi dikirim untuk persetujuan.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengajukan koreksi.');
+    }
+  }
+
+  async function handleResolveCorrection(id: string, approve: boolean) {
+    try {
+      await apiFetch(`/api/qr/corrections/${id}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ approve }),
+      });
+      await refreshState();
+      pushToast('success', approve ? 'Koreksi presensi disetujui.' : 'Koreksi presensi ditolak.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses koreksi.');
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-[#093F69]">Presensi Digital QR Code Dinamis</h1>
+          <p className="text-xs text-[#64748B]">
+            Validasi HMAC-SHA256 · Rotasi 20 menit · Mudabbir/ah khusus lantai binaan · Musyrif/ah &amp; Pengasuh tersedia untuk seluruh mahasantri.
+          </p>
+        </div>
+        {canOpenSession && (
+          <button
+            type="button"
+            onClick={() => {
+              setNewSessionForm({
+                activityId: dataset.activities[0]?.id || '',
+                scopeFloorId: isPengasuh ? 'ALL' : eligibleFloorsForUser[0]?.id || '',
+                durationMinutes: 90,
+              });
+              setOpenModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Buka Sesi Presensi Baru
+          </button>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+        {([
+          { id: 'LIVE', label: isMahasantri ? 'Pindai QR Presensi' : 'Sesi QR Aktif' },
+          { id: 'RIWAYAT', label: `Rekap Kehadiran (${dataset.attendances.length})` },
+          { id: 'KOREKSI', label: `Koreksi Presensi (${dataset.attendanceCorrections.length})` },
+        ] as const).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              tab === t.id ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: LIVE QR (MAHASANTRI SCANNER vs STAFF GENERATOR) */}
+      {tab === 'LIVE' && isMahasantri && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-[#1E293B]">Pemindaian QR Code Mahasantri</h2>
+              <p className="text-xs text-[#64748B]">
+                Pindai QR Code yang ditampilkan oleh Mudabbir/Mudabbirah lantai Anda. Kehadiran hanya sah setelah konfirmasi server.
+              </p>
+            </div>
+
+            <div className="rounded-lg overflow-hidden bg-slate-50 border border-slate-200 min-h-[160px] flex flex-col items-center justify-center">
+              {/* Dedicated empty mount node owned exclusively by Html5Qrcode so React never conflicts with DOM mutations */}
+              <div id="simahad-qr-reader" className={cameraActive ? 'w-full' : 'hidden'} />
+              {!cameraActive && (
+                <div className="text-center p-6 space-y-3">
+                  <Camera className="w-8 h-8 text-[#0075BA] mx-auto" />
+                  <p className="text-xs text-[#64748B]">Gunakan kamera smartphone untuk memindai QR Code dinamis.</p>
+                  <button
+                    type="button"
+                    onClick={() => void toggleCameraScanner()}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+                  >
+                    Aktifkan Kamera Pemindai
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {cameraActive && (
+              <button
+                type="button"
+                onClick={() => void toggleCameraScanner()}
+                className="w-full py-2 text-xs font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50"
+              >
+                Matikan Kamera
+              </button>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitQrToken(scanToken);
+              }}
+              className="space-y-3 pt-4 border-t border-slate-200"
+            >
+              <label htmlFor="manual-qr-token" className="block text-xs font-medium text-[#1E293B]">
+                Atau masukkan kode token QR (uji desktop / tanpa kamera)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="manual-qr-token"
+                  type="text"
+                  required
+                  value={scanToken}
+                  onChange={(e) => setScanToken(e.target.value)}
+                  placeholder="Tempel token SMH1...."
+                  className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
+                >
+                  Validasi Presensi
+                </button>
+              </div>
+            </form>
+
+            {scanResult && (
+              <div
+                role="status"
+                className={`p-3.5 rounded-lg border text-xs flex items-start gap-2 ${
+                  scanResult.ok
+                    ? 'bg-blue-50 border-blue-200 text-[#005F99]'
+                    : 'bg-red-50 border-red-200 text-[#DC2626]'
+                }`}
+              >
+                {scanResult.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{scanResult.message}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#1E293B]">Sesi Presensi QR Aktif</h2>
+            {openSessions.length === 0 ? (
+              <p className="text-xs text-[#64748B]">Saat ini belum ada sesi presensi aktif untuk lantai Anda maupun sesi seluruh mahasantri.</p>
+            ) : (
+              openSessions.map((s) => (
+                <div key={s.id} className="p-4 border border-slate-200 rounded-lg space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-semibold text-[#1E293B]">{s.activityTitle}</p>
+                    <StatusText status="OPEN" />
+                  </div>
+                  <p className="text-xs text-[#64748B]">
+                    {s.scopeFloorName} · Dibuka oleh {s.openedByName}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] tabular-nums">
+                    Berakhir pukul {formatDateTimeWita(s.closesAt)}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'LIVE' && !isMahasantri && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Dynamic QR Generator & Countdown */}
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            {openSessions.length > 1 && (
+              <select
+                value={activeSession?.id || ''}
+                onChange={(e) => setSelectedSessionId(e.target.value)}
+                aria-label="Pilih sesi presensi aktif"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                {openSessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.activityTitle} — {s.scopeFloorName}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {activeSession && activeSession.status === 'OPEN' ? (
+              <>
+                <div className="space-y-1 text-center">
+                  <p className="text-xs font-semibold text-[#0075BA]">{activeSession.scopeFloorName}</p>
+                  <h2 className="text-base font-bold text-[#1E293B]">{activeSession.activityTitle}</h2>
+                  <p className="text-xs text-[#64748B]">
+                    Petugas: {activeSession.openedByName} · Rotasi #{activeSession.rotationCount}
+                  </p>
+                </div>
+
+                <QrCanvas value={activeSession.activeToken} />
+
+                <div className="flex items-center justify-center gap-2 text-sm font-mono font-bold text-[#005F99] tabular-nums">
+                  <Clock className="w-4 h-4 text-[#EDC72A]" />
+                  <span>Sisa Masa Berlaku QR: {countdownText}</span>
+                </div>
+
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                    <span className="flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#0075BA]" /> Token HMAC-SHA256 (Tanpa PII/NIM)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(activeSession.activeToken);
+                        pushToast('info', 'Token QR disalin ke clipboard untuk pengujian.');
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[#005F99] hover:underline"
+                    >
+                      <Copy className="w-3 h-3" /> Salin
+                    </button>
+                  </div>
+                  <p className="text-[10px] font-mono text-[#64748B] break-all line-clamp-2">
+                    {activeSession.activeToken}
+                  </p>
+                </div>
+
+                {canOpenSession && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleRotateQr()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#005F99] bg-white border border-[#005F99]/30 rounded-lg hover:bg-slate-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Perbarui QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setManualModal(true)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1E293B] bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Manual Terbatas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCloseConfirmOpen(true)}
+                      className="col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#DC2626] rounded-lg hover:bg-red-700"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      Tutup Sesi &amp; Rekonsiliasi Alpa/Izin
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="py-10 text-center space-y-2">
+                <QrIcon className="w-10 h-10 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-[#1E293B]">Belum Ada Sesi QR Aktif</p>
+                <p className="text-xs text-[#64748B]">Buka sesi presensi baru untuk menerbitkan QR Code dinamis 20 menit.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Live Attendance Feed + Server Validation Simulator */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* Live Attendance Monitor */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-[#1E293B]">Pemantauan Presensi Waktu Nyata</h2>
+                  <p className="text-xs text-[#64748B] tabular-nums">
+                    {sessionAttendances.length} mahasantri tercatat pada sesi terpilih
+                  </p>
+                </div>
+                {activeSession && <StatusText status={activeSession.status} />}
+              </div>
+
+              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {sessionAttendances.length === 0 ? (
+                  <p className="py-6 text-center text-[#64748B]">Menunggu mahasantri memindai QR Code...</p>
+                ) : (
+                  sessionAttendances.map((att) => (
+                    <div key={att.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[#1E293B]">{att.studentName}</p>
+                        <p className="text-[11px] font-mono text-[#64748B]">
+                          {att.nim} · {att.method.replace(/_/g, ' ')} · {formatDateTimeWita(att.recordedAt)}
+                        </p>
+                      </div>
+                      <StatusText status={att.status} />
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Verification Sandbox for Testing Cross-Floor / Duplicate / Valid Scans */}
+            {activeSession && activeSession.status === 'OPEN' && canOpenSession && (
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#1E293B]">Uji Validasi Backend QR (Pengujian Keamanan)</h3>
+                  <p className="text-xs text-[#64748B]">
+                    Uji langsung bagaimana backend menerima mahasantri lantai yang sah, menolak lintas lantai, dan memblokir presensi ganda.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={simStudentId}
+                    onChange={(e) => setSimStudentId(e.target.value)}
+                    aria-label="Pilih mahasantri untuk uji validasi QR"
+                    className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">-- Pilih Mahasantri Pengujian --</option>
+                    {dataset.students.slice(0, 45).map((s) => {
+                      const fl = dataset.floors.find((f) => f.id === s.floorId);
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.nim} — {s.fullName} ({fl?.name})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!simStudentId}
+                    onClick={() => void submitQrToken(activeSession.activeToken, simStudentId)}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Kirim Simulasi Scan
+                  </button>
+                </div>
+                {scanResult && (
+                  <p className={`text-xs font-medium ${scanResult.ok ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                    {scanResult.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ATTENDANCE HISTORY */}
+      {tab === 'RIWAYAT' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[760px] text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-[#64748B]">
+                <th className="py-2.5 px-3">Waktu Server</th>
+                <th className="py-2.5 px-3">NIM / Mahasantri</th>
+                <th className="py-2.5 px-3">Kegiatan</th>
+                <th className="py-2.5 px-3">Metode</th>
+                <th className="py-2.5 px-3">Status</th>
+                {canOpenSession && <th className="py-2.5 px-3 text-right">Aksi</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {dataset.attendances.slice(0, 40).map((att) => {
+                const act = dataset.activities.find((a) => a.id === att.activityId);
+                return (
+                  <tr key={att.id}>
+                    <td className="py-2.5 px-3 text-[#64748B] whitespace-nowrap tabular-nums">
+                      {formatDateTimeWita(att.recordedAt)}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <p className="font-semibold text-[#1E293B]">{att.studentName}</p>
+                      <p className="font-mono text-[11px] text-[#64748B]">{att.nim}</p>
+                    </td>
+                    <td className="py-2.5 px-3 text-[#1E293B]">{act?.title || att.activityId}</td>
+                    <td className="py-2.5 px-3 text-[#64748B]">{att.method.replace(/_/g, ' ')}</td>
+                    <td className="py-2.5 px-3"><StatusText status={att.status} /></td>
+                    {canOpenSession && (
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCorrForm({ attendanceId: att.id, newStatus: 'HADIR', reason: '' });
+                            setCorrModal(true);
+                          }}
+                          className="text-xs font-medium text-[#0075BA] hover:underline"
+                        >
+                          Ajukan Koreksi
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* TAB 3: ATTENDANCE CORRECTIONS */}
+      {tab === 'KOREKSI' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[760px] text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-[#64748B]">
+                <th className="py-2.5 px-3">Waktu</th>
+                <th className="py-2.5 px-3">Mahasantri &amp; Kegiatan</th>
+                <th className="py-2.5 px-3">Perubahan</th>
+                <th className="py-2.5 px-3">Alasan &amp; Pengaju</th>
+                <th className="py-2.5 px-3">Status</th>
+                {canApproveCorrection && <th className="py-2.5 px-3 text-right">Persetujuan</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {dataset.attendanceCorrections.map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2.5 px-3 text-[#64748B] whitespace-nowrap">{formatDateTimeWita(c.createdAt)}</td>
+                  <td className="py-2.5 px-3">
+                    <p className="font-semibold text-[#1E293B]">{c.studentName}</p>
+                    <p className="text-[11px] text-[#64748B]">{c.activityTitle}</p>
+                  </td>
+                  <td className="py-2.5 px-3 font-mono">
+                    {c.previousStatus} → <strong className="text-[#005F99]">{c.newStatus}</strong>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <p className="text-[#1E293B]">{c.reason}</p>
+                    <p className="text-[11px] text-[#64748B]">Pengaju: {c.requestedBy}</p>
+                  </td>
+                  <td className="py-2.5 px-3"><StatusText status={c.status} /></td>
+                  {canApproveCorrection && (
+                    <td className="py-2.5 px-3 text-right">
+                      {c.status === 'MENUNGGU' ? (
+                        <div className="inline-flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleResolveCorrection(c.id, true)}
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-[#16A34A] rounded-md"
+                          >
+                            Setujui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleResolveCorrection(c.id, false)}
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-[#DC2626] rounded-md"
+                          >
+                            Tolak
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[#64748B]">{c.approvedBy || '-'}</span>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Open New QR Session Modal */}
+      <Modal open={openModal} title="Buka Sesi Presensi QR Code Dinamis" onClose={() => setOpenModal(false)} maxWidth="max-w-md">
+        <form onSubmit={handleOpenSession} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-medium mb-1">Kegiatan Pembinaan</label>
+            <select
+              required
+              value={newSessionForm.activityId}
+              onChange={(e) => setNewSessionForm({ ...newSessionForm, activityId: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              {dataset.activities.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.title} ({a.date} {a.startTime})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="qr-scope-select" className="block font-medium mb-1">
+              {isPengasuh ? 'Cakupan Mahasantri Presensi QR' : 'Wilayah Lantai Binaan (Terkunci)'}
+            </label>
+            <select
+              id="qr-scope-select"
+              required
+              value={newSessionForm.scopeFloorId}
+              onChange={(e) => setNewSessionForm({ ...newSessionForm, scopeFloorId: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              {isPengasuh && (
+                <option value="ALL">Seluruh Mahasantri (Ma’had Putra &amp; Ma’had Putri)</option>
+              )}
+              {eligibleFloorsForUser.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-[#64748B] mt-1">
+              {isPengasuh
+                ? 'Musyrif/Musyrifah & Pengasuh dapat menyediakan QR Presensi untuk seluruh mahasantri maupun lantai tertentu.'
+                : 'Mudabbir/Mudabbirah hanya menyediakan QR Presensi khusus mahasantri pada lantai binaannya.'}
+            </p>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Durasi Sesi (Menit)</label>
+            <input
+              type="number"
+              min={20}
+              max={240}
+              value={newSessionForm.durationMinutes}
+              onChange={(e) => setNewSessionForm({ ...newSessionForm, durationMinutes: Number(e.target.value) })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setOpenModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
+              Terbitkan QR Dinamis
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Manual Fallback Modal */}
+      <Modal
+        open={manualModal}
+        title="Presensi Manual Terbatas (Kendala Perangkat/Jaringan)"
+        subtitle="Diotorisasi khusus untuk mahasantri dalam cakupan sesi aktif dan tercatat dalam audit trail."
+        onClose={() => setManualModal(false)}
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleManualAttendance} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-medium mb-1">Mahasantri ({activeSession?.scopeFloorName})</label>
+            <select
+              required
+              value={manualForm.studentId}
+              onChange={(e) => setManualForm({ ...manualForm, studentId: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">-- Pilih Mahasantri --</option>
+              {dataset.students
+                .filter((s) => activeSession?.scopeFloorId === 'ALL' || s.floorId === activeSession?.scopeFloorId)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nim} — {s.fullName}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Status Kehadiran</label>
+            <select
+              value={manualForm.status}
+              onChange={(e) => setManualForm({ ...manualForm, status: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="HADIR">HADIR</option>
+              <option value="TERLAMBAT">TERLAMBAT</option>
+              <option value="IZIN">IZIN</option>
+              <option value="SAKIT">SAKIT</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Alasan Kendala Perangkat / Jaringan</label>
+            <textarea
+              required
+              minLength={5}
+              rows={2}
+              value={manualForm.note}
+              onChange={(e) => setManualForm({ ...manualForm, note: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setManualModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
+              Catat Presensi Manual
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Correction Request Modal */}
+      <Modal open={corrModal} title="Ajukan Koreksi Status Presensi" onClose={() => setCorrModal(false)} maxWidth="max-w-md">
+        <form onSubmit={handleRequestCorrection} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-medium mb-1">Status Baru</label>
+            <select
+              value={corrForm.newStatus}
+              onChange={(e) => setCorrForm({ ...corrForm, newStatus: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="HADIR">HADIR</option>
+              <option value="TERLAMBAT">TERLAMBAT</option>
+              <option value="IZIN">IZIN</option>
+              <option value="SAKIT">SAKIT</option>
+              <option value="ALPA">ALPA</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Alasan Koreksi</label>
+            <textarea
+              required
+              minLength={5}
+              rows={3}
+              value={corrForm.reason}
+              onChange={(e) => setCorrForm({ ...corrForm, reason: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCorrModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
+              Kirim Pengajuan Koreksi
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={closeConfirmOpen}
+        title="Tutup Sesi & Rekonsiliasi Presensi?"
+        message="QR Code akan dinonaktifkan permanen. Mahasantri pada lantai ini yang belum tercatat hadir akan direkonsiliasi menjadi IZIN/SAKIT (jika memiliki izin disetujui) atau ALPA."
+        confirmLabel="Tutup & Rekonsiliasi"
+        danger
+        onConfirm={() => void handleCloseSession()}
+        onCancel={() => setCloseConfirmOpen(false)}
+      />
+    </div>
+  );
+}
