@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
 import {
@@ -46,7 +45,10 @@ import type {
 } from './src/types/simahad.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD =
+  process.env.NODE_ENV === 'production' ||
+  (process.env.NODE_ENV !== 'development' &&
+    fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
 
 // Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
 const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
@@ -3168,22 +3170,7 @@ async function startServer() {
   });
 }
 
-const isDirectExecution = (() => {
-  try {
-    if (!process.argv[1]) return false;
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    try {
-      return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-    } catch {
-      return false;
-    }
-  }
-})();
-
-if (isDirectExecution) {
-  startServer().catch((err) => {
-    console.error('Gagal menjalankan server SIMA’HAD:', err);
-    process.exit(1);
-  });
-}
+startServer().catch((err) => {
+  console.error('Gagal menjalankan server SIMA’HAD:', err);
+  process.exit(1);
+});
