@@ -1,12 +1,12 @@
-import { generateDynamicQrToken } from '../src/lib/qrTokenEngine';
-import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics';
+import { generateDynamicQrToken } from '../src/lib/qrTokenEngine.ts';
+import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
   buildOfficialFloors,
   buildOfficialRoomId,
   buildOfficialRooms,
   createMudabbirahLantai4User,
-} from '../src/lib/mahadDormitoryCatalog';
+} from '../src/lib/mahadDormitoryCatalog.ts';
 import type {
   Achievement,
   Activity,

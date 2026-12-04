@@ -2,15 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
-import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed';
+import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
 import {
   loadPersistedStore,
   savePersistedStore,
   verifyFirebaseIdToken,
   type PasswordHashRecord,
-} from './server/store';
+} from './server/store.ts';
 import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
@@ -21,12 +21,12 @@ import {
   validateIndicatorWeights,
   validateRoomPlacement,
   validateStudentImportRows,
-} from './src/lib/domainLogic';
+} from './src/lib/domainLogic.ts';
 import {
   generateDynamicQrToken,
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
-} from './src/lib/qrTokenEngine';
+} from './src/lib/qrTokenEngine.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -43,10 +43,10 @@ import type {
   Student,
   SystemRole,
   UserAccount,
-} from './src/types/simahad';
+} from './src/types/simahad.ts';
 
-const PORT = 3000;
-const IS_PROD = process.env.NODE_ENV === 'production';
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production' || process.env.CONTEXT === 'production';
 
 // Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
 const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
@@ -94,26 +94,69 @@ const pendingRegistrationPasswords = new Map<string, PasswordHashRecord>(
   Object.entries(initialPersisted?.pendingRegistrationPasswords ?? {})
 );
 
-// Active in-memory session tokens (revokable, 8-hour TTL)
-interface SessionEntry {
-  token: string;
-  userId: string;
-  authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
-  expiresAt: number;
+// Stateless HMAC-SHA256 signed session tokens (serverless-safe across Netlify Functions instances)
+// plus in-memory revocation set for explicit logout within warm containers.
+interface SessionPayload {
+  uid: string;
+  mode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
+  iat: number;
+  exp: number;
+  jti: string;
 }
-const activeSessions = new Map<string, SessionEntry>();
 
-function issueSessionToken(userId: string, authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV'): string {
-  const raw = `${userId}.${crypto.randomBytes(24).toString('hex')}`;
-  const sig = crypto.createHmac('sha256', SESSION_TOKEN_SECRET).update(raw).digest('base64url');
-  const token = `${raw}.${sig}`;
-  activeSessions.set(token, {
-    token,
-    userId,
-    authMode,
-    expiresAt: Date.now() + 8 * 60 * 60 * 1000,
-  });
-  return token;
+const revokedSessionJtis = new Set<string>();
+
+export function issueSessionToken(userId: string, authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV'): string {
+  const now = Date.now();
+  const payload: SessionPayload = {
+    uid: userId,
+    mode: authMode,
+    iat: now,
+    exp: now + 8 * 60 * 60 * 1000,
+    jti: crypto.randomBytes(12).toString('hex'),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_TOKEN_SECRET).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+export function verifySessionToken(
+  token: string
+): { userId: string; authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV'; jti: string; expiresAt: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto.createHmac('sha256', SESSION_TOKEN_SECRET).update(payloadB64).digest('base64url');
+  const providedBuf = Buffer.from(sigB64, 'utf-8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf-8');
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as Partial<SessionPayload>;
+    if (
+      typeof parsed.uid !== 'string' ||
+      (parsed.mode !== 'FIREBASE_GOOGLE' && parsed.mode !== 'BOOTSTRAP_DEV') ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.jti !== 'string'
+    ) {
+      return null;
+    }
+    if (Date.now() > parsed.exp || revokedSessionJtis.has(parsed.jti)) {
+      return null;
+    }
+    return {
+      userId: parsed.uid,
+      authMode: parsed.mode,
+      jti: parsed.jti,
+      expiresAt: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
 }
 
 // Sliding-window rate limiter
@@ -173,6 +216,7 @@ function appendAudit(actor: Pick<UserAccount, 'id' | 'fullName' | 'role'>, actio
 interface AuthenticatedRequest extends Request {
   currentUser?: UserAccount;
   sessionToken?: string;
+  sessionJti?: string;
   authMode?: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
 }
 
@@ -183,9 +227,8 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     return;
   }
   const token = authHeader.slice(7).trim();
-  const session = activeSessions.get(token);
-  if (!session || Date.now() > session.expiresAt) {
-    activeSessions.delete(token);
+  const session = verifySessionToken(token);
+  if (!session) {
     res.status(401).json({ error: 'Sesi Anda telah berakhir atau tidak valid. Silakan login kembali.' });
     return;
   }
@@ -196,6 +239,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   }
   req.currentUser = user;
   req.sessionToken = token;
+  req.sessionJti = session.jti;
   req.authMode = session.authMode;
   next();
 }
@@ -369,12 +413,20 @@ function buildScopedState(user: UserAccount): SimahadDataset {
   };
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  // Basic security headers compatible with AI Studio iframe
+  // Normalize Netlify Function proxy path (/.netlify/functions/api/* -> /api/*)
+  app.use((req, _res, next) => {
+    if (req.url.startsWith('/.netlify/functions/api')) {
+      req.url = '/api' + req.url.slice('/.netlify/functions/api'.length);
+    }
+    next();
+  });
+
+  // Basic security headers compatible with AI Studio iframe & Netlify
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -1088,8 +1140,12 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionToken) {
-      activeSessions.delete(req.sessionToken);
+    if (req.sessionJti) {
+      revokedSessionJtis.add(req.sessionJti);
+      if (revokedSessionJtis.size > 5000) {
+        const oldest = revokedSessionJtis.values().next().value;
+        if (oldest) revokedSessionJtis.delete(oldest);
+      }
     }
     appendAudit(req.currentUser!, 'LOGOUT', 'AUTH', 'Pengguna keluar dari sesi SIMA’HAD.', true);
     res.json({ ok: true });
@@ -3078,12 +3134,18 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
   const httpServer = http.createServer(app);
 
   // =========================================================================
   // VITE DEV MIDDLEWARE OR PRODUCTION STATIC DIST
   // =========================================================================
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -3110,7 +3172,22 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Gagal menjalankan server SIMA’HAD:', err);
-  process.exit(1);
-});
+const isDirectExecution = (() => {
+  try {
+    if (!process.argv[1]) return false;
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    try {
+      return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+    } catch {
+      return false;
+    }
+  }
+})();
+
+if (isDirectExecution) {
+  startServer().catch((err) => {
+    console.error('Gagal menjalankan server SIMA’HAD:', err);
+    process.exit(1);
+  });
+}
