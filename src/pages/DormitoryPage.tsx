@@ -1,8 +1,54 @@
 import React, { useState } from 'react';
-import { ArrowLeftRight, Building2, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Building2, Camera, Download, Eye, FileText, Image as ImageIcon, Trash2, Upload, Wrench } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, getOccupancyStatus } from '../lib/domainLogic';
+import { isSafeFacilityImagePreviewUrl, validateFacilityEvidenceImage } from '../lib/featureHelpers';
+import type { FacilityReport } from '../types/simahad';
+
+function compressDamageEvidenceImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      reject(new Error('Format bukti kerusakan harus berupa gambar PNG, JPG, atau WEBP.'));
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('Ukuran berkas foto maksimal 10 MB sebelum dikompresi.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Berkas bukan gambar yang valid.'));
+      img.onload = () => {
+        const renderAt = (maxW: number, quality: number): string => {
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas browser tidak tersedia.');
+          ctx.drawImage(img, 0, 0, w, h);
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+        try {
+          const MAX_CHARS = 1_250_000;
+          let out = renderAt(1280, 0.84);
+          if (out.length > MAX_CHARS) out = renderAt(1024, 0.74);
+          if (out.length > MAX_CHARS) out = renderAt(860, 0.65);
+          resolve(out);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('Gagal memproses foto bukti kerusakan.'));
+        }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function DormitoryPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
@@ -13,7 +59,17 @@ export default function DormitoryPage() {
   const [transferForm, setTransferForm] = useState({ studentId: '', toRoomId: '', reason: '' });
 
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [reportForm, setReportForm] = useState({ roomId: '', itemName: '', description: '', severity: 'RINGAN' });
+  const [reportModalTab, setReportModalTab] = useState<'DETAIL' | 'FOTO'>('DETAIL');
+  const [reportForm, setReportForm] = useState({
+    roomId: '',
+    itemName: '',
+    description: '',
+    severity: 'RINGAN',
+    evidenceImageDataUrl: '' as string,
+    evidenceImageName: '' as string,
+  });
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [previewReport, setPreviewReport] = useState<FacilityReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
@@ -55,17 +111,66 @@ export default function DormitoryPage() {
     }
   }
 
+  async function handleEvidenceImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const compressed = await compressDamageEvidenceImage(file);
+      const checked = validateFacilityEvidenceImage(compressed, file.name);
+      if (!checked.ok) {
+        pushToast('error', checked.error);
+        return;
+      }
+      setReportForm((prev) => ({
+        ...prev,
+        evidenceImageDataUrl: checked.dataUrl,
+        evidenceImageName: checked.fileName,
+      }));
+      pushToast('success', 'Foto bukti kerusakan siap dilampirkan pada laporan.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses foto bukti kerusakan.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  function closeReportModal() {
+    setReportModalOpen(false);
+    setReportModalTab('DETAIL');
+  }
+
   async function handleFacilityReport(e: React.FormEvent) {
     e.preventDefault();
+    if (!reportForm.roomId || reportForm.itemName.trim().length < 2 || reportForm.description.trim().length < 5) {
+      setReportModalTab('DETAIL');
+      pushToast('error', 'Lengkapi kamar, nama fasilitas, dan deskripsi kerusakan minimal 5 karakter pada tab Data Kerusakan.');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/dormitories/facility-reports', {
         method: 'POST',
-        body: JSON.stringify(reportForm),
+        body: JSON.stringify({
+          roomId: reportForm.roomId,
+          itemName: reportForm.itemName,
+          description: reportForm.description,
+          severity: reportForm.severity,
+          evidenceImageDataUrl: reportForm.evidenceImageDataUrl || null,
+          evidenceImageName: reportForm.evidenceImageName || null,
+        }),
       });
       await refreshState();
-      setReportModalOpen(false);
-      setReportForm({ roomId: '', itemName: '', description: '', severity: 'RINGAN' });
+      closeReportModal();
+      setReportForm({
+        roomId: '',
+        itemName: '',
+        description: '',
+        severity: 'RINGAN',
+        evidenceImageDataUrl: '',
+        evidenceImageName: '',
+      });
       pushToast('success', 'Laporan kerusakan fasilitas kamar berhasil dicatat.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan laporan fasilitas.');
@@ -298,6 +403,7 @@ export default function DormitoryPage() {
                 <th className="py-2.5 px-3">Kamar</th>
                 <th className="py-2.5 px-3">Fasilitas</th>
                 <th className="py-2.5 px-3">Deskripsi Kerusakan</th>
+                <th className="py-2.5 px-3">Bukti Foto</th>
                 <th className="py-2.5 px-3">Prioritas</th>
                 <th className="py-2.5 px-3">Status</th>
                 <th className="py-2.5 px-3">Pelapor</th>
@@ -311,6 +417,20 @@ export default function DormitoryPage() {
                   <td className="py-2.5 px-3 font-mono font-semibold">{rep.roomNumber}</td>
                   <td className="py-2.5 px-3 font-medium text-[#1E293B]">{rep.itemName}</td>
                   <td className="py-2.5 px-3 text-[#64748B]">{rep.description}</td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    {isSafeFacilityImagePreviewUrl(rep.evidenceImageDataUrl) ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewReport(rep)}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Lihat Foto
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Tanpa foto</span>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3"><StatusText status={rep.severity} /></td>
                   <td className="py-2.5 px-3"><StatusText status={rep.status} /></td>
                   <td className="py-2.5 px-3 text-[#64748B]">{rep.reportedBy}</td>
@@ -423,74 +543,260 @@ export default function DormitoryPage() {
       <Modal
         open={reportModalOpen}
         title="Laporan Kerusakan Fasilitas Kamar"
-        onClose={() => setReportModalOpen(false)}
+        subtitle="Isi rincian kerusakan dan lampirkan foto bukti kondisi fasilitas pada tab Upload Bukti Foto."
+        onClose={closeReportModal}
+        maxWidth="max-w-lg"
       >
         <form onSubmit={handleFacilityReport} className="space-y-4 text-xs">
-          <div>
-            <label className="block font-medium mb-1">Kamar Asrama</label>
-            <select
-              required
-              value={reportForm.roomId}
-              onChange={(e) => setReportForm({ ...reportForm, roomId: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+          {/* Segmented Tabs inside Facility Damage Report Modal */}
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80" role="tablist" aria-label="Tab formulir laporan kerusakan fasilitas">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportModalTab === 'DETAIL'}
+              onClick={() => setReportModalTab('DETAIL')}
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
+                reportModalTab === 'DETAIL'
+                  ? 'bg-white text-[#005F99] shadow-sm'
+                  : 'text-[#64748B] hover:text-[#1E293B]'
+              }`}
             >
-              <option value="">-- Pilih Kamar --</option>
-              {dataset.rooms.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Kamar {r.roomNumber}
-                </option>
-              ))}
-            </select>
+              <FileText className="w-3.5 h-3.5" />
+              <span>Data Kerusakan</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reportModalTab === 'FOTO'}
+              onClick={() => setReportModalTab('FOTO')}
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
+                reportModalTab === 'FOTO'
+                  ? 'bg-white text-[#005F99] shadow-sm'
+                  : 'text-[#64748B] hover:text-[#1E293B]'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Upload Bukti Foto</span>
+              {reportForm.evidenceImageDataUrl && (
+                <span className="w-2 h-2 rounded-full bg-[#1A9343]" aria-label="Foto sudah terlampir" />
+              )}
+            </button>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-medium mb-1">Nama Fasilitas / Inventaris</label>
-              <input
-                type="text"
-                required
-                value={reportForm.itemName}
-                onChange={(e) => setReportForm({ ...reportForm, itemName: e.target.value })}
-                placeholder="Contoh: Kipas Angin / Kran Air"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
+
+          {reportModalTab === 'DETAIL' && (
+            <div className="space-y-4">
+              <div>
+                <label className="block font-medium mb-1 text-[#1E293B]">Kamar Asrama</label>
+                <select
+                  value={reportForm.roomId}
+                  onChange={(e) => setReportForm({ ...reportForm, roomId: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">-- Pilih Kamar --</option>
+                  {dataset.rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Kamar {r.roomNumber}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1 text-[#1E293B]">Nama Fasilitas / Inventaris</label>
+                  <input
+                    type="text"
+                    value={reportForm.itemName}
+                    onChange={(e) => setReportForm({ ...reportForm, itemName: e.target.value })}
+                    placeholder="Contoh: Kipas Angin / Kran Air"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1 text-[#1E293B]">Tingkat Kerusakan</label>
+                  <select
+                    value={reportForm.severity}
+                    onChange={(e) => setReportForm({ ...reportForm, severity: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="RINGAN">RINGAN</option>
+                    <option value="SEDANG">SEDANG</option>
+                    <option value="BERAT">BERAT</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1 text-[#1E293B]">Deskripsi Kondisi</label>
+                <textarea
+                  rows={3}
+                  value={reportForm.description}
+                  onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })}
+                  placeholder="Jelaskan bagian yang rusak, sejak kapan terjadi, dan dampaknya bagi penghuni kamar..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                <span className="text-[11px] text-[#64748B]">
+                  {reportForm.evidenceImageDataUrl
+                    ? `Foto bukti terlampir: ${reportForm.evidenceImageName || 'bukti-kerusakan.jpg'}`
+                    : 'Belum ada foto bukti kerusakan yang diunggah (opsional).'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReportModalTab('FOTO')}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#005F99] hover:text-[#0075BA] whitespace-nowrap"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{reportForm.evidenceImageDataUrl ? 'Lihat / Ganti Foto' : 'Unggah Foto'}</span>
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block font-medium mb-1">Tingkat Kerusakan</label>
-              <select
-                value={reportForm.severity}
-                onChange={(e) => setReportForm({ ...reportForm, severity: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="RINGAN">RINGAN</option>
-                <option value="SEDANG">SEDANG</option>
-                <option value="BERAT">BERAT</option>
-              </select>
+          )}
+
+          {reportModalTab === 'FOTO' && (
+            <div className="space-y-3">
+              {!reportForm.evidenceImageDataUrl ? (
+                <label className="flex flex-col items-center justify-center gap-2.5 p-6 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50/70 hover:bg-sky-50/40 hover:border-[#0075BA] transition-colors cursor-pointer text-center">
+                  <div className="w-11 h-11 rounded-full bg-white border border-slate-200 flex items-center justify-center text-[#005F99] shadow-sm">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-[#093F69]">
+                      {uploadingPhoto ? 'Memproses & mengompresi foto...' : 'Pilih Foto Bukti Kerusakan dari Perangkat'}
+                    </p>
+                    <p className="text-[11px] text-[#64748B]">
+                      Format gambar PNG, JPG, atau WEBP. Foto berukuran besar dari kamera HP akan dikompresi otomatis.
+                    </p>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingPhoto}
+                    onChange={(e) => void handleEvidenceImageSelect(e)}
+                    className="sr-only"
+                  />
+                </label>
+              ) : (
+                <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                  <div className="bg-slate-900/5 flex items-center justify-center max-h-60 overflow-hidden">
+                    <img
+                      src={reportForm.evidenceImageDataUrl}
+                      alt="Pratinjau bukti kerusakan fasilitas"
+                      className="w-full max-h-60 object-contain"
+                    />
+                  </div>
+                  <div className="px-3.5 py-2.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ImageIcon className="w-4 h-4 text-[#1A9343] shrink-0" />
+                      <span className="text-[11px] font-medium text-[#1E293B] truncate">
+                        {reportForm.evidenceImageName || 'bukti-kerusakan.jpg'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 cursor-pointer">
+                        <Upload className="w-3 h-3" />
+                        <span>Ganti Foto</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={uploadingPhoto}
+                          onChange={(e) => void handleEvidenceImageSelect(e)}
+                          className="sr-only"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReportForm((prev) => ({
+                            ...prev,
+                            evidenceImageDataUrl: '',
+                            evidenceImageName: '',
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] bg-red-50 border border-red-200 rounded-md hover:bg-red-100"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Hapus</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <p className="text-[11px] text-[#64748B]">
+                Foto yang diunggah akan tampil pada daftar <strong>Inventaris &amp; Kerusakan</strong> untuk membantu verifikasi teknisi dan pengelola asrama.
+              </p>
             </div>
-          </div>
-          <div>
-            <label className="block font-medium mb-1">Deskripsi Kondisi</label>
-            <textarea
-              required
-              minLength={5}
-              rows={3}
-              value={reportForm.description}
-              onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setReportModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={closeReportModal} className="px-4 py-2 border border-slate-200 rounded-lg">
               Batal
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploadingPhoto}
               className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
             >
-              Kirim Laporan
+              {submitting ? 'Mengirim...' : 'Kirim Laporan'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Facility Damage Evidence Photo Viewer Modal */}
+      <Modal
+        open={Boolean(previewReport)}
+        title="Bukti Foto Kerusakan Fasilitas"
+        subtitle={
+          previewReport
+            ? `Kamar ${previewReport.roomNumber} · ${previewReport.itemName} · Dilaporkan oleh ${previewReport.reportedBy}`
+            : undefined
+        }
+        onClose={() => setPreviewReport(null)}
+        maxWidth="max-w-xl"
+      >
+        {previewReport && isSafeFacilityImagePreviewUrl(previewReport.evidenceImageDataUrl) && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center">
+              <img
+                src={previewReport.evidenceImageDataUrl!}
+                alt={`Bukti kerusakan ${previewReport.itemName} Kamar ${previewReport.roomNumber}`}
+                className="w-full max-h-[420px] object-contain"
+              />
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[#093F69]">
+                  Kamar {previewReport.roomNumber} — {previewReport.itemName}
+                </span>
+                <div className="flex items-center gap-2">
+                  <StatusText status={previewReport.severity} />
+                  <StatusText status={previewReport.status} />
+                </div>
+              </div>
+              <p className="text-[#475569] leading-relaxed">{previewReport.description}</p>
+              <p className="text-[11px] text-[#64748B]">
+                Dilaporkan pada {formatDateTimeWita(previewReport.createdAt)} oleh {previewReport.reportedBy}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <a
+                href={previewReport.evidenceImageDataUrl!}
+                download={previewReport.evidenceImageName || `bukti-kerusakan-kamar-${previewReport.roomNumber}.jpg`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh Foto</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewReport(null)}
+                className="px-4 py-2 border border-slate-200 rounded-lg font-medium"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

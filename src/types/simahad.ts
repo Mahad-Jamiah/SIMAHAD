@@ -172,6 +172,8 @@ export interface FacilityReport {
   severity: 'RINGAN' | 'SEDANG' | 'BERAT';
   status: 'DILAPORKAN' | 'DIPROSES' | 'SELESAI';
   reportedBy: string;
+  evidenceImageDataUrl?: string | null;
+  evidenceImageName?: string | null;
   createdAt: string;
 }
 

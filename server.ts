@@ -40,7 +40,7 @@ import {
   isProtectedPrimarySuperAdmin,
   isSyntheticDemoUserId,
 } from './src/lib/dataProtection.ts';
-import { validatePermissionAttachment } from './src/lib/featureHelpers.ts';
+import { validateFacilityEvidenceImage, validatePermissionAttachment } from './src/lib/featureHelpers.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -2288,6 +2288,22 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Nama fasilitas dan deskripsi kerusakan wajib diisi.' });
       return;
     }
+
+    let evidenceImageDataUrl: string | null = null;
+    let evidenceImageName: string | null = null;
+    if (req.body?.evidenceImageDataUrl !== undefined && req.body?.evidenceImageDataUrl !== null && req.body?.evidenceImageDataUrl !== '') {
+      const checked = validateFacilityEvidenceImage(
+        req.body.evidenceImageDataUrl,
+        req.body.evidenceImageName
+      );
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      evidenceImageDataUrl = checked.dataUrl;
+      evidenceImageName = checked.fileName;
+    }
+
     const report = {
       id: `facrep_${crypto.randomBytes(5).toString('hex')}`,
       dormitoryId: room.dormitoryId,
@@ -2299,10 +2315,17 @@ export function createApiApp(): express.Express {
       severity: (['RINGAN', 'SEDANG', 'BERAT'].includes(req.body?.severity) ? req.body.severity : 'RINGAN') as 'RINGAN' | 'SEDANG' | 'BERAT',
       status: 'DILAPORKAN' as const,
       reportedBy: req.currentUser!.fullName,
+      evidenceImageDataUrl,
+      evidenceImageName,
       createdAt: new Date().toISOString(),
     };
     dataset.facilityReports.unshift(report);
-    appendAudit(req.currentUser!, 'FACILITY_REPORT_CREATE', 'DORMITORY', `Laporan kerusakan ${itemName} di kamar ${room.roomNumber}.`);
+    appendAudit(
+      req.currentUser!,
+      'FACILITY_REPORT_CREATE',
+      'DORMITORY',
+      `Laporan kerusakan ${itemName} di kamar ${room.roomNumber}${evidenceImageDataUrl ? ' (dengan foto bukti)' : ''}.`
+    );
     res.status(201).json({ report });
   });
 

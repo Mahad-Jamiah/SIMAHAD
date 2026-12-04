@@ -131,6 +131,42 @@ export function isSafeAttachmentPreviewUrl(url: string | null | undefined): bool
   return ALLOWED_ATTACHMENT_MIME_REGEX.test(url.trim());
 }
 
+const ALLOWED_FACILITY_IMAGE_MIME_REGEX =
+  /^data:(image\/(?:png|jpeg|jpg|webp));base64,[A-Za-z0-9+/=\s]+$/;
+
+export function validateFacilityEvidenceImage(
+  dataUrl: unknown,
+  fileName: unknown
+):
+  | { ok: true; dataUrl: string; fileName: string; mimeType: string }
+  | { ok: false; error: string } {
+  if (typeof dataUrl !== 'string' || !dataUrl.trim()) {
+    return { ok: false, error: 'Berkas foto bukti kerusakan tidak boleh kosong.' };
+  }
+  const trimmed = dataUrl.trim();
+  if (trimmed.length > MAX_ATTACHMENT_DATA_URL_LENGTH) {
+    return { ok: false, error: 'Ukuran foto bukti kerusakan melebihi batas maksimal 1 MB.' };
+  }
+  const match = ALLOWED_FACILITY_IMAGE_MIME_REGEX.exec(trimmed);
+  if (!match) {
+    return {
+      ok: false,
+      error: 'Format bukti kerusakan harus berupa gambar PNG, JPG, atau WEBP.',
+    };
+  }
+  return {
+    ok: true,
+    dataUrl: trimmed,
+    fileName: sanitizeAttachmentFileName(fileName || 'bukti-kerusakan'),
+    mimeType: match[1] === 'image/jpg' ? 'image/jpeg' : match[1],
+  };
+}
+
+export function isSafeFacilityImagePreviewUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return ALLOWED_FACILITY_IMAGE_MIME_REGEX.test(url.trim());
+}
+
 // ============================================================================
 // 3. FIRESTORE BLUEPRINT-CONFORMANT PAYLOAD MAPPERS (firestore.rules aligned)
 // ============================================================================

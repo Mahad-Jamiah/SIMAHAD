@@ -48,9 +48,11 @@ import {
   filterEvaluationRecords,
   getStudentCrossSemesterHistory,
   isSafeAttachmentPreviewUrl,
+  isSafeFacilityImagePreviewUrl,
   MAX_ATTACHMENT_DATA_URL_LENGTH,
   normalizeIndonesianPhoneForWa,
   sanitizeAttachmentFileName,
+  validateFacilityEvidenceImage,
   validatePermissionAttachment,
 } from './featureHelpers';
 import type {
@@ -858,6 +860,29 @@ test('Cross-semester evaluation archive helpers extract periods, filter records,
   assert.equal(history.length, 2);
   assert.equal(history[0].id, 'ev_2');
   assert.equal(history[1].id, 'ev_1');
+});
+
+test('Facility damage evidence image validation allows PNG/JPG/WEBP and rejects PDF/SVG/HTML/oversized', () => {
+  const validJpg = validateFacilityEvidenceImage(
+    'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/',
+    'kipas-rusak.jpg'
+  );
+  assert.equal(validJpg.ok, true);
+  if (validJpg.ok) {
+    assert.equal(validJpg.mimeType, 'image/jpeg');
+    assert.equal(validJpg.fileName, 'kipas-rusak.jpg');
+  }
+  assert.equal(isSafeFacilityImagePreviewUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+
+  // Reject non-image formats (PDF, SVG, HTML)
+  assert.equal(validateFacilityEvidenceImage('data:application/pdf;base64,JVBERi0xLjQ=', 'doc.pdf').ok, false);
+  assert.equal(validateFacilityEvidenceImage('data:image/svg+xml;base64,PHN2Zz4=', 'x.svg').ok, false);
+  assert.equal(validateFacilityEvidenceImage('data:text/html;base64,PHNjcmlwdD4=', 'x.html').ok, false);
+  assert.equal(isSafeFacilityImagePreviewUrl('data:application/pdf;base64,JVBERi0xLjQ='), false);
+
+  // Reject oversized image
+  const huge = `data:image/jpeg;base64,${'A'.repeat(MAX_ATTACHMENT_DATA_URL_LENGTH)}`;
+  assert.equal(validateFacilityEvidenceImage(huge, 'oversize.jpg').ok, false);
 });
 
 
