@@ -4,11 +4,11 @@
   functions = "netlify/functions"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "22"
 
 [functions]
   node_bundler = "esbuild"
-  external_node_modules = ["vite"]
+  external_node_modules = ["express", "serverless-http", "vite"]
   included_files = ["firebase-applet-config.json"]
 
 # Route all SIMA'HAD backend API requests to the Netlify Serverless Function
