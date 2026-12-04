@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme static {
+  --font-sans: 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-serif: 'Lora', Georgia, 'Times New Roman', serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
 @layer base {
   :root {
     --simahad-primary: #005F99;
@@ -12,17 +18,33 @@
     --simahad-muted: #64748B;
   }
 
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  svg {
+    font-family: 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     background-color: var(--simahad-bg);
     color: var(--simahad-ink);
   }
 
-  code, pre, .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  code,
+  pre,
+  .font-mono {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
-  h1, h2, h3 {
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Lora', Georgia, 'Times New Roman', serif;
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
 }

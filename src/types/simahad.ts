@@ -55,12 +55,31 @@ export interface InstitutionSettings {
   updatedAt: string;
 }
 
+export type StaffCategory =
+  | 'MUDIR'
+  | 'SEKRETARIS'
+  | 'PENGASUH'
+  | 'MUSYRIF'
+  | 'MUSYRIFAH'
+  | 'MUDABBIR'
+  | 'MUDABBIRAH'
+  | 'ADMIN_OPERATOR'
+  | 'SUPER_ADMIN';
+
+export type EmploymentStatus = 'ASN' | 'NON_ASN';
+
+export type IdentityDocumentType = 'NIP' | 'NIK' | 'NIDN' | 'NUPTK' | 'ID_PENGURUS' | 'NIM';
+
 export interface UserAccount {
   id: string;
   uid: string;
   email: string;
   nim?: string;
   nip?: string;
+  identityNumber?: string;
+  identityType?: IdentityDocumentType;
+  employmentStatus?: EmploymentStatus;
+  staffCategory?: StaffCategory;
   fullName: string;
   gender: GenderType;
   phone: string;
@@ -69,7 +88,7 @@ export interface UserAccount {
   bioNote?: string;
   photoDataUrl?: string | null;
   role: SystemRole;
-  roleLabel: string; // e.g., "Mudabbir", "Mudabbirah", "Musyrif", "Musyrifah", "Kepala UPT"
+  roleLabel: string; // e.g., "Mudir", "Sekretaris", "Pengasuh", "Musyrif", "Musyrifah", "Mudabbir"
   status: AccountStatus;
   scopeDormitoryId?: string;
   scopeFloorId?: string;
@@ -328,6 +347,8 @@ export interface PermissionRequest {
   checkedOutAt?: string;
   returnedAt?: string;
   isLateReturn?: boolean;
+  attachmentDataUrl?: string | null;
+  attachmentName?: string | null;
   history: ApprovalStepLog[];
   createdAt: string;
   updatedAt: string;
@@ -532,6 +553,13 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export interface DataProtectionState {
+  locked: boolean;
+  lockedAt: string;
+  lockedBy: string;
+  note: string;
+}
+
 export interface SimahadDataset {
   institution: InstitutionSettings;
   users: UserAccount[];
@@ -562,4 +590,5 @@ export interface SimahadDataset {
   passwordResetRequests: PasswordResetRequest[];
   auditLogs: AuditLog[];
   demoSeeded: boolean;
+  dataProtection?: DataProtectionState;
 }

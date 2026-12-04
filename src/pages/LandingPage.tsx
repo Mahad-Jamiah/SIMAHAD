@@ -75,7 +75,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <Link to="/" className="flex items-center gap-3 whitespace-nowrap shrink-0">
             <InstitutionLogo logoDataUrl={inst.logoDataUrl} size="sm" />
-            <span className="text-lg font-bold tracking-tight text-[#005F99] whitespace-nowrap shrink-0">
+            <span className="font-display text-lg font-bold tracking-tight text-[#005F99] whitespace-nowrap shrink-0">
               {inst.appName}
             </span>
           </Link>
@@ -321,7 +321,7 @@ export default function LandingPage() {
             <div className="flex items-center gap-3">
               <InstitutionLogo logoDataUrl={inst.logoDataUrl} size="md" />
               <div>
-                <p className="text-base font-bold text-white">{inst.appName}</p>
+                <p className="font-display text-base font-bold text-white">{inst.appName}</p>
                 <p className="text-xs text-slate-400">{inst.unitName} · {inst.parentInstitution}</p>
               </div>
             </div>

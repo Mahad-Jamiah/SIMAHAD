@@ -26,6 +26,20 @@ import {
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
+import {
+  matchesLoginIdentifier,
+  normalizeIdentityCode,
+  validatePengurusAccountInput,
+} from './src/lib/staffRoles.ts';
+import {
+  buildDefaultDataProtection,
+  buildSafeResetDataset,
+  enforceCoreProtectionInvariants,
+  isDataProtectionLocked,
+  isProtectedPrimarySuperAdmin,
+  isSyntheticDemoUserId,
+} from './src/lib/dataProtection.ts';
+import { validatePermissionAttachment } from './src/lib/featureHelpers.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -186,9 +200,13 @@ function rateLimit(keyPrefix: string, maxReq: number, windowMs: number) {
 }
 
 // Server dataset hydrated from persistent store (or deterministic demo seed on first run)
-let dataset: SimahadDataset = initialPersisted?.dataset ?? createSyntheticDemoDataset(QR_TOKEN_SECRET);
+let dataset: SimahadDataset = enforceCoreProtectionInvariants(
+  initialPersisted?.dataset ?? createSyntheticDemoDataset(QR_TOKEN_SECRET),
+  BOOTSTRAP_SUPER_ADMIN_EMAIL
+);
 
 function persistAllState(): void {
+  enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
   savePersistedStore({
     dataset,
     adminPasscodeRecord,
@@ -418,7 +436,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   // Basic security headers compatible with AI Studio iframe
   app.use((_req, res, next) => {
@@ -450,6 +468,7 @@ export function createApiApp(): express.Express {
       studyPrograms: dataset.studyPrograms,
       bootstrapRequired: adminPasscodeRecord === null,
       demoSeeded: dataset.demoSeeded,
+      isProduction: IS_PROD,
       timezone: 'Asia/Makassar',
     });
   });
@@ -639,23 +658,25 @@ export function createApiApp(): express.Express {
     res.status(500).json({ error: 'Entitas Super Admin tidak ditemukan.' });
   });
 
-  // Unified Login (Email or NIM + Password). Portal selection NEVER alters user role.
+  // Unified Login (NIP, Nomor Identitas, NIM, or Email + Password). Portal selection NEVER alters user role.
   app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) => {
-    const identifier = String(req.body?.identifier ?? '').trim().toLowerCase();
+    const rawIdentifier = String(req.body?.identifier ?? '').trim();
+    const identifier = rawIdentifier.toLowerCase();
+    const normalizedId = normalizeIdentityCode(rawIdentifier);
     const password = String(req.body?.password ?? '');
     if (!identifier || !password) {
-      res.status(400).json({ error: 'Email/NIM dan kata sandi wajib diisi.' });
+      res.status(400).json({ error: 'NIP / Nomor Identitas / NIM / Email dan kata sandi wajib diisi.' });
       return;
     }
 
-    const user = dataset.users.find(
-      (u) => u.email.toLowerCase() === identifier || (u.nim && u.nim.toLowerCase() === identifier)
-    );
+    const user = dataset.users.find((u) => matchesLoginIdentifier(u, rawIdentifier));
     if (!user) {
       const pendingReg = dataset.registrationRequests.find(
         (r) =>
           r.status === 'MENUNGGU_VERIFIKASI' &&
-          (r.email.toLowerCase() === identifier || (r.nim && r.nim.toLowerCase() === identifier))
+          (r.email.toLowerCase() === identifier ||
+            (r.nim && r.nim.toLowerCase() === identifier) ||
+            (r.nip && normalizeIdentityCode(r.nip) === normalizedId))
       );
       if (pendingReg) {
         res.status(403).json({
@@ -669,7 +690,9 @@ export function createApiApp(): express.Express {
         });
         return;
       }
-      res.status(401).json({ error: 'Kredensial tidak valid. Periksa kembali Email/NIM dan kata sandi Anda.' });
+      res.status(401).json({
+        error: 'Kredensial tidak valid. Periksa kembali NIP / Nomor Identitas / NIM / Email dan kata sandi Anda.',
+      });
       return;
     }
     if (user.status !== 'ACTIVE') {
@@ -690,8 +713,10 @@ export function createApiApp(): express.Express {
       : verifyPassword(password, adminPasscodeRecord!);
 
     if (!valid) {
-      appendAudit(user, 'LOGIN_FAILED', 'AUTH', `Percobaan kata sandi salah untuk ${user.email}.`, false);
-      res.status(401).json({ error: 'Kredensial tidak valid. Periksa kembali Email/NIM dan kata sandi Anda.' });
+      appendAudit(user, 'LOGIN_FAILED', 'AUTH', `Percobaan kata sandi salah untuk ${user.nip || user.identityNumber || user.email}.`, false);
+      res.status(401).json({
+        error: 'Kredensial tidak valid. Periksa kembali NIP / Nomor Identitas / NIM / Email dan kata sandi Anda.',
+      });
       return;
     }
 
@@ -820,14 +845,11 @@ export function createApiApp(): express.Express {
     const reason = sanitizePlainText(body.reason ?? '', 240);
 
     if (identifier.length < 4) {
-      res.status(400).json({ error: 'Masukkan NIM atau alamat Email terdaftar Anda.' });
+      res.status(400).json({ error: 'Masukkan NIP, Nomor Identitas, NIM, atau alamat Email terdaftar Anda.' });
       return;
     }
 
-    const lower = identifier.toLowerCase();
-    const matched = dataset.users.find(
-      (u) => u.email.toLowerCase() === lower || (u.nim && u.nim.toLowerCase() === lower)
-    );
+    const matched = dataset.users.find((u) => matchesLoginIdentifier(u, identifier));
 
     const nowIso = new Date().toISOString();
     const ticketCode = `RST-${new Date().getFullYear()}-${String(dataset.passwordResetRequests.length + 1).padStart(3, '0')}`;
@@ -1680,49 +1702,238 @@ export function createApiApp(): express.Express {
   });
 
   // =========================================================================
-  // USER & RBAC MANAGEMENT (SUPER ADMIN / ADMIN OPERATOR)
+  // USER & PENGURUS ACCOUNT MANAGEMENT (SUPER ADMIN / ADMIN OPERATOR)
   // =========================================================================
   app.post('/api/users', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
-    const email = String(req.body?.email ?? '').trim().toLowerCase();
-    const fullName = sanitizePlainText(req.body?.fullName ?? '', 140);
-    const role = String(req.body?.role ?? '') as SystemRole;
-    const roleLabel = sanitizePlainText(req.body?.roleLabel || role, 80);
-    const gender = req.body?.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
-    const phone = sanitizePlainText(req.body?.phone ?? '', 30);
+    const body = req.body ?? {};
+    const password = String(body.password ?? '');
 
-    if (!email || !email.includes('@') || fullName.length < 2) {
-      res.status(400).json({ error: 'Email valid dan nama lengkap minimal 2 karakter wajib diisi.' });
+    const check = validatePengurusAccountInput(
+      {
+        staffCategory: body.staffCategory,
+        role: body.role,
+        roleLabel: sanitizePlainText(body.roleLabel ?? '', 100),
+        fullName: sanitizePlainText(body.fullName ?? '', 140),
+        email: typeof body.email === 'string' ? body.email : '',
+        phone: sanitizePlainText(body.phone ?? '', 30),
+        gender: body.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA',
+        employmentStatus: body.employmentStatus === 'NON_ASN' ? 'NON_ASN' : body.employmentStatus === 'ASN' ? 'ASN' : undefined,
+        nip: sanitizePlainText(body.nip ?? '', 40),
+        identityNumber: sanitizePlainText(body.identityNumber ?? '', 50),
+        identityType: body.identityType,
+        password,
+        scopeDormitoryId: sanitizePlainText(body.scopeDormitoryId ?? '', 60),
+        scopeFloorId: sanitizePlainText(body.scopeFloorId ?? '', 60),
+        positionUnit: sanitizePlainText(body.positionUnit ?? '', 120),
+      },
+      { requirePassword: true }
+    );
+
+    if (!check.valid || !check.resolved) {
+      res.status(400).json({ error: check.error || 'Data akun pengurus tidak valid.' });
       return;
     }
-    if (role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+
+    const resolved = check.resolved;
+    if (resolved.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
       res.status(403).json({ error: 'Hanya Super Admin yang dapat membuat akun Super Admin.' });
       return;
     }
-    if (dataset.users.some((u) => u.email.toLowerCase() === email)) {
+
+    if (dataset.users.some((u) => u.email.toLowerCase() === resolved.email.toLowerCase())) {
       res.status(409).json({ error: 'Email tersebut sudah terdaftar pada akun lain.' });
       return;
     }
+    if (resolved.nip) {
+      const normNip = normalizeIdentityCode(resolved.nip);
+      if (dataset.users.some((u) => u.nip && normalizeIdentityCode(u.nip) === normNip)) {
+        res.status(409).json({ error: `NIP ${resolved.nip} sudah digunakan oleh akun lain.` });
+        return;
+      }
+    }
+    if (resolved.identityNumber) {
+      const normId = normalizeIdentityCode(resolved.identityNumber);
+      if (
+        dataset.users.some(
+          (u) =>
+            (u.identityNumber && normalizeIdentityCode(u.identityNumber) === normId) ||
+            (u.nip && normalizeIdentityCode(u.nip) === normId)
+        )
+      ) {
+        res.status(409).json({ error: `Nomor identitas ${resolved.identityNumber} sudah digunakan oleh akun lain.` });
+        return;
+      }
+    }
 
     const id = `usr_${crypto.randomBytes(6).toString('hex')}`;
+    const nowIso = new Date().toISOString();
     const newUser: UserAccount = {
       id,
       uid: id,
-      email,
-      fullName,
-      gender,
-      phone,
-      role,
-      roleLabel,
+      email: resolved.email,
+      nip: resolved.nip,
+      identityNumber: resolved.identityNumber,
+      identityType: resolved.identityType,
+      employmentStatus: resolved.employmentStatus,
+      staffCategory: resolved.staffCategory,
+      fullName: resolved.fullName,
+      gender: resolved.gender,
+      phone: resolved.phone,
+      positionUnit: resolved.positionUnit,
+      role: resolved.role,
+      roleLabel: resolved.roleLabel,
       status: 'ACTIVE',
-      scopeDormitoryId: sanitizePlainText(req.body?.scopeDormitoryId ?? '', 60) || undefined,
-      scopeFloorId: sanitizePlainText(req.body?.scopeFloorId ?? '', 60) || undefined,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      scopeDormitoryId: resolved.scopeDormitoryId,
+      scopeFloorId: resolved.scopeFloorId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
+
+    userPasswordRecords.set(id, hashPassword(password));
     dataset.users.unshift(newUser);
-    appendAudit(actor, 'CREATE_USER', 'USER', `Membuat akun ${email} dengan peran ${role}.`);
+
+    const loginIdSummary = resolved.nip
+      ? `NIP ${resolved.nip}`
+      : resolved.identityNumber
+        ? `ID ${resolved.identityNumber}`
+        : resolved.email;
+    appendAudit(
+      actor,
+      'CREATE_USER',
+      'USER',
+      `Membuat akun pengurus ${resolved.fullName} (${resolved.roleLabel} · ${resolved.employmentStatus}) dengan identitas login ${loginIdSummary}.`
+    );
     res.status(201).json({ user: newUser });
+  });
+
+  app.put('/api/users/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const target = dataset.users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+    if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Akun Super Admin terkunci dan tidak dapat diubah oleh peran lain.' });
+      return;
+    }
+    if (isDataProtectionLocked(dataset) && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({
+        error: 'Kunci Proteksi Data & Akun aktif. Hanya Super Admin yang dapat mengubah akun terdaftar.',
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const newPassword = typeof body.password === 'string' ? body.password : '';
+    if (newPassword.length > 0 && newPassword.length < 8) {
+      res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+
+    const check = validatePengurusAccountInput(
+      {
+        staffCategory: body.staffCategory || target.staffCategory,
+        role: body.role || target.role,
+        roleLabel: sanitizePlainText(body.roleLabel ?? target.roleLabel, 100),
+        fullName: sanitizePlainText(body.fullName ?? target.fullName, 140),
+        email: typeof body.email === 'string' ? body.email : target.email,
+        phone: sanitizePlainText(body.phone ?? target.phone, 30),
+        gender: body.gender === 'PUTRI' ? 'PUTRI' : body.gender === 'PUTRA' ? 'PUTRA' : target.gender,
+        employmentStatus:
+          body.employmentStatus === 'NON_ASN'
+            ? 'NON_ASN'
+            : body.employmentStatus === 'ASN'
+              ? 'ASN'
+              : target.employmentStatus,
+        nip: body.nip !== undefined ? sanitizePlainText(body.nip, 40) : target.nip,
+        identityNumber:
+          body.identityNumber !== undefined ? sanitizePlainText(body.identityNumber, 50) : target.identityNumber,
+        identityType: body.identityType ?? target.identityType,
+        scopeDormitoryId:
+          body.scopeDormitoryId !== undefined ? sanitizePlainText(body.scopeDormitoryId, 60) : target.scopeDormitoryId,
+        scopeFloorId:
+          body.scopeFloorId !== undefined ? sanitizePlainText(body.scopeFloorId, 60) : target.scopeFloorId,
+        positionUnit: sanitizePlainText(body.positionUnit ?? target.positionUnit ?? '', 120),
+      },
+      { requirePassword: false }
+    );
+
+    if (!check.valid || !check.resolved) {
+      res.status(400).json({ error: check.error || 'Pembaruan data akun pengurus tidak valid.' });
+      return;
+    }
+
+    const resolved = check.resolved;
+    if (resolved.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Hanya Super Admin yang dapat menetapkan peran Super Admin.' });
+      return;
+    }
+
+    if (dataset.users.some((u) => u.id !== target.id && u.email.toLowerCase() === resolved.email.toLowerCase())) {
+      res.status(409).json({ error: 'Email tersebut sudah terdaftar pada akun lain.' });
+      return;
+    }
+    if (resolved.nip) {
+      const normNip = normalizeIdentityCode(resolved.nip);
+      if (dataset.users.some((u) => u.id !== target.id && u.nip && normalizeIdentityCode(u.nip) === normNip)) {
+        res.status(409).json({ error: `NIP ${resolved.nip} sudah digunakan oleh akun lain.` });
+        return;
+      }
+    }
+    if (resolved.identityNumber) {
+      const normId = normalizeIdentityCode(resolved.identityNumber);
+      if (
+        dataset.users.some(
+          (u) =>
+            u.id !== target.id &&
+            ((u.identityNumber && normalizeIdentityCode(u.identityNumber) === normId) ||
+              (u.nip && normalizeIdentityCode(u.nip) === normId))
+        )
+      ) {
+        res.status(409).json({ error: `Nomor identitas ${resolved.identityNumber} sudah digunakan oleh akun lain.` });
+        return;
+      }
+    }
+
+    target.fullName = resolved.fullName;
+    // Primary Super Admin core identity (role, email, status) is permanently locked
+    if (!isProtectedPrimarySuperAdmin(target)) {
+      target.email = resolved.email;
+      target.staffCategory = resolved.staffCategory;
+      target.role = resolved.role;
+      target.roleLabel = resolved.roleLabel;
+    } else {
+      target.role = 'SUPER_ADMIN';
+      target.status = 'ACTIVE';
+    }
+    target.phone = resolved.phone;
+    target.gender = resolved.gender;
+    target.employmentStatus = resolved.employmentStatus;
+    target.nip = resolved.nip;
+    target.identityNumber = resolved.identityNumber;
+    target.identityType = resolved.identityType;
+    target.positionUnit = resolved.positionUnit;
+    target.scopeDormitoryId = resolved.scopeDormitoryId;
+    target.scopeFloorId = resolved.scopeFloorId;
+    target.updatedAt = new Date().toISOString();
+
+    if (newPassword.length >= 8) {
+      if (isProtectedPrimarySuperAdmin(target)) {
+        adminPasscodeRecord = hashPassword(newPassword);
+      } else {
+        userPasswordRecords.set(target.id, hashPassword(newPassword));
+      }
+    }
+
+    appendAudit(
+      actor,
+      'UPDATE_USER',
+      'USER',
+      `Memperbarui akun pengurus ${target.fullName} (${target.roleLabel})${newPassword ? ' termasuk pembaruan kata sandi' : ''}.`
+    );
+    res.json({ user: target });
   });
 
   app.patch('/api/users/:id/status', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
@@ -1732,12 +1943,16 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
       return;
     }
-    if (target.id === actor.id) {
-      res.status(400).json({ error: 'Tidak dapat menonaktifkan akun sendiri.' });
+    if (target.id === actor.id || isProtectedPrimarySuperAdmin(target)) {
+      res.status(403).json({ error: 'Akun Super Admin Utama terkunci permanen dan tidak dapat dinonaktifkan.' });
       return;
     }
     if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
       res.status(403).json({ error: 'Tidak memiliki kewenangan mengubah akun Super Admin.' });
+      return;
+    }
+    if (isDataProtectionLocked(dataset) && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Kunci Proteksi Akun aktif. Hanya Super Admin yang dapat mengubah status akun.' });
       return;
     }
     const status = req.body?.status;
@@ -1758,8 +1973,8 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
       return;
     }
-    if (target.id === actor.id) {
-      res.status(400).json({ error: 'Pengguna tidak boleh mengubah perannya sendiri.' });
+    if (target.id === actor.id || isProtectedPrimarySuperAdmin(target)) {
+      res.status(403).json({ error: 'Peran Akun Super Admin Utama terkunci permanen dan tidak boleh diubah.' });
       return;
     }
     const role = req.body?.role as SystemRole;
@@ -2572,6 +2787,18 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    let attachmentDataUrl: string | null = null;
+    let attachmentName: string | null = null;
+    if (req.body?.attachmentDataUrl) {
+      const checked = validatePermissionAttachment(req.body.attachmentDataUrl, req.body.attachmentName);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      attachmentDataUrl = checked.dataUrl;
+      attachmentName = checked.fileName;
+    }
+
     const requiresLeaderApproval = type.toLowerCase().includes('menginap') || type.toLowerCase().includes('pulang');
     const nowIso = new Date().toISOString();
     const perm: PermissionRequest = {
@@ -2592,6 +2819,8 @@ export function createApiApp(): express.Express {
       affectedActivityIds: Array.isArray(req.body?.affectedActivityIds) ? req.body.affectedActivityIds.slice(0, 10) : [],
       status: 'MENUNGGU_VERIFIKASI',
       requiresLeaderApproval,
+      attachmentDataUrl,
+      attachmentName,
       history: [
         {
           step: 'Pengajuan Mahasantri',
@@ -2599,7 +2828,7 @@ export function createApiApp(): express.Express {
           actorName: actor.fullName,
           actorRole: actor.role,
           decision: 'DIAJUKAN',
-          note: reason,
+          note: attachmentName ? `${reason} (Lampiran: ${attachmentName})` : reason,
           timestamp: nowIso,
         },
       ],
@@ -3087,36 +3316,139 @@ export function createApiApp(): express.Express {
   });
 
   // =========================================================================
-  // DEMO DATA SEED & SAFE RESET (SUPER ADMIN ONLY)
+  // DATA PROTECTION LOCK, BACKUP RESTORE & SAFE DEMO OPERATIONS (SUPER ADMIN)
   // =========================================================================
+  app.patch('/api/admin/data-protection', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const locked = Boolean(req.body?.locked);
+    const nowIso = new Date().toISOString();
+    dataset.dataProtection = {
+      locked,
+      lockedAt: nowIso,
+      lockedBy: req.currentUser!.fullName,
+      note: locked
+        ? 'Akun Super Admin, seluruh akun terdaftar, data pembinaan, serta logo dan gambar website dikunci aman.'
+        : 'Kunci proteksi dibuka sementara oleh Super Admin.',
+    };
+    appendAudit(
+      req.currentUser!,
+      locked ? 'LOCK_DATA_PROTECTION' : 'UNLOCK_DATA_PROTECTION',
+      'SYSTEM',
+      locked
+        ? 'Super Admin mengaktifkan Kunci Proteksi Akun, Data Pembinaan & Media Website.'
+        : 'Super Admin membuka sementara Kunci Proteksi Data.'
+    );
+    res.json({ ok: true, dataProtection: dataset.dataProtection });
+  });
+
+  app.get('/api/admin/export-backup', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const exportedAt = new Date().toISOString();
+    appendAudit(
+      req.currentUser!,
+      'EXPORT_BACKUP',
+      'SYSTEM',
+      `Super Admin mengunduh cadangan JSON penuh (${dataset.users.length} akun, ${dataset.students.length} mahasantri, ${dataset.attendances.length} presensi).`
+    );
+    res.json({
+      format: 'SIMAHAD_BACKUP_V2',
+      exportedAt,
+      exportedBy: req.currentUser!.fullName,
+      summary: {
+        users: dataset.users.length,
+        students: dataset.students.length,
+        attendances: dataset.attendances.length,
+        evaluations: dataset.evaluationRecords.length,
+        journals: dataset.coachingJournals.length,
+      },
+      dataset,
+    });
+  });
+
+  app.post('/api/admin/restore-backup', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const incoming = req.body?.dataset as Partial<SimahadDataset> | undefined;
+    if (!incoming || !incoming.institution || !Array.isArray(incoming.users) || !Array.isArray(incoming.students)) {
+      res.status(400).json({ error: 'Format berkas cadangan JSON SIMA’HAD tidak valid.' });
+      return;
+    }
+    const baseEmpty = createEmptyDataset();
+    const restored: SimahadDataset = {
+      ...baseEmpty,
+      ...incoming,
+      institution: { ...baseEmpty.institution, ...incoming.institution },
+      users: incoming.users,
+      students: incoming.students,
+      dormitories: Array.isArray(incoming.dormitories) && incoming.dormitories.length > 0 ? incoming.dormitories : baseEmpty.dormitories,
+      floors: Array.isArray(incoming.floors) && incoming.floors.length > 0 ? incoming.floors : baseEmpty.floors,
+      rooms: Array.isArray(incoming.rooms) && incoming.rooms.length > 0 ? incoming.rooms : baseEmpty.rooms,
+      dataProtection: buildDefaultDataProtection(),
+    };
+    dataset = enforceCoreProtectionInvariants(restored, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    appendAudit(
+      req.currentUser!,
+      'RESTORE_BACKUP',
+      'SYSTEM',
+      `Super Admin memulihkan cadangan data (${dataset.users.length} akun, ${dataset.students.length} mahasantri) dengan proteksi data tetap terkunci.`
+    );
+    res.json({ ok: true, usersCount: dataset.users.length, studentsCount: dataset.students.length });
+  });
+
   app.post('/api/admin/seed-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (isDataProtectionLocked(dataset)) {
+      res.status(403).json({
+        error:
+          'Kunci Proteksi Data Produksi aktif. Akun terdaftar, data pembinaan, serta logo/gambar tidak dapat ditimpa oleh data demo.',
+      });
+      return;
+    }
     const prevInstitution = dataset.institution;
-    const prevDormImages = new Map(dataset.dormitories.map((d) => [d.id, d.imageUrl]));
+    const prevDormMap = new Map(dataset.dormitories.map((d) => [d.id, d]));
+    const prevRealUsers = dataset.users.filter((u) => isProtectedPrimarySuperAdmin(u) || !isSyntheticDemoUserId(u.id));
+    const prevProtection = dataset.dataProtection;
+
     dataset = createSyntheticDemoDataset(QR_TOKEN_SECRET);
+    const demoUserIds = new Set(dataset.users.map((u) => u.id));
+    const preservedExtraUsers = prevRealUsers.filter((u) => !demoUserIds.has(u.id));
+    const primaryExisting = prevRealUsers.find((u) => isProtectedPrimarySuperAdmin(u));
+    if (primaryExisting) {
+      const idx = dataset.users.findIndex((u) => isProtectedPrimarySuperAdmin(u));
+      if (idx >= 0) dataset.users[idx] = primaryExisting;
+    }
+    dataset.users = [...dataset.users, ...preservedExtraUsers];
     dataset.institution = {
       ...dataset.institution,
+      ...prevInstitution,
       logoDataUrl: prevInstitution.logoDataUrl,
       heroBannerDataUrl: prevInstitution.heroBannerDataUrl ?? null,
     };
     for (const d of dataset.dormitories) {
-      const customImg = prevDormImages.get(d.id);
-      if (customImg && customImg.startsWith('data:image/')) {
-        d.imageUrl = customImg;
+      const prevDorm = prevDormMap.get(d.id);
+      if (prevDorm?.imageUrl) {
+        d.imageUrl = prevDorm.imageUrl;
       }
     }
-    appendAudit(req.currentUser!, 'SEED_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis (2 gedung, 6 lantai, 24 kamar, 120 mahasantri) berhasil di-seed ulang.');
+    dataset.dataProtection = prevProtection ?? buildDefaultDataProtection();
+    dataset = enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    appendAudit(req.currentUser!, 'SEED_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis di-seed dengan tetap mempertahankan akun terdaftar & media lembaga.');
     res.json({ ok: true, demoSeeded: true });
   });
 
   app.post('/api/admin/reset-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
-    const prevInstitution = dataset.institution;
-    dataset = createEmptyDataset();
-    dataset.institution = {
-      ...dataset.institution,
-      logoDataUrl: prevInstitution.logoDataUrl,
-      heroBannerDataUrl: prevInstitution.heroBannerDataUrl ?? null,
-    };
-    appendAudit(req.currentUser!, 'RESET_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis dibersihkan secara aman.');
+    if (isDataProtectionLocked(dataset)) {
+      res.status(403).json({
+        error:
+          'Kunci Proteksi Data Produksi aktif. Akun Super Admin, akun pengurus terdaftar, data pembinaan, serta logo dan gambar website terkunci aman dan tidak dapat direset.',
+      });
+      return;
+    }
+    dataset = enforceCoreProtectionInvariants(
+      buildSafeResetDataset(dataset, createEmptyDataset()),
+      BOOTSTRAP_SUPER_ADMIN_EMAIL
+    );
+    appendAudit(
+      req.currentUser!,
+      'RESET_DEMO_DATA',
+      'SYSTEM',
+      'Data demonstrasi sintetis dibersihkan secara aman; akun pengurus terdaftar, identitas lembaga, logo, dan gambar website tetap dipertahankan.'
+    );
     res.json({ ok: true, demoSeeded: false });
   });
 

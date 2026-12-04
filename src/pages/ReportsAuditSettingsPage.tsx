@@ -1,19 +1,28 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  Cloud,
+  CloudUpload,
   Database,
   Download,
   Image as ImageIcon,
+  KeyRound,
+  Lock,
+  Pencil,
   Printer,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Shield,
+  ShieldCheck,
   Trash2,
+  Unlock,
   Upload,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import {
   Bar,
@@ -27,7 +36,21 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
-import type { SystemRole } from '../types/simahad';
+import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
+import { isDataProtectionLocked, isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
+import {
+  inspectFirestoreCloudStatus,
+  syncDatasetToFirestoreCloud,
+  type CloudStatusSnapshot,
+  type CloudSyncSummary,
+} from '../lib/cloudSync';
+import type {
+  EmploymentStatus,
+  GenderType,
+  StaffCategory,
+  SystemRole,
+  UserAccount,
+} from '../types/simahad';
 
 // ============================================================================
 // MONITORING & PELAPORAN PAGE
@@ -93,10 +116,10 @@ export function ReportsPage() {
     const inst = dataset!.institution;
     const pdf = new jsPDF();
     pdf.setFontSize(12);
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text(`${inst.unitName} — ${inst.parentInstitution}`, 14, 16);
     pdf.setFontSize(10);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(`Laporan Rekapitulasi Pembinaan · Periode ${inst.activePeriod} · Dicetak ${formatDateWita(new Date())}`, 14, 22);
 
     autoTable(pdf, {
@@ -108,6 +131,7 @@ export function ReportsPage() {
         ['Persentase Kehadiran', `${summary!.rate}%`],
         ['Rincian Status', `Hadir: ${summary!.hadir}, Terlambat: ${summary!.terlambat}, Izin: ${summary!.izin}, Sakit: ${summary!.sakit}, Alpa: ${summary!.alpa}`],
       ],
+      styles: { font: 'times' },
       headStyles: { fillColor: [0, 95, 153] },
     });
 
@@ -344,6 +368,62 @@ function compressImageToDataUrl(file: File, maxWidth: number, isLogo: boolean): 
   });
 }
 
+interface StaffFormState {
+  staffCategory: StaffCategory;
+  role: SystemRole;
+  fullName: string;
+  loginId: string; // Unified NIP / NIM / NIK / Nomor Identitas input
+  email: string;
+  phone: string;
+  gender: GenderType;
+  employmentStatus: EmploymentStatus;
+  scopeDormitoryId: string;
+  scopeFloorId: string;
+  password: string;
+  confirmPassword: string;
+}
+
+function buildDefaultStaffForm(category: StaffCategory = 'MUDIR'): StaffFormState {
+  const preset = getStaffPreset(category) || STAFF_PRESETS[0];
+  return {
+    staffCategory: preset.category,
+    role: preset.role,
+    fullName: '',
+    loginId: '',
+    email: '',
+    phone: '',
+    gender: preset.defaultGender,
+    employmentStatus: preset.defaultEmploymentStatus,
+    scopeDormitoryId: preset.defaultScopeDormitoryId || '',
+    scopeFloorId: '',
+    password: '',
+    confirmPassword: '',
+  };
+}
+
+function inferStaffCategory(u: UserAccount): StaffCategory {
+  if (u.staffCategory) return u.staffCategory;
+  const label = (u.roleLabel || '').toLowerCase();
+  if (u.role === 'SUPER_ADMIN') return 'SUPER_ADMIN';
+  if (u.role === 'ADMIN_OPERATOR') return 'ADMIN_OPERATOR';
+  if (u.role === 'PIMPINAN') return label.includes('sekretaris') ? 'SEKRETARIS' : 'MUDIR';
+  if (u.role === 'PENGASUH') {
+    if (label.includes('musyrifah')) return 'MUSYRIFAH';
+    if (label.includes('musyrif')) return 'MUSYRIF';
+    return 'PENGASUH';
+  }
+  if (u.role === 'MUDABBIR') return u.gender === 'PUTRI' ? 'MUDABBIRAH' : 'MUDABBIR';
+  return 'PENGASUH';
+}
+
+const QUICK_PENGURUS_CATEGORIES: StaffCategory[] = [
+  'MUDIR',
+  'SEKRETARIS',
+  'PENGASUH',
+  'MUSYRIF',
+  'MUSYRIFAH',
+];
+
 export function SettingsPage() {
   const { user, dataset, loading, apiFetch, refreshState, refreshPublicOverview, syncInstitutionToFirestore, pushToast } =
     useSimahad();
@@ -351,15 +431,25 @@ export function SettingsPage() {
   const [tab, setTab] = useState<'LEMBAGA' | 'MEDIA' | 'AKUN' | 'DATABASE'>('LEMBAGA');
   const [mediaBusyKey, setMediaBusyKey] = useState<string | null>(null);
   const [instForm, setInstForm] = useState(() => dataset?.institution || null);
-  const [newUserOpen, setNewUserOpen] = useState(false);
-  const [newUserForm, setNewUserForm] = useState({
-    email: '',
-    fullName: '',
-    role: 'PENGASUH' as SystemRole,
-    roleLabel: 'Musyrif (Pengasuh)',
-    gender: 'PUTRA',
-    phone: '',
-  });
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [staffForm, setStaffForm] = useState<StaffFormState>(() => buildDefaultStaffForm('MUDIR'));
+  const [accountFilter, setAccountFilter] = useState<'ALL' | 'PENGURUS' | 'MAHASANTRI'>('PENGURUS');
+  const [accountSearch, setAccountSearch] = useState('');
+  const [cloudStatus, setCloudStatus] = useState<CloudStatusSnapshot | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [lastCloudSync, setLastCloudSync] = useState<CloudSyncSummary | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'DATABASE') return;
+    let active = true;
+    void inspectFirestoreCloudStatus().then((snap) => {
+      if (active) setCloudStatus(snap);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -367,6 +457,94 @@ export function SettingsPage() {
 
   const activeInst = instForm || dataset.institution;
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const protectionLocked = isDataProtectionLocked(dataset);
+
+  const activePreset = getStaffPreset(staffForm.staffCategory) || STAFF_PRESETS[0];
+  const isGenderLocked =
+    staffForm.staffCategory === 'MUSYRIF' ||
+    staffForm.staffCategory === 'MUSYRIFAH' ||
+    staffForm.staffCategory === 'MUDABBIR' ||
+    staffForm.staffCategory === 'MUDABBIRAH';
+  const showDormScope =
+    staffForm.staffCategory === 'PENGASUH' ||
+    staffForm.staffCategory === 'MUSYRIF' ||
+    staffForm.staffCategory === 'MUSYRIFAH' ||
+    staffForm.staffCategory === 'MUDABBIR' ||
+    staffForm.staffCategory === 'MUDABBIRAH';
+  const showFloorScope =
+    staffForm.staffCategory === 'MUDABBIR' || staffForm.staffCategory === 'MUDABBIRAH';
+
+  const availableFloorsForScope = dataset.floors.filter(
+    (f) => !staffForm.scopeDormitoryId || f.dormitoryId === staffForm.scopeDormitoryId
+  );
+
+  const staffUsers = dataset.users.filter((u) => u.role !== 'MAHASANTRI');
+  const studentUsers = dataset.users.filter((u) => u.role === 'MAHASANTRI');
+
+  const filteredUsers = dataset.users
+    .filter((u) => {
+      if (accountFilter === 'PENGURUS' && u.role === 'MAHASANTRI') return false;
+      if (accountFilter === 'MAHASANTRI' && u.role !== 'MAHASANTRI') return false;
+      const q = accountSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        u.fullName.toLowerCase().includes(q) ||
+        (u.nip || '').toLowerCase().includes(q) ||
+        (u.identityNumber || '').toLowerCase().includes(q) ||
+        (u.nim || '').toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.roleLabel || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const aIsStudent = a.role === 'MAHASANTRI' ? 1 : 0;
+      const bIsStudent = b.role === 'MAHASANTRI' ? 1 : 0;
+      if (aIsStudent !== bIsStudent) return aIsStudent - bIsStudent;
+      return a.fullName.localeCompare(b.fullName, 'id');
+    });
+
+  function openCreateStaffModal(category: StaffCategory = 'MUDIR') {
+    setEditingUserId(null);
+    setStaffForm(buildDefaultStaffForm(category));
+    setStaffModalOpen(true);
+  }
+
+  function openEditStaffModal(target: UserAccount) {
+    const category = inferStaffCategory(target);
+    const preset = getStaffPreset(category) || STAFF_PRESETS[0];
+    const empStatus: EmploymentStatus = preset.requiresNip
+      ? 'ASN'
+      : target.employmentStatus || (target.nip ? 'ASN' : 'NON_ASN');
+    setEditingUserId(target.id);
+    setStaffForm({
+      staffCategory: category,
+      role: target.role,
+      fullName: target.fullName,
+      loginId: target.nip || target.identityNumber || target.nim || '',
+      email: target.email.endsWith('@pengurus.simahad.internal') ? '' : target.email,
+      phone: target.phone || '',
+      gender: target.gender || preset.defaultGender,
+      employmentStatus: empStatus,
+      scopeDormitoryId: target.scopeDormitoryId || preset.defaultScopeDormitoryId || '',
+      scopeFloorId: target.scopeFloorId || '',
+      password: '',
+      confirmPassword: '',
+    });
+    setStaffModalOpen(true);
+  }
+
+  function handleSelectStaffCategory(category: StaffCategory) {
+    const preset = getStaffPreset(category) || STAFF_PRESETS[0];
+    setStaffForm((prev) => ({
+      ...prev,
+      staffCategory: preset.category,
+      role: preset.role,
+      gender: preset.defaultGender,
+      employmentStatus: preset.requiresNip ? 'ASN' : preset.defaultEmploymentStatus,
+      scopeDormitoryId: preset.defaultScopeDormitoryId || '',
+      scopeFloorId: '',
+    }));
+  }
 
   function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -459,17 +637,59 @@ export function SettingsPage() {
     }
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
+  async function handleSaveStaffAccount(e: React.FormEvent) {
     e.preventDefault();
+    const isEdit = Boolean(editingUserId);
+
+    if (!isEdit && staffForm.password.length < 8) {
+      pushToast('error', 'Kata sandi awal akun pengurus minimal 8 karakter wajib diisi.');
+      return;
+    }
+    if (staffForm.password.length > 0) {
+      if (staffForm.password.length < 8) {
+        pushToast('error', 'Kata sandi baru minimal 8 karakter.');
+        return;
+      }
+      if (staffForm.password !== staffForm.confirmPassword) {
+        pushToast('error', 'Konfirmasi kata sandi tidak cocok.');
+        return;
+      }
+    }
+
+    const useAsnNip = activePreset.requiresNip || staffForm.employmentStatus === 'ASN';
+    const cleanLoginId = staffForm.loginId.trim();
+    const payload = {
+      staffCategory: staffForm.staffCategory,
+      role: staffForm.role,
+      roleLabel: activePreset.defaultRoleLabel,
+      fullName: staffForm.fullName.trim(),
+      email: staffForm.email.trim(),
+      phone: staffForm.phone.trim(),
+      gender: staffForm.gender,
+      employmentStatus: useAsnNip ? 'ASN' : 'NON_ASN',
+      nip: useAsnNip ? cleanLoginId : '',
+      identityNumber: !useAsnNip ? cleanLoginId : '',
+      identityType: useAsnNip ? 'NIP' : inferNonAsnIdentityType(cleanLoginId),
+      scopeDormitoryId: showDormScope ? staffForm.scopeDormitoryId : '',
+      scopeFloorId: showFloorScope ? staffForm.scopeFloorId : '',
+      ...(staffForm.password ? { password: staffForm.password } : {}),
+    };
+
     setSubmitting(true);
     try {
-      await apiFetch('/api/users', { method: 'POST', body: JSON.stringify(newUserForm) });
+      if (isEdit && editingUserId) {
+        await apiFetch(`/api/users/${editingUserId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        pushToast('success', `Data akun ${payload.roleLabel} (${payload.fullName}) berhasil diperbarui.`);
+      } else {
+        await apiFetch('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+        pushToast('success', `Akun ${payload.roleLabel} (${payload.fullName}) berhasil dibuat dan siap digunakan untuk login.`);
+      }
       await refreshState();
-      setNewUserOpen(false);
-      setNewUserForm({ email: '', fullName: '', role: 'PENGASUH', roleLabel: 'Musyrif (Pengasuh)', gender: 'PUTRA', phone: '' });
-      pushToast('success', 'Akun pengguna baru berhasil dibuat dan diaktifkan.');
+      setStaffModalOpen(false);
+      setEditingUserId(null);
+      setStaffForm(buildDefaultStaffForm('MUDIR'));
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal membuat akun.');
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan akun pengelola.');
     } finally {
       setSubmitting(false);
     }
@@ -513,6 +733,90 @@ export function SettingsPage() {
       pushToast('info', 'Data demonstrasi sintetis berhasil dibersihkan secara aman.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal membersihkan data demo.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggleDataProtection(nextLocked: boolean) {
+    if (!isSuperAdmin) return;
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/admin/data-protection', {
+        method: 'PATCH',
+        body: JSON.stringify({ locked: nextLocked }),
+      });
+      await refreshState();
+      pushToast(
+        nextLocked ? 'success' : 'info',
+        nextLocked
+          ? 'Kunci Proteksi Aktif: akun terdaftar, data pembinaan, logo, dan gambar website terkunci aman.'
+          : 'Kunci Proteksi dibuka sementara. Aktifkan kembali setelah selesai melakukan pemeliharaan.'
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengubah status kunci proteksi.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadServerBackup() {
+    if (!isSuperAdmin) return;
+    setSubmitting(true);
+    try {
+      const backupPackage = await apiFetch<Record<string, unknown>>('/api/admin/export-backup');
+      const blob = new Blob([JSON.stringify(backupPackage, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `SIMAHAD_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast('success', 'Cadangan JSON lengkap (akun, data pembinaan, logo & gambar) berhasil diunduh dan tercatat di Audit Log.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengunduh cadangan JSON.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSyncToFirebaseCloud() {
+    if (!isSuperAdmin || !dataset) return;
+    setCloudSyncing(true);
+    try {
+      const summary = await syncDatasetToFirestoreCloud(dataset);
+      setLastCloudSync(summary);
+      const freshStatus = await inspectFirestoreCloudStatus();
+      setCloudStatus(freshStatus);
+      pushToast(
+        'success',
+        `Sinkronisasi Firebase Cloud selesai (${summary.syncedStudents} mahasantri, ${summary.syncedDormitories} asrama, ${summary.syncedActivities} kegiatan, ${summary.syncedAnnouncements} pengumuman, serta profil & media lembaga).`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Sinkronisasi Firebase Cloud gagal.');
+    } finally {
+      setCloudSyncing(false);
+    }
+  }
+
+  async function handleRestoreBackupFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isSuperAdmin) return;
+    setSubmitting(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const payloadDataset = parsed?.dataset ?? parsed;
+      await apiFetch('/api/admin/restore-backup', {
+        method: 'POST',
+        body: JSON.stringify({ dataset: payloadDataset }),
+      });
+      await refreshState();
+      await refreshPublicOverview();
+      pushToast('success', 'Cadangan data JSON berhasil dipulihkan dan langsung dikunci aman.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memulihkan cadangan JSON.');
     } finally {
       setSubmitting(false);
     }
@@ -844,161 +1148,641 @@ export function SettingsPage() {
 
       {tab === 'AKUN' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setNewUserOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
-            >
-              <UserPlus className="w-3.5 h-3.5" /> Tambah Akun Pengelola
-            </button>
+          {/* Protection Lock Banner */}
+          <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2.5 text-emerald-950">
+              <ShieldCheck className="w-4 h-4 text-[#1A9343] shrink-0 mt-0.5" />
+              <p>
+                <strong>Proteksi Akun &amp; Data {protectionLocked ? 'Terkunci Aman' : 'Mode Pemeliharaan'}:</strong>{' '}
+                Akun Super Admin Utama dan seluruh akun pengelola/mahasantri terdaftar tersimpan permanen bersama data pembinaan serta logo/gambar website meskipun ada pembaruan fitur.
+              </p>
+            </div>
           </div>
+
+          {/* Quick-Create Pengurus Panel */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#093F69]">Buat Akun Pengurus UPT. Ma’had Al-Jami’ah</h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Pilih jabatan pengurus untuk membuat akun dengan aturan login resmi: <strong>Mudir &amp; Sekretaris</strong> wajib menggunakan <strong>NIP</strong>, <strong>Pengasuh ASN</strong> menggunakan <strong>NIP</strong> sedangkan <strong>Pengasuh Non-ASN</strong> boleh menggunakan NIK/NIM/ID lain, serta <strong>Musyrif &amp; Musyrifah</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openCreateStaffModal('MUDIR')}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> Tambah Akun Pengelola Baru
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {QUICK_PENGURUS_CATEGORIES.map((cat) => {
+                const preset = getStaffPreset(cat)!;
+                const existingCount = dataset.users.filter((u) => inferStaffCategory(u) === cat && u.role !== 'MAHASANTRI').length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => openCreateStaffModal(cat)}
+                    className="text-left p-3 rounded-lg border border-slate-200 hover:border-[#005F99] hover:bg-sky-50/40 transition-colors flex flex-col justify-between gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-[#093F69]">+ {preset.shortLabel}</span>
+                      <span className="text-[11px] font-mono text-[#64748B]">{existingCount} akun</span>
+                    </div>
+                    <p className="text-[11px] text-[#64748B] leading-snug">
+                      {cat === 'MUDIR' || cat === 'SEKRETARIS'
+                        ? 'Login NIP (Wajib ASN)'
+                        : cat === 'PENGASUH'
+                          ? 'ASN: NIP · Non-ASN: NIK/ID'
+                          : cat === 'MUSYRIF'
+                            ? 'Ma’had Putra · NIP/ID/Email'
+                            : 'Ma’had Putri · NIP/ID/Email'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Filter & Search Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+              {([
+                { id: 'PENGURUS' as const, label: `Pengurus & Pimpinan (${staffUsers.length})` },
+                { id: 'MAHASANTRI' as const, label: `Mahasantri (${studentUsers.length})` },
+                { id: 'ALL' as const, label: `Semua (${dataset.users.length})` },
+              ]).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setAccountFilter(f.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
+                    accountFilter === f.id ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={accountSearch}
+                onChange={(e) => setAccountSearch(e.target.value)}
+                placeholder="Cari nama, NIP, ID, NIM, jabatan..."
+                className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+              />
+            </div>
+          </div>
+
+          {/* Users Table */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[740px] text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[#64748B]">
-                  <th className="py-2.5 px-3">Nama Lengkap</th>
-                  <th className="py-2.5 px-3">Email / NIM</th>
-                  <th className="py-2.5 px-3">Peran RBAC</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Kontrol Akun</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {dataset.users.slice(0, 30).map((u) => (
-                  <tr key={u.id}>
-                    <td className="py-2.5 px-3 font-semibold text-[#1E293B]">{u.fullName}</td>
-                    <td className="py-2.5 px-3 font-mono text-[#64748B]">{u.email} {u.nim ? `· ${u.nim}` : ''}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="inline-flex items-center gap-1 font-medium text-[#005F99]">
-                        <Shield className="w-3 h-3" /> {u.roleLabel} ({u.role})
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3"><StatusText status={u.status} /></td>
-                    <td className="py-2.5 px-3 text-right">
-                      {u.id !== user.id && (
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleUserStatus(u.id, u.status)}
-                          className="text-xs font-semibold text-[#0075BA] hover:underline"
-                        >
-                          {u.status === 'ACTIVE' ? 'Nonaktifkan' : 'Aktifkan'}
-                        </button>
-                      )}
-                    </td>
+            {filteredUsers.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#64748B] space-y-2">
+                <Users className="w-7 h-7 text-slate-300 mx-auto" />
+                <p>Belum ada akun yang sesuai dengan filter pencarian.</p>
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse min-w-[820px] text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[#64748B]">
+                    <th className="py-2.5 px-3">Nama &amp; Jabatan</th>
+                    <th className="py-2.5 px-3">Identitas Login (NIP / ID / Email)</th>
+                    <th className="py-2.5 px-3">Peran &amp; Wilayah</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Kontrol Akun</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUsers.slice(0, 100).map((u) => {
+                    const dormName = dataset.dormitories.find((d) => d.id === u.scopeDormitoryId)?.name;
+                    const floorName = dataset.floors.find((f) => f.id === u.scopeFloorId)?.name;
+                    const hasRealEmail = u.email && !u.email.endsWith('@pengurus.simahad.internal');
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50/60">
+                        <td className="py-2.5 px-3">
+                          <p className="font-semibold text-[#1E293B]">{u.fullName}</p>
+                          <p className="text-[11px] text-[#64748B]">
+                            {u.roleLabel}
+                            {u.employmentStatus ? ` · ${u.employmentStatus === 'ASN' ? 'ASN' : 'Non-ASN'}` : ''}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-[#1E293B] space-y-0.5">
+                          {u.nip && (
+                            <p>
+                              <span className="text-[#64748B]">NIP:</span> <span className="font-semibold text-[#005F99]">{u.nip}</span>
+                            </p>
+                          )}
+                          {u.identityNumber && (
+                            <p>
+                              <span className="text-[#64748B]">
+                                {u.identityType === 'ID_PENGURUS'
+                                  ? 'ID Pengurus'
+                                  : u.identityType === 'NIDN'
+                                    ? 'NIDN/NUPTK'
+                                    : u.identityType || 'ID'}
+                                :
+                              </span>{' '}
+                              <span className="font-semibold text-[#005F99]">{u.identityNumber}</span>
+                            </p>
+                          )}
+                          {u.nim && (
+                            <p>
+                              <span className="text-[#64748B]">NIM:</span> {u.nim}
+                            </p>
+                          )}
+                          {hasRealEmail ? (
+                            <p className="text-[#64748B]">{u.email}</p>
+                          ) : (
+                            <p className="text-[#64748B] italic font-sans">Login menggunakan NIP / Nomor Identitas</p>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="inline-flex items-center gap-1 font-medium text-[#005F99]">
+                            <Shield className="w-3 h-3" /> {u.role}
+                          </span>
+                          {(dormName || floorName) && (
+                            <p className="text-[11px] text-[#64748B]">
+                              {[dormName, floorName].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <StatusText status={u.status} />
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="inline-flex items-center gap-3">
+                            {isProtectedPrimarySuperAdmin(u) && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A9343]">
+                                <Lock className="w-3 h-3" /> Terkunci
+                              </span>
+                            )}
+                            {u.role !== 'MAHASANTRI' &&
+                              !isProtectedPrimarySuperAdmin(u) &&
+                              (isSuperAdmin || (!protectionLocked && u.role !== 'SUPER_ADMIN')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditStaffModal(u)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#005F99] hover:underline"
+                                >
+                                  <Pencil className="w-3 h-3" /> Edit
+                                </button>
+                              )}
+                            {u.id !== user.id &&
+                              !isProtectedPrimarySuperAdmin(u) &&
+                              (isSuperAdmin || !protectionLocked) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleUserStatus(u.id, u.status)}
+                                  className="text-xs font-semibold text-[#0075BA] hover:underline"
+                                >
+                                  {u.status === 'ACTIVE' ? 'Nonaktifkan' : 'Aktifkan'}
+                                </button>
+                              )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
 
       {tab === 'DATABASE' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-2xl text-xs">
-          <div className="flex items-start gap-3">
-            <Database className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <h2 className="text-sm font-bold text-[#1E293B]">Dataset Demonstrasi Sintetis (Development)</h2>
-              <p className="text-[#64748B] leading-relaxed">
-                Berisi 2 gedung asrama, 6 lantai, 24 kamar, 120 mahasantri, 6 Mudabbir/Mudabbirah, 4 Pengasuh, 2 Pimpinan, 1 Admin/Operator, dan 1 Super Admin. Data ini sepenuhnya sintetis dan bukan data aktual UPT. Ma’had Al-Jami’ah UIN Kendari.
-              </p>
+        <div className="space-y-5 max-w-3xl text-xs">
+          {/* Card 1: Kunci Proteksi Akun, Data Pembinaan & Media Website */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                    protectionLocked ? 'bg-emerald-50 text-[#1A9343]' : 'bg-amber-50 text-[#D97706]'
+                  }`}
+                >
+                  {protectionLocked ? <Lock className="w-5 h-5" /> : <Unlock className="w-5 h-5" />}
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-sm font-bold text-[#093F69]">
+                    Kunci Proteksi Akun, Data Pembinaan &amp; Media Website —{' '}
+                    <span className={protectionLocked ? 'text-[#1A9343]' : 'text-[#D97706]'}>
+                      {protectionLocked ? 'TERKUNCI AMAN' : 'TERBUKA SEMENTARA'}
+                    </span>
+                  </h2>
+                  <p className="text-[#64748B] leading-relaxed">
+                    Saat terkunci, <strong>Akun Super Admin Utama</strong>, seluruh akun terdaftar ({dataset.users.length} akun), seluruh data pembinaan ({dataset.students.length} mahasantri, {dataset.attendances.length} presensi, {dataset.coachingJournals.length} jurnal, {dataset.evaluationRecords.length} evaluasi), serta <strong>Logo Resmi, Banner Beranda, dan Foto Gedung</strong> dilindungi penuh dengan cadangan otomatis harian dan tidak dapat direset atau ditimpa saat pembaruan fitur.
+                  </p>
+                </div>
+              </div>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleToggleDataProtection(!protectionLocked)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold rounded-lg whitespace-nowrap shrink-0 ${
+                    protectionLocked
+                      ? 'text-[#1E293B] border border-slate-300 hover:bg-slate-50'
+                      : 'text-white bg-[#1A9343] hover:bg-emerald-700'
+                  }`}
+                >
+                  {protectionLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  {protectionLocked ? 'Buka Kunci Sementara' : 'Aktifkan Kunci Proteksi'}
+                </button>
+              )}
             </div>
+
+            {isSuperAdmin && (
+              <div className="flex flex-wrap gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleDownloadServerBackup()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" /> Unduh Backup JSON Lengkap
+                </button>
+                <label className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#1E293B] border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Pulihkan dari Backup JSON</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    disabled={submitting}
+                    onChange={(e) => void handleRestoreBackupFile(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
-          {isSuperAdmin ? (
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleSeedDemo()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Seed Ulang Data Demonstrasi
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setResetConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Bersihkan Data Demo
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const blob = new Blob([JSON.stringify(dataset, null, 2)], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `SIMAHAD_Backup_${new Date().toISOString().slice(0, 10)}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  pushToast('success', 'Cadangan JSON administratif berhasil diunduh.');
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#1E293B] border border-slate-200 rounded-lg hover:bg-slate-50"
-              >
-                <Download className="w-3.5 h-3.5" /> Unduh Backup JSON
-              </button>
+          {/* Card 1B: Sinkronisasi Cloud Firebase Firestore */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-sky-50 text-[#005F99] flex items-center justify-center shrink-0">
+                  <Cloud className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-sm font-bold text-[#093F69]">
+                    Sinkronisasi Cloud Firebase Firestore
+                  </h2>
+                  <p className="text-[#64748B] leading-relaxed">
+                    Salin profil lembaga, logo/banner, data asrama, data mahasantri, jadwal kegiatan, dan pengumuman ke database Cloud Firestore agar tetap aman saat pembaruan server atau publikasi ulang.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-[#64748B]">
+                    <span>
+                      Koneksi Cloud:{' '}
+                      <strong className={cloudStatus?.connection === 'connected' ? 'text-[#1A9343]' : 'text-[#D97706]'}>
+                        {cloudStatus ? (cloudStatus.connection === 'connected' ? 'Terhubung' : 'Offline') : 'Memeriksa...'}
+                      </strong>
+                    </span>
+                    <span>
+                      Sesi Google Cloud:{' '}
+                      <strong className={cloudStatus?.firebaseSignedIn ? 'text-[#1A9343]' : 'text-[#64748B]'}>
+                        {cloudStatus?.firebaseSignedIn
+                          ? cloudStatus.firebaseEmail
+                          : 'Belum masuk via Google (Gunakan tombol Masuk dengan Google untuk sinkronisasi)'}
+                      </strong>
+                    </span>
+                    {cloudStatus?.lastCloudUpdatedAt && (
+                      <span className="tabular-nums">
+                        Terakhir tersimpan di Cloud: <strong>{formatDateTimeWita(cloudStatus.lastCloudUpdatedAt)}</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  disabled={cloudSyncing || submitting}
+                  onClick={() => void handleSyncToFirebaseCloud()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  {cloudSyncing ? 'Menyinkronkan...' : 'Sinkronkan ke Firebase Cloud'}
+                </button>
+              )}
             </div>
-          ) : (
-            <p className="text-[#64748B]">Hanya Super Admin yang memiliki akses ke operasi seed, reset, dan backup sistem.</p>
-          )}
+            {lastCloudSync && (
+              <p className="text-[11px] text-[#1A9343] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                Sinkronisasi berhasil ({formatDateTimeWita(lastCloudSync.syncedAt)}): Profil &amp; Media Lembaga, {lastCloudSync.syncedDormitories} gedung asrama, {lastCloudSync.syncedStudents} mahasantri, {lastCloudSync.syncedActivities} kegiatan, dan {lastCloudSync.syncedAnnouncements} pengumuman tersimpan di Firestore.
+              </p>
+            )}
+          </div>
+
+          {/* Card 2: Operasi Data Demonstrasi (Terkunci jika Proteksi Aktif) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <Database className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-[#1E293B]">Dataset Demonstrasi Sintetis (Development)</h2>
+                <p className="text-[#64748B] leading-relaxed">
+                  Operasi seed dan reset data demo otomatis dikunci saat <strong>Kunci Proteksi</strong> aktif agar data pembinaan nyata, akun pengurus terdaftar, serta logo dan foto website tidak pernah terhapus secara tidak sengaja.
+                </p>
+              </div>
+            </div>
+
+            {isSuperAdmin ? (
+              <div className="flex flex-wrap gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={submitting || protectionLocked}
+                  onClick={() => void handleSeedDemo()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Seed Ulang Data Demonstrasi
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || protectionLocked}
+                  onClick={() => setResetConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Bersihkan Data Demo
+                </button>
+              </div>
+            ) : (
+              <p className="text-[#64748B]">Hanya Super Admin yang memiliki akses ke operasi proteksi, seed, reset, dan backup sistem.</p>
+            )}
+          </div>
         </div>
       )}
 
-      <Modal open={newUserOpen} title="Tambah Akun Pengelola Baru" onClose={() => setNewUserOpen(false)}>
-        <form onSubmit={handleCreateUser} className="space-y-4 text-xs">
+      <Modal
+        open={staffModalOpen}
+        title={editingUserId ? 'Edit Akun Pengelola' : 'Tambah Akun Pengelola Baru'}
+        onClose={() => {
+          setStaffModalOpen(false);
+          setEditingUserId(null);
+        }}
+      >
+        <form onSubmit={handleSaveStaffAccount} className="space-y-4 text-xs">
+          {/* 1. Nama Lengkap */}
           <div>
-            <label className="block font-medium mb-1">Nama Lengkap</label>
+            <label htmlFor="staff-fullname" className="block font-semibold text-[#1E293B] mb-1">
+              Nama Lengkap <span className="text-[#DC2626]">*</span>
+            </label>
             <input
+              id="staff-fullname"
               type="text"
               required
-              value={newUserForm.fullName}
-              onChange={(e) => setNewUserForm({ ...newUserForm, fullName: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              minLength={2}
+              value={staffForm.fullName}
+              onChange={(e) => setStaffForm({ ...staffForm, fullName: e.target.value })}
+              placeholder="Contoh: Dr. H. Ahmad Syahrir, M.Ag"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
             />
           </div>
+
+          {/* 2. Jabatan (Menggantikan Role Sistem & Label Jabatan) */}
           <div>
-            <label className="block font-medium mb-1">Email Institusi</label>
+            <label htmlFor="staff-category" className="block font-semibold text-[#1E293B] mb-1">
+              Jabatan <span className="text-[#DC2626]">*</span>
+            </label>
+            <select
+              id="staff-category"
+              value={staffForm.staffCategory}
+              onChange={(e) => handleSelectStaffCategory(e.target.value as StaffCategory)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-medium focus:outline-none focus:border-[#005F99]"
+            >
+              {STAFF_PRESETS.filter((p) => p.category !== 'SUPER_ADMIN').map((p) => (
+                <option key={p.category} value={p.category}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-[#005F99] bg-sky-50 border border-sky-200/80 rounded-lg px-3 py-2">
+              {activePreset.loginHint}
+            </p>
+          </div>
+
+          {/* 3. Status Kepegawaian (ASN vs Non-ASN untuk Pengasuh & Musyrif/Musyrifah) */}
+          {!activePreset.requiresNip && (
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-[#1E293B]">Status Kepegawaian</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStaffForm((prev) => ({
+                      ...prev,
+                      employmentStatus: 'ASN',
+                    }))
+                  }
+                  className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                    staffForm.employmentStatus === 'ASN'
+                      ? 'bg-[#005F99] text-white border-[#005F99]'
+                      : 'bg-white text-[#64748B] border-slate-300 hover:border-[#005F99]'
+                  }`}
+                >
+                  ASN (Login NIP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStaffForm((prev) => ({
+                      ...prev,
+                      employmentStatus: 'NON_ASN',
+                    }))
+                  }
+                  className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                    staffForm.employmentStatus === 'NON_ASN'
+                      ? 'bg-[#005F99] text-white border-[#005F99]'
+                      : 'bg-white text-[#64748B] border-slate-300 hover:border-[#005F99]'
+                  }`}
+                >
+                  Non-ASN (NIK / NIM / ID)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 4. Kolom Tunggal NIP / NIM / NIK */}
+          <div>
+            <label htmlFor="staff-login-id" className="block font-semibold text-[#1E293B] mb-1">
+              NIP / NIM / NIK{' '}
+              {(activePreset.requiresNip || staffForm.staffCategory === 'PENGASUH') && (
+                <span className="text-[#DC2626]">*</span>
+              )}
+            </label>
             <input
-              type="email"
-              required
-              value={newUserForm.email}
-              onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              id="staff-login-id"
+              type="text"
+              required={activePreset.requiresNip || staffForm.staffCategory === 'PENGASUH'}
+              value={staffForm.loginId}
+              onChange={(e) => setStaffForm({ ...staffForm, loginId: e.target.value })}
+              placeholder={
+                activePreset.requiresNip || staffForm.employmentStatus === 'ASN'
+                  ? 'Masukkan NIP ASN (18 digit angka)'
+                  : 'Masukkan NIK, NIM, atau Nomor Identitas lain'
+              }
+              className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+
+          {/* 5. Jenis Kelamin & No. HP */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">Role Sistem</label>
+              <label htmlFor="staff-gender" className="block font-medium text-[#1E293B] mb-1">
+                Jenis Kelamin
+              </label>
               <select
-                value={newUserForm.role}
-                onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value as SystemRole })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                id="staff-gender"
+                disabled={isGenderLocked}
+                value={staffForm.gender}
+                onChange={(e) => setStaffForm({ ...staffForm, gender: e.target.value as GenderType })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
               >
-                {isSuperAdmin && <option value="SUPER_ADMIN">SUPER_ADMIN</option>}
-                <option value="ADMIN_OPERATOR">ADMIN_OPERATOR</option>
-                <option value="PIMPINAN">PIMPINAN</option>
-                <option value="PENGASUH">PENGASUH</option>
-                <option value="MUDABBIR">MUDABBIR</option>
+                <option value="PUTRA">Laki-laki (Putra)</option>
+                <option value="PUTRI">Perempuan (Putri)</option>
               </select>
             </div>
             <div>
-              <label className="block font-medium mb-1">Label Jabatan</label>
+              <label htmlFor="staff-phone" className="block font-medium text-[#1E293B] mb-1">
+                No. HP / WhatsApp
+              </label>
               <input
+                id="staff-phone"
                 type="text"
-                required
-                value={newUserForm.roleLabel}
-                onChange={(e) => setNewUserForm({ ...newUserForm, roleLabel: e.target.value })}
-                placeholder="Misal: Musyrifah / Mudabbirah"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                value={staffForm.phone}
+                onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                placeholder="Contoh: 085241009988"
+                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setNewUserOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">Batal</button>
-            <button type="submit" disabled={submitting} className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">Buat Akun</button>
+
+          <div>
+            <label htmlFor="staff-email" className="block font-medium text-[#1E293B] mb-1">
+              Email (Opsional — untuk login Google / notifikasi)
+            </label>
+            <input
+              id="staff-email"
+              type="email"
+              value={staffForm.email}
+              onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+              placeholder="nama@uinkendari.ac.id (boleh dikosongkan)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          {/* 5. Wilayah Penugasan (Untuk Pengasuh, Musyrif/ah, Mudabbir/ah) */}
+          {showDormScope && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="staff-dorm" className="block font-medium text-[#1E293B] mb-1">
+                  Wilayah Asrama
+                </label>
+                <select
+                  id="staff-dorm"
+                  value={staffForm.scopeDormitoryId}
+                  onChange={(e) =>
+                    setStaffForm({ ...staffForm, scopeDormitoryId: e.target.value, scopeFloorId: '' })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">Seluruh Ma’had (Putra &amp; Putri)</option>
+                  {dataset.dormitories.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {showFloorScope && (
+                <div>
+                  <label htmlFor="staff-floor" className="block font-medium text-[#1E293B] mb-1">
+                    Lantai Penugasan
+                  </label>
+                  <select
+                    id="staff-floor"
+                    value={staffForm.scopeFloorId}
+                    onChange={(e) => setStaffForm({ ...staffForm, scopeFloorId: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">Pilih Lantai...</option>
+                    {availableFloorsForScope.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. Kata Sandi */}
+          <div className="pt-2 border-t border-slate-200 space-y-3">
+            <div className="flex items-center gap-1.5 text-[#093F69] font-semibold">
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>
+                {editingUserId
+                  ? 'Ubah Kata Sandi (Opsional — kosongkan jika tidak berubah)'
+                  : 'Kata Sandi Login Akun (Min. 8 Karakter)'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="staff-password" className="block font-medium text-[#1E293B] mb-1">
+                  Kata Sandi {!editingUserId && <span className="text-[#DC2626]">*</span>}
+                </label>
+                <input
+                  id="staff-password"
+                  type="password"
+                  required={!editingUserId}
+                  minLength={editingUserId ? undefined : 8}
+                  value={staffForm.password}
+                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                  placeholder={editingUserId ? 'Isi jika ingin mengganti sandi' : 'Minimal 8 karakter'}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="staff-password-confirm" className="block font-medium text-[#1E293B] mb-1">
+                  Konfirmasi Kata Sandi {!editingUserId && <span className="text-[#DC2626]">*</span>}
+                </label>
+                <input
+                  id="staff-password-confirm"
+                  type="password"
+                  required={!editingUserId || staffForm.password.length > 0}
+                  minLength={!editingUserId || staffForm.password.length > 0 ? 8 : undefined}
+                  value={staffForm.confirmPassword}
+                  onChange={(e) => setStaffForm({ ...staffForm, confirmPassword: e.target.value })}
+                  placeholder="Ulangi kata sandi"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStaffModalOpen(false);
+                setEditingUserId(null);
+              }}
+              className="px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+            >
+              {submitting ? 'Menyimpan...' : editingUserId ? 'Simpan Perubahan' : 'Buat Akun Pengurus'}
+            </button>
           </div>
         </form>
       </Modal>

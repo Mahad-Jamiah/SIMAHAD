@@ -23,6 +23,36 @@ import {
   buildOfficialRooms,
   createMudabbirahLantai4User,
 } from './mahadDormitoryCatalog';
+import {
+  inferNonAsnIdentityType,
+  matchesLoginIdentifier,
+  validatePengurusAccountInput,
+} from './staffRoles';
+import {
+  buildSafeResetDataset,
+  enforceCoreProtectionInvariants,
+  isDataProtectionLocked,
+  isProtectedPrimarySuperAdmin,
+} from './dataProtection';
+import { createEmptyDataset } from '../../server/demoSeed';
+import {
+  buildAccountApprovalWaUrl,
+  buildFirestoreActivityPayload,
+  buildFirestoreAnnouncementPayload,
+  buildFirestoreDormitoryPayload,
+  buildFirestoreInstitutionPayload,
+  buildFirestoreStudentPayload,
+  buildPasswordResetWaUrl,
+  buildStudentCardQrPayload,
+  extractDistinctEvaluationPeriods,
+  filterEvaluationRecords,
+  getStudentCrossSemesterHistory,
+  isSafeAttachmentPreviewUrl,
+  MAX_ATTACHMENT_DATA_URL_LENGTH,
+  normalizeIndonesianPhoneForWa,
+  sanitizeAttachmentFileName,
+  validatePermissionAttachment,
+} from './featureHelpers';
 import type {
   AttendanceSession,
   Dormitory,
@@ -499,4 +529,337 @@ test('Official Ma’had Putra (3 lantai, 43 kamar) and Ma’had Putri (4 lantai,
   assert.equal(canUserAccessStudent(mudabbirahL4, placedL4Student), true);
   assert.equal(canUserAccessStudent(mudabbirahL4, sampleStudentFloor1), false);
 });
+
+test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN, alternative ID for Pengasuh Non-ASN, and flexible ID for Musyrif/Musyrifah', () => {
+  // 1. Mudir: MUST have valid NIP (ASN)
+  const mudirNoNip = validatePengurusAccountInput(
+    { staffCategory: 'MUDIR', fullName: 'Dr. H. Mudir', email: 'mudir@uinkendari.ac.id', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(mudirNoNip.valid, false);
+
+  const mudirValid = validatePengurusAccountInput(
+    { staffCategory: 'MUDIR', fullName: 'Dr. H. Mudir', nip: '19760512 200501 1 004', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(mudirValid.valid, true);
+  assert.equal(mudirValid.resolved?.role, 'PIMPINAN');
+  assert.equal(mudirValid.resolved?.employmentStatus, 'ASN');
+  assert.equal(mudirValid.resolved?.nip, '197605122005011004');
+  assert.equal(mudirValid.resolved?.email, 'nip.197605122005011004@pengurus.simahad.internal');
+
+  // 2. Sekretaris: MUST have valid NIP (ASN)
+  const sekNoNip = validatePengurusAccountInput(
+    { staffCategory: 'SEKRETARIS', fullName: 'Hj. Sekretaris', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(sekNoNip.valid, false);
+
+  const sekValid = validatePengurusAccountInput(
+    { staffCategory: 'SEKRETARIS', fullName: 'Hj. Sekretaris', nip: '197809142006042002', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(sekValid.valid, true);
+  assert.equal(sekValid.resolved?.role, 'PIMPINAN');
+  assert.equal(sekValid.resolved?.employmentStatus, 'ASN');
+
+  // 3a. Pengasuh ASN: MUST have NIP
+  const pengasuhAsnNoNip = validatePengurusAccountInput(
+    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', identityNumber: '7471054806920001', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(pengasuhAsnNoNip.valid, false);
+
+  const pengasuhAsnValid = validatePengurusAccountInput(
+    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', nip: '198403102011011008', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(pengasuhAsnValid.valid, true);
+  assert.equal(pengasuhAsnValid.resolved?.identityType, 'NIP');
+
+  // 3b. Pengasuh Non-ASN: allows NIK / NIDN / ID Pengurus without NIP
+  const pengasuhNonAsnValid = validatePengurusAccountInput(
+    {
+      staffCategory: 'PENGASUH',
+      employmentStatus: 'NON_ASN',
+      fullName: 'Ustzh. Pengasuh Non-ASN',
+      identityType: 'NIK',
+      identityNumber: '7471054806920001',
+      password: 'Password123!',
+    },
+    { requirePassword: true }
+  );
+  assert.equal(pengasuhNonAsnValid.valid, true);
+  assert.equal(pengasuhNonAsnValid.resolved?.employmentStatus, 'NON_ASN');
+  assert.equal(pengasuhNonAsnValid.resolved?.identityType, 'NIK');
+  assert.equal(pengasuhNonAsnValid.resolved?.identityNumber, '7471054806920001');
+
+  // 4 & 5. Musyrif (Putra) and Musyrifah (Putri)
+  const musyrifValid = validatePengurusAccountInput(
+    { staffCategory: 'MUSYRIF', employmentStatus: 'NON_ASN', fullName: 'Ust. Musyrif', identityType: 'ID_PENGURUS', identityNumber: 'MSF-202501', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(musyrifValid.valid, true);
+  assert.equal(musyrifValid.resolved?.gender, 'PUTRA');
+  assert.equal(musyrifValid.resolved?.scopeDormitoryId, 'dorm_putra');
+
+  const musyrifahValid = validatePengurusAccountInput(
+    { staffCategory: 'MUSYRIFAH', employmentStatus: 'NON_ASN', fullName: 'Ustzh. Musyrifah', identityType: 'ID_PENGURUS', identityNumber: 'MSFH-202501', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(musyrifahValid.valid, true);
+  assert.equal(musyrifahValid.resolved?.gender, 'PUTRI');
+  assert.equal(musyrifahValid.resolved?.scopeDormitoryId, 'dorm_putri');
+
+  // Login identifier matching (NIP with spaces, Non-ASN ID with hyphens, Email)
+  const mudirUser = {
+    email: mudirValid.resolved!.email,
+    nip: mudirValid.resolved!.nip,
+  };
+  assert.equal(matchesLoginIdentifier(mudirUser, '197605122005011004'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '19760512 200501 1 004'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '19760512-200501-1-004'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '999999999999999999'), false);
+
+  const nonAsnUser = {
+    email: pengasuhNonAsnValid.resolved!.email,
+    identityNumber: pengasuhNonAsnValid.resolved!.identityNumber,
+  };
+  assert.equal(matchesLoginIdentifier(nonAsnUser, '7471054806920001'), true);
+  assert.equal(matchesLoginIdentifier(nonAsnUser, '7471-0548-0692-0001'), true);
+  assert.equal(inferNonAsnIdentityType('7471054806920001'), 'NIK');
+  assert.equal(inferNonAsnIdentityType('20250101001'), 'NIM');
+  assert.equal(inferNonAsnIdentityType('MSF-202501'), 'ID_PENGURUS');
+});
+
+test('Data protection lock protects Primary Super Admin, registered Pengurus accounts, and uploaded logos/images', () => {
+  const empty = createEmptyDataset();
+  assert.equal(isDataProtectionLocked(empty), true);
+
+  // Add a real registered Mudir account + custom institution logo/banner/dorm photo
+  const realMudir: UserAccount = {
+    id: 'usr_a1b2c3d4e5f6',
+    uid: 'usr_a1b2c3d4e5f6',
+    email: 'nip.197605122005011004@pengurus.simahad.internal',
+    nip: '197605122005011004',
+    fullName: 'Dr. H. Mudir Asli',
+    gender: 'PUTRA',
+    phone: '085241000101',
+    role: 'PIMPINAN',
+    roleLabel: 'Mudir',
+    staffCategory: 'MUDIR',
+    employmentStatus: 'ASN',
+    status: 'ACTIVE',
+    createdAt: '',
+    updatedAt: '',
+  };
+  const liveDataset = {
+    ...empty,
+    institution: {
+      ...empty.institution,
+      appName: 'SIMA’HAD Resmi',
+      logoDataUrl: 'data:image/png;base64,CUSTOM_LOGO',
+      heroBannerDataUrl: 'data:image/jpeg;base64,CUSTOM_BANNER',
+    },
+    dormitories: empty.dormitories.map((d) =>
+      d.id === 'dorm_putra' ? { ...d, imageUrl: 'data:image/jpeg;base64,CUSTOM_DORM_PUTRA' } : d
+    ),
+    users: [...empty.users, realMudir],
+  };
+
+  // Safe reset MUST preserve Primary Super Admin, realMudir, institution settings, logos, and custom dorm image
+  const afterReset = buildSafeResetDataset(liveDataset, createEmptyDataset());
+  assert.equal(afterReset.users.some((u) => isProtectedPrimarySuperAdmin(u)), true);
+  assert.equal(afterReset.users.some((u) => u.id === realMudir.id && u.nip === '197605122005011004'), true);
+  assert.equal(afterReset.institution.appName, 'SIMA’HAD Resmi');
+  assert.equal(afterReset.institution.logoDataUrl, 'data:image/png;base64,CUSTOM_LOGO');
+  assert.equal(afterReset.institution.heroBannerDataUrl, 'data:image/jpeg;base64,CUSTOM_BANNER');
+  assert.equal(
+    afterReset.dormitories.find((d) => d.id === 'dorm_putra')?.imageUrl,
+    'data:image/jpeg;base64,CUSTOM_DORM_PUTRA'
+  );
+
+  // Core invariants restore Primary Super Admin role/status/email if tampered
+  afterReset.users[0].role = 'MAHASANTRI';
+  afterReset.users[0].status = 'INACTIVE';
+  enforceCoreProtectionInvariants(afterReset, 'susenlatu971@gmail.com');
+  assert.equal(afterReset.users[0].role, 'SUPER_ADMIN');
+  assert.equal(afterReset.users[0].status, 'ACTIVE');
+  assert.equal(afterReset.users[0].email, 'susenlatu971@gmail.com');
+});
+
+test('WhatsApp phone normalization and account/password-reset URLs handle Indonesian formats safely', () => {
+  assert.equal(normalizeIndonesianPhoneForWa('0852-4100-0101'), '6285241000101');
+  assert.equal(normalizeIndonesianPhoneForWa('+62 812 3456 7890'), '6281234567890');
+  assert.equal(normalizeIndonesianPhoneForWa('81345678901'), '6281345678901');
+  assert.equal(normalizeIndonesianPhoneForWa('12345'), null);
+  assert.equal(normalizeIndonesianPhoneForWa(''), null);
+
+  const approval = buildAccountApprovalWaUrl({
+    fullName: 'Ahmad Fauzan',
+    phone: '085241000101',
+    identifier: '20250101001',
+    roleLabel: 'Mahasantri',
+    portalUrl: 'https://simahad.test',
+  });
+  assert.ok(approval.url?.startsWith('https://wa.me/6285241000101?text='));
+  assert.ok(approval.message.includes('Ahmad Fauzan'));
+  assert.ok(approval.message.includes('20250101001'));
+
+  const reset = buildPasswordResetWaUrl({
+    fullName: 'Siti Aisyah',
+    phone: '+628123456789',
+    ticketCode: 'RST-001',
+    identifier: '20250101002',
+    temporaryPassword: 'TempPass!2026',
+  });
+  assert.ok(reset.url?.startsWith('https://wa.me/628123456789?text='));
+  assert.ok(reset.message.includes('RST-001'));
+  assert.ok(reset.message.includes('TempPass!2026'));
+
+  const noPhone = buildAccountApprovalWaUrl({
+    fullName: 'Tanpa WA',
+    phone: 'abc',
+    identifier: 'user@test',
+    roleLabel: 'Pengasuh',
+  });
+  assert.equal(noPhone.url, null);
+});
+
+test('Permission attachment validation allows PNG/JPEG/WEBP/PDF within limit and rejects SVG/HTML/oversized payloads', () => {
+  const validPng = validatePermissionAttachment(
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+    '../surat dokter (final).png'
+  );
+  assert.equal(validPng.ok, true);
+  if (validPng.ok) {
+    assert.equal(validPng.mimeType, 'image/png');
+    assert.equal(validPng.fileName.includes('/'), false);
+  }
+
+  const validPdf = validatePermissionAttachment(
+    'data:application/pdf;base64,JVBERi0xLjQ=',
+    'undangan-kampus.pdf'
+  );
+  assert.equal(validPdf.ok, true);
+  assert.equal(isSafeAttachmentPreviewUrl('data:application/pdf;base64,JVBERi0xLjQ='), true);
+
+  // Reject XSS vectors (SVG, HTML, JavaScript)
+  assert.equal(validatePermissionAttachment('data:image/svg+xml;base64,PHN2Zz4=', 'x.svg').ok, false);
+  assert.equal(validatePermissionAttachment('data:text/html;base64,PHNjcmlwdD4=', 'x.html').ok, false);
+  assert.equal(validatePermissionAttachment('javascript:alert(1)', 'x.js').ok, false);
+  assert.equal(isSafeAttachmentPreviewUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+
+  // Reject oversized data URL
+  const huge = `data:image/png;base64,${'A'.repeat(MAX_ATTACHMENT_DATA_URL_LENGTH)}`;
+  assert.equal(validatePermissionAttachment(huge, 'big.png').ok, false);
+  assert.equal(sanitizeAttachmentFileName('../../evil<script>.png').includes('/'), false);
+});
+
+test('Firestore payload mappers conform to blueprint schemas and Student QR payload avoids sensitive PII', () => {
+  const empty = createEmptyDataset();
+  const instPayload = buildFirestoreInstitutionPayload(empty.institution);
+  assert.ok(typeof instPayload.appName === 'string' && instPayload.appName.length <= 60);
+
+  const stuPayload = buildFirestoreStudentPayload(sampleStudentFloor1);
+  assert.equal(stuPayload.nim, '20250101001');
+  assert.equal(stuPayload.gender, 'PUTRA');
+
+  const dormPayload = buildFirestoreDormitoryPayload(empty.dormitories[0]);
+  assert.equal(dormPayload.category, 'PUTRA');
+
+  const actPayload = buildFirestoreActivityPayload({
+    id: 'act_1',
+    title: 'Kajian Subuh',
+    categoryId: 'cat_1',
+    description: '',
+    date: '2026-12-04',
+    startTime: '05:00',
+    endTime: '06:00',
+    location: 'Masjid Ma’had',
+    picName: 'Ust. Pembina',
+    targetScope: 'SEMUA',
+    mandatory: true,
+    recurrence: 'HARIAN',
+    attendanceMethod: 'QR_DINAMIS',
+    status: 'TERJADWAL',
+    createdAt: '',
+  });
+  assert.equal(actPayload.status, 'TERJADWAL');
+
+  const annPayload = buildFirestoreAnnouncementPayload(
+    {
+      id: 'ann_1',
+      title: 'Pengumuman Resmi',
+      content: 'Jadwal pembinaan pekan ini.',
+      category: 'UMUM',
+      targetAudience: 'PUBLIK',
+      isPublic: true,
+      createdBy: 'usr_1',
+      createdByName: 'Admin',
+      createdAt: '',
+    },
+    'uid_super_admin'
+  );
+  assert.equal(annPayload.createdBy, 'uid_super_admin');
+
+  const cardQr = buildStudentCardQrPayload(sampleStudentFloor1);
+  assert.equal(cardQr, 'SIMAHAD-CARD|v1|20250101001|stu_001|PUTRA');
+  assert.equal(cardQr.includes(sampleStudentFloor1.phone), false);
+  assert.equal(cardQr.includes(sampleStudentFloor1.email), false);
+});
+
+test('Cross-semester evaluation archive helpers extract periods, filter records, and sort student history', () => {
+  const records = [
+    {
+      id: 'ev_1',
+      studentId: 'stu_001',
+      studentName: 'Ahmad Fauzan',
+      nim: '20250101001',
+      dormitoryName: 'Ma’had Putra',
+      periodName: '2025/2026 Ganjil',
+      status: 'ARSIP' as const,
+      updatedAt: '2026-01-15T10:00:00.000Z',
+    },
+    {
+      id: 'ev_2',
+      studentId: 'stu_001',
+      studentName: 'Ahmad Fauzan',
+      nim: '20250101001',
+      dormitoryName: 'Ma’had Putra',
+      periodName: '2025/2026 Genap',
+      status: 'DIPUBLIKASIKAN' as const,
+      updatedAt: '2026-06-20T10:00:00.000Z',
+    },
+    {
+      id: 'ev_3',
+      studentId: 'stu_002',
+      studentName: 'Siti Aisyah',
+      nim: '20250101002',
+      dormitoryName: 'Ma’had Putri',
+      periodName: '2025/2026 Genap',
+      status: 'DRAFT' as const,
+      updatedAt: '2026-06-18T10:00:00.000Z',
+    },
+  ];
+
+  const periods = extractDistinctEvaluationPeriods(records, '2026/2027 Ganjil');
+  assert.deepEqual(periods, ['2026/2027 Ganjil', '2025/2026 Ganjil', '2025/2026 Genap']);
+
+  const filtered = filterEvaluationRecords(records, {
+    period: '2025/2026 Genap',
+    status: 'DIPUBLIKASIKAN',
+    query: 'ahmad',
+  });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].id, 'ev_2');
+
+  const history = getStudentCrossSemesterHistory(records, 'stu_001');
+  assert.equal(history.length, 2);
+  assert.equal(history[0].id, 'ev_2');
+  assert.equal(history[1].id, 'ev_1');
+});
+
+
+
 

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, KeyRound, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, KeyRound, MessageCircle, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
+import { buildAccountApprovalWaUrl, buildPasswordResetWaUrl } from '../lib/featureHelpers';
 
 type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
 
@@ -15,9 +16,18 @@ export default function AccountVerificationPage() {
     id: string;
     ticketCode: string;
     targetName: string;
+    identifier: string;
+    contactPhone?: string;
   } | null>(null);
   const [tempPassword, setTempPassword] = useState('');
   const [resetNote, setResetNote] = useState('');
+  const [waDispatch, setWaDispatch] = useState<{
+    title: string;
+    recipientName: string;
+    phone?: string;
+    waUrl: string | null;
+    message: string;
+  } | null>(null);
 
   const registrations = dataset?.registrationRequests ?? [];
   const passwordResets = dataset?.passwordResetRequests ?? [];
@@ -52,6 +62,7 @@ export default function AccountVerificationPage() {
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   async function handleResolveRegistration(id: string, approve: boolean) {
+    const reg = registrations.find((r) => r.id === id);
     setSubmitting(true);
     try {
       await apiFetch(`/api/admin/registrations/${id}/resolve`, {
@@ -59,6 +70,23 @@ export default function AccountVerificationPage() {
         body: JSON.stringify({ approve }),
       });
       await refreshState();
+      if (approve && reg) {
+        const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
+        const wa = buildAccountApprovalWaUrl({
+          fullName: reg.fullName,
+          phone: reg.phone,
+          identifier: reg.nim || reg.nip || reg.email,
+          roleLabel: reg.requestedRole,
+          portalUrl,
+        });
+        setWaDispatch({
+          title: `Akun ${reg.fullName} Disetujui`,
+          recipientName: reg.fullName,
+          phone: reg.phone,
+          waUrl: wa.url,
+          message: wa.message,
+        });
+      }
       pushToast(
         approve ? 'success' : 'info',
         approve
@@ -79,25 +107,51 @@ export default function AccountVerificationPage() {
       pushToast('error', 'Kata sandi sementara minimal 8 karakter.');
       return;
     }
+    const target = resetPwdModal;
+    const chosenPassword = tempPassword;
     setSubmitting(true);
     try {
-      await apiFetch(`/api/admin/password-resets/${resetPwdModal.id}/resolve`, {
+      await apiFetch(`/api/admin/password-resets/${target.id}/resolve`, {
         method: 'POST',
         body: JSON.stringify({
           approve: true,
-          temporaryPassword: tempPassword,
+          temporaryPassword: chosenPassword,
           resolutionNote: resetNote || undefined,
         }),
       });
       await refreshState();
+      const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
+      const wa = buildPasswordResetWaUrl({
+        fullName: target.targetName,
+        phone: target.contactPhone,
+        ticketCode: target.ticketCode,
+        identifier: target.identifier,
+        temporaryPassword: chosenPassword,
+        portalUrl,
+      });
+      setWaDispatch({
+        title: `Sandi Sementara Siap Dikirim (${target.ticketCode})`,
+        recipientName: target.targetName,
+        phone: target.contactPhone,
+        waUrl: wa.url,
+        message: wa.message,
+      });
       setResetPwdModal(null);
       setTempPassword('');
       setResetNote('');
-      pushToast('success', 'Kata sandi baru berhasil ditetapkan (hash scrypt) dan tiket diselesaikan.');
+      pushToast('success', 'Kata sandi baru berhasil ditetapkan (hash scrypt). Anda dapat langsung mengirimnya via WhatsApp.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memproses reset kata sandi.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function handleCopyWaMessage(message: string) {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(message).then(() => {
+        pushToast('success', 'Pesan konfirmasi berhasil disalin ke clipboard.');
+      });
     }
   }
 
@@ -169,6 +223,50 @@ export default function AccountVerificationPage() {
           <p className="text-[11px] text-[#64748B]">Tercatat otomatis pada Audit Log</p>
         </div>
       </div>
+
+      {/* WhatsApp Instant Dispatch Banner after Approval or Password Reset */}
+      {waDispatch && (
+        <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
+              <MessageCircle className="w-4 h-4 text-[#16A34A]" />
+              {waDispatch.title}
+            </p>
+            <p className="text-xs text-[#1E293B]">
+              Kirim informasi aktivasi/sandi sementara langsung kepada <strong>{waDispatch.recipientName}</strong>
+              {waDispatch.phone ? ` (${waDispatch.phone})` : ' (nomor HP belum tercatat — gunakan Salin Pesan)'}.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {waDispatch.waUrl && (
+              <a
+                href={waDispatch.waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-emerald-700 whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Kirim Info via WhatsApp
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => handleCopyWaMessage(waDispatch.message)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1E293B] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Salin Pesan
+            </button>
+            <button
+              type="button"
+              onClick={() => setWaDispatch(null)}
+              className="px-2.5 py-2 text-xs text-[#64748B] hover:text-[#1E293B]"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Pending Account Registrations */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -256,7 +354,30 @@ export default function AccountVerificationPage() {
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-[#64748B]">{reg.reviewedBy || '-'}</span>
+                          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                            {reg.status === 'DISETUJUI' && (() => {
+                              const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
+                              const wa = buildAccountApprovalWaUrl({
+                                fullName: reg.fullName,
+                                phone: reg.phone,
+                                identifier: reg.nim || reg.nip || reg.email,
+                                roleLabel: reg.requestedRole,
+                                portalUrl,
+                              });
+                              return wa.url ? (
+                                <a
+                                  href={wa.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#16A34A] border border-emerald-200 rounded-md hover:bg-emerald-50"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  Kirim WA
+                                </a>
+                              ) : null;
+                            })()}
+                            <span className="text-[11px] text-[#64748B]">{reg.reviewedBy || '-'}</span>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -340,6 +461,8 @@ export default function AccountVerificationPage() {
                                   id: rst.id,
                                   ticketCode: rst.ticketCode,
                                   targetName: rst.matchedUserName || rst.identifier,
+                                  identifier: rst.identifier,
+                                  contactPhone: rst.contactPhone,
                                 });
                               }}
                               className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#005F99] rounded-md hover:bg-[#0075BA] whitespace-nowrap"

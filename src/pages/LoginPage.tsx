@@ -347,19 +347,25 @@ export default function LoginPage() {
             <p className="text-xs font-semibold text-[#EDC72A]">Autentikasi Terpadu (Deteksi Peran Otomatis)</p>
             <h2 className="text-2xl font-bold leading-snug">Satu Pintu Masuk untuk Seluruh Civitas Ma’had</h2>
             <p className="text-sm text-sky-100/90 leading-relaxed">
-              Cukup masukkan NIM atau Email terdaftar Anda. Sistem akan mengenali peran secara otomatis dari database dan langsung mengarahkan ke dashboard yang sesuai.
+              Masukkan NIP, Nomor Identitas, NIM, atau Email terdaftar Anda. Sistem akan mengenali peran secara otomatis dari database dan langsung mengarahkan ke dashboard yang sesuai.
             </p>
             <div className="pt-2 space-y-2 text-xs text-sky-100/90">
               <p className="flex items-start gap-2">
-                <Users className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
+                <ShieldCheck className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">Mahasantri (Ma’had Putra &amp; Ma’had Putri):</strong> Gunakan NIM atau Email terdaftar.
+                  <strong className="text-white">Mudir, Sekretaris &amp; Pengasuh (ASN):</strong> Login menggunakan <strong>NIP</strong> terdaftar.
                 </span>
               </p>
               <p className="flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">Mudabbir/ah, Musyrif/ah, Pengasuh, Pimpinan &amp; Admin:</strong> Gunakan Email resmi atau akun Google terdaftar.
+                  <strong className="text-white">Pengasuh (Non-ASN), Musyrif, Musyrifah &amp; Mudabbir/ah:</strong> Gunakan <strong>NIP / Nomor Identitas lain</strong> (NIK, NIDN, ID Pengurus) atau Email terdaftar.
+                </span>
+              </p>
+              <p className="flex items-start gap-2">
+                <Users className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Mahasantri (Ma’had Putra &amp; Ma’had Putri):</strong> Gunakan <strong>NIM</strong> atau Email terdaftar.
                 </span>
               </p>
             </div>
@@ -430,7 +436,7 @@ export default function LoginPage() {
                     <p className="text-xs text-[#64748B] leading-relaxed">
                       {showBootstrapForm
                         ? 'Tetapkan kata sandi awal yang kuat (min. 8 karakter) untuk mengaktifkan login manual lokal.'
-                        : 'Masukkan NIM atau Email terdaftar Anda. Peran dan dashboard akan dideteksi otomatis.'}
+                        : 'Masukkan NIP, Nomor Identitas, NIM, atau Email terdaftar Anda. Peran dan dashboard akan dideteksi otomatis.'}
                     </p>
                   </div>
 
@@ -453,7 +459,7 @@ export default function LoginPage() {
                   <div className="relative flex items-center">
                     <div className="flex-1 border-t border-slate-200" />
                     <span className="px-3 text-xs text-[#64748B]">
-                      {showBootstrapForm ? 'inisialisasi sandi Super Admin' : 'atau NIM / Email'}
+                      {showBootstrapForm ? 'inisialisasi sandi Super Admin' : 'atau NIP / No. Identitas / NIM / Email'}
                     </span>
                     <div className="flex-1 border-t border-slate-200" />
                   </div>
@@ -537,7 +543,7 @@ export default function LoginPage() {
                     <form onSubmit={handleLogin} className="space-y-4">
                       <div>
                         <label htmlFor="login-identifier" className="block text-xs font-medium text-[#1E293B] mb-1">
-                          NIM atau Email Terdaftar
+                          NIP / Nomor Identitas / NIM / Email
                         </label>
                         <div className="relative">
                           <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -547,7 +553,7 @@ export default function LoginPage() {
                             required
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
-                            placeholder="contoh: 2025010001 atau email@uinkendari.ac.id"
+                            placeholder="Masukkan NIP, No. Identitas, NIM, atau Email"
                             className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#005F99]/20 focus:border-[#005F99]"
                           />
                         </div>
@@ -847,7 +853,7 @@ export default function LoginPage() {
                   <div className="space-y-1">
                     <h2 className="text-xl font-bold text-[#093F69]">Pemulihan Lupa Kata Sandi</h2>
                     <p className="text-xs text-[#64748B] leading-relaxed">
-                      Masukkan NIM atau Email akun SIMA’HAD Anda. Permohonan pemulihan akan diteruskan ke Administrator UPT. Ma’had untuk verifikasi identitas dan penerbitan sandi sementara.
+                      Masukkan NIP, Nomor Identitas, NIM, atau Email akun SIMA’HAD Anda. Permohonan pemulihan akan diteruskan ke Administrator UPT. Ma’had untuk verifikasi identitas dan penerbitan sandi sementara.
                     </p>
                   </div>
 
@@ -867,7 +873,7 @@ export default function LoginPage() {
                   <form onSubmit={handleForgotPassword} className="space-y-4 text-xs">
                     <div>
                       <label htmlFor="forgot-identifier" className="block font-medium text-[#1E293B] mb-1">
-                        NIM atau Email Terdaftar
+                        NIP / Nomor Identitas / NIM / Email Terdaftar
                       </label>
                       <div className="relative">
                         <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -878,7 +884,7 @@ export default function LoginPage() {
                           minLength={4}
                           value={forgotIdentifier}
                           onChange={(e) => setForgotIdentifier(e.target.value)}
-                          placeholder="contoh: 2025010001 atau email@uinkendari.ac.id"
+                          placeholder="Masukkan NIP, No. Identitas, NIM, atau Email"
                           className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
                         />
                       </div>

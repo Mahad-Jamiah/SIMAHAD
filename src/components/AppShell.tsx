@@ -283,7 +283,7 @@ export default function AppShell() {
           <div className="flex items-center gap-3 min-w-0">
             <InstitutionLogo logoDataUrl={inst?.logoDataUrl} size="sm" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-[#093F69] truncate">{inst?.appName || 'SIMA’HAD'} · UIN Kendari</p>
+              <p className="font-display text-sm font-bold text-[#093F69] truncate">{inst?.appName || 'SIMA’HAD'} · UIN Kendari</p>
               <p className="text-[11px] text-[#64748B] truncate">{currentTitle}</p>
             </div>
           </div>
@@ -319,7 +319,7 @@ export default function AppShell() {
           <InstitutionLogo logoDataUrl={inst?.logoDataUrl} size="sm" />
           {!collapsed && (
             <div className="min-w-0">
-              <p className="text-sm font-bold text-white truncate">{inst?.appName || 'SIMA’HAD'}</p>
+              <p className="font-display text-sm font-bold text-white truncate">{inst?.appName || 'SIMA’HAD'}</p>
               <p className="text-[11px] text-[#EDC72A] truncate">UIN Kendari</p>
             </div>
           )}

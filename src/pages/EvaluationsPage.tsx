@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Download, FileText, Lock, Printer, Save } from 'lucide-react';
+import { Archive, Download, FileText, Lock, Printer, Save, Search } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { canEditEvaluationRecord, formatDateWita } from '../lib/domainLogic';
+import {
+  extractDistinctEvaluationPeriods,
+  filterEvaluationRecords,
+  getStudentCrossSemesterHistory,
+} from '../lib/featureHelpers';
 import type { EvaluationRecord, EvaluationStatus } from '../types/simahad';
 
 export default function EvaluationsPage() {
@@ -15,11 +20,34 @@ export default function EvaluationsPage() {
   const [noteDraft, setNoteDraft] = useState('');
   const [recDraft, setRecDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [periodFilter, setPeriodFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const periodOptions = useMemo(
+    () =>
+      dataset
+        ? extractDistinctEvaluationPeriods(dataset.evaluationRecords, dataset.institution.activePeriod)
+        : [],
+    [dataset]
+  );
+
+  const filteredEvaluations = useMemo(() => {
+    if (!dataset) return [];
+    return filterEvaluationRecords(dataset.evaluationRecords, {
+      period: periodFilter,
+      status: statusFilter,
+      query: searchQuery,
+    });
+  }, [dataset, periodFilter, statusFilter, searchQuery]);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   const isStaffEvaluator = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
   const totalWeight = dataset.evaluationIndicators.filter((i) => i.active).reduce((a, b) => a + b.weight, 0);
+  const selectedStudentHistory = selectedEval
+    ? getStudentCrossSemesterHistory(dataset.evaluationRecords, selectedEval.studentId)
+    : [];
 
   function openEditModal(ev: EvaluationRecord) {
     const initial: Record<string, string> = {};
@@ -83,26 +111,26 @@ export default function EvaluationsPage() {
     const inst = dataset!.institution;
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     pdf.setFontSize(11);
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text(inst.parentInstitution.toUpperCase(), 105, 16, { align: 'center' });
     pdf.setFontSize(12);
     pdf.text(inst.unitName.toUpperCase(), 105, 22, { align: 'center' });
     pdf.setFontSize(8.5);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(`${inst.address} · Telp. ${inst.phone}`, 105, 27, { align: 'center' });
     pdf.line(15, 31, 195, 31);
 
     pdf.setFontSize(12);
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text('LAPORAN HASIL PEMBINAAN MAHASANTRI (LHPM)', 105, 40, { align: 'center' });
     pdf.setFontSize(9);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(`Periode Pembinaan: ${ev.periodName}`, 105, 45, { align: 'center' });
 
     autoTable(pdf, {
       startY: 52,
       theme: 'plain',
-      styles: { fontSize: 9, cellPadding: 1.5 },
+      styles: { font: 'times', fontSize: 9, cellPadding: 1.5 },
       body: [
         ['Nama Lengkap', `: ${ev.studentName}`, 'Asrama / Kamar', `: ${ev.dormitoryName} (${ev.roomNumber})`],
         ['NIM', `: ${ev.nim}`, 'Status Dokumen', `: ${ev.status}`],
@@ -128,18 +156,18 @@ export default function EvaluationsPage() {
         ['', 'NILAI AKHIR PEMBINAAN & PREDIKAT', '100%', ev.finalScore === null ? 'Belum Dinilai' : `${ev.finalScore} (${ev.predicate})`],
       ],
       headStyles: { fillColor: [0, 95, 153] },
-      styles: { fontSize: 9 },
+      styles: { font: 'times', fontSize: 9 },
     });
 
     const afterTableY = (pdf as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 155;
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text('Catatan Pembinaan:', 15, afterTableY + 10);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(pdf.splitTextToSize(ev.publicNote || '-', 180), 15, afterTableY + 15);
 
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text('Rekomendasi:', 15, afterTableY + 30);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(pdf.splitTextToSize(ev.recommendation || '-', 180), 15, afterTableY + 35);
 
     pdf.setFontSize(8);
@@ -154,9 +182,9 @@ export default function EvaluationsPage() {
     pdf.text(`Kendari, ${formatDateWita(ev.updatedAt)}`, 135, afterTableY + 62);
     pdf.text(inst.leaderTitle, 135, afterTableY + 67);
     pdf.text('(Ruang Pengesahan Resmi)', 135, afterTableY + 84);
-    pdf.setFont('helvetica', 'bold');
+    pdf.setFont('times', 'bold');
     pdf.text(inst.leaderName, 135, afterTableY + 91);
-    pdf.setFont('helvetica', 'normal');
+    pdf.setFont('times', 'normal');
     pdf.text(`NIP. ${inst.leaderNip}`, 135, afterTableY + 96);
 
     pdf.save(`LHPM_${ev.nim}_${ev.studentName.replace(/\s+/g, '_')}.pdf`);
@@ -187,21 +215,67 @@ export default function EvaluationsPage() {
         </div>
       </div>
 
-      {dataset.evaluationRecords.length === 0 ? (
+      {/* Cross-Semester Archive Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3 no-print">
+        <div className="md:col-span-5 relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari nama mahasantri, NIM, asrama, atau semester..."
+            aria-label="Cari data evaluasi mahasantri"
+            className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#005F99]"
+          />
+        </div>
+        <div className="md:col-span-4">
+          <select
+            value={periodFilter}
+            onChange={(e) => setPeriodFilter(e.target.value)}
+            aria-label="Filter periode atau arsip semester"
+            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+          >
+            <option value="ALL">Semua Periode (Arsip Lintas Semester)</option>
+            {periodOptions.map((period) => (
+              <option key={period} value={period}>
+                {period}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="md:col-span-3">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter status alur evaluasi"
+            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+          >
+            <option value="ALL">Semua Status ({dataset.evaluationRecords.length})</option>
+            <option value="DRAFT">Draft</option>
+            <option value="TERVERIFIKASI">Terverifikasi</option>
+            <option value="FINAL">Final</option>
+            <option value="DIPUBLIKASIKAN">Dipublikasikan</option>
+            <option value="ARSIP">Arsip Semester</option>
+          </select>
+        </div>
+      </div>
+
+      {filteredEvaluations.length === 0 ? (
         <EmptyState
-          title="Belum ada hasil evaluasi yang tersedia"
+          title="Belum ada hasil evaluasi yang sesuai"
           description={
             user.role === 'MAHASANTRI'
               ? 'Laporan Hasil Pembinaan Mahasantri (LHPM) akan tampil di sini setelah diverifikasi dan dipublikasikan oleh UPT. Ma’had.'
-              : 'Belum ada data evaluasi untuk cakupan binaan Anda.'
+              : 'Tidak ada data evaluasi pada filter periode atau pencarian yang dipilih.'
           }
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto no-print">
-          <table className="w-full text-left border-collapse min-w-[820px] text-xs">
+          <table className="w-full text-left border-collapse min-w-[900px] text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[#64748B]">
                 <th className="py-2.5 px-3">NIM / Mahasantri</th>
+                <th className="py-2.5 px-3">Periode / Semester</th>
                 <th className="py-2.5 px-3">Asrama &amp; Kamar</th>
                 <th className="py-2.5 px-3">Kehadiran</th>
                 <th className="py-2.5 px-3">Nilai Akhir</th>
@@ -210,13 +284,16 @@ export default function EvaluationsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {dataset.evaluationRecords.map((ev) => {
+              {filteredEvaluations.map((ev) => {
                 const editable = canEditEvaluationRecord(user.role, ev.status);
                 return (
                   <tr key={ev.id} className="hover:bg-slate-50/70">
                     <td className="py-2.5 px-3">
                       <p className="font-semibold text-[#1E293B]">{ev.studentName}</p>
                       <p className="font-mono text-[11px] text-[#64748B]">{ev.nim}</p>
+                    </td>
+                    <td className="py-2.5 px-3 text-[#1E293B] font-medium whitespace-nowrap">
+                      {ev.periodName}
                     </td>
                     <td className="py-2.5 px-3 text-[#64748B]">
                       {ev.dormitoryName} · <span className="font-mono text-[#1E293B]">{ev.roomNumber}</span>
@@ -273,8 +350,19 @@ export default function EvaluationsPage() {
                             Publikasikan
                           </button>
                         )}
+                        {isStaffEvaluator && ev.status === 'DIPUBLIKASIKAN' && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleTransition(ev, 'ARSIP')}
+                            title="Arsipkan LHPM semester ini"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#64748B] border border-slate-200 rounded-lg hover:bg-slate-50"
+                          >
+                            <Archive className="w-3.5 h-3.5" /> Arsipkan
+                          </button>
+                        )}
                         {(user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR') &&
-                          (ev.status === 'FINAL' || ev.status === 'DIPUBLIKASIKAN') && (
+                          (ev.status === 'FINAL' || ev.status === 'DIPUBLIKASIKAN' || ev.status === 'ARSIP') && (
                             <button
                               type="button"
                               disabled={submitting}
@@ -370,6 +458,30 @@ export default function EvaluationsPage() {
       >
         {selectedEval && (
           <div className="space-y-5">
+            {selectedStudentHistory.length > 1 && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2 no-print">
+                <p className="text-[11px] font-semibold text-[#093F69]">
+                  Arsip &amp; Perbandingan Lintas Semester ({selectedStudentHistory.length} Periode)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {selectedStudentHistory.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedEval(item)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                        item.id === selectedEval.id
+                          ? 'bg-[#005F99] text-white border-[#005F99]'
+                          : 'bg-white text-[#1E293B] border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.periodName} · {item.finalScore !== null ? `${item.finalScore} (${item.predicate})` : 'Belum Dinilai'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2 no-print">
               <button
                 type="button"

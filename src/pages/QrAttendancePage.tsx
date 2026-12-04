@@ -63,7 +63,6 @@ export default function QrAttendancePage() {
   const [scanToken, setScanToken] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [scanResult, setScanResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [simStudentId, setSimStudentId] = useState('');
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerBusyRef = useRef(false);
 
@@ -576,49 +575,6 @@ export default function QrAttendancePage() {
                 )}
               </div>
             </div>
-
-            {/* Interactive Verification Sandbox for Testing Cross-Floor / Duplicate / Valid Scans */}
-            {activeSession && activeSession.status === 'OPEN' && canOpenSession && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#1E293B]">Uji Validasi Backend QR (Pengujian Keamanan)</h3>
-                  <p className="text-xs text-[#64748B]">
-                    Uji langsung bagaimana backend menerima mahasantri lantai yang sah, menolak lintas lantai, dan memblokir presensi ganda.
-                  </p>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select
-                    value={simStudentId}
-                    onChange={(e) => setSimStudentId(e.target.value)}
-                    aria-label="Pilih mahasantri untuk uji validasi QR"
-                    className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="">-- Pilih Mahasantri Pengujian --</option>
-                    {dataset.students.slice(0, 45).map((s) => {
-                      const fl = dataset.floors.find((f) => f.id === s.floorId);
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {s.nim} — {s.fullName} ({fl?.name})
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!simStudentId}
-                    onClick={() => void submitQrToken(activeSession.activeToken, simStudentId)}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-40 whitespace-nowrap"
-                  >
-                    Kirim Simulasi Scan
-                  </button>
-                </div>
-                {scanResult && (
-                  <p className={`text-xs font-medium ${scanResult.ok ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
-                    {scanResult.message}
-                  </p>
-                )}
-              </div>
-            )}
           </div>
         </div>
       )}

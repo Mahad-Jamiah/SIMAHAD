@@ -22,6 +22,7 @@ interface SimahadContextValue {
     studyPrograms?: SimahadDataset['studyPrograms'];
     bootstrapRequired: boolean;
     demoSeeded: boolean;
+    isProduction?: boolean;
   } | null;
   toasts: ToastItem[];
   pushToast: (type: ToastItem['type'], message: string) => void;

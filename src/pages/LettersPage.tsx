@@ -67,14 +67,14 @@ export default function LettersPage() {
     const pageW = docPdf.internal.pageSize.getWidth();
 
     // Kop Surat Resmi
-    docPdf.setFont('helvetica', 'bold');
+    docPdf.setFont('times', 'bold');
     docPdf.setFontSize(11);
     docPdf.text('KEMENTERIAN AGAMA REPUBLIK INDONESIA', pageW / 2, 18, { align: 'center' });
     docPdf.setFontSize(13);
     docPdf.text(inst.parentInstitution.toUpperCase(), pageW / 2, 24, { align: 'center' });
     docPdf.setFontSize(12);
     docPdf.text(inst.unitName.toUpperCase(), pageW / 2, 30, { align: 'center' });
-    docPdf.setFont('helvetica', 'normal');
+    docPdf.setFont('times', 'normal');
     docPdf.setFontSize(9);
     docPdf.text(inst.address, pageW / 2, 35, { align: 'center' });
     docPdf.text(`Telp. ${inst.phone} | Email: ${inst.email} | Website: ${inst.website}`, pageW / 2, 39.5, { align: 'center' });
@@ -84,10 +84,10 @@ export default function LettersPage() {
     docPdf.line(20, 44.2, pageW - 20, 44.2);
 
     // Judul & Nomor Surat
-    docPdf.setFont('helvetica', 'bold');
+    docPdf.setFont('times', 'bold');
     docPdf.setFontSize(12);
     docPdf.text(letter.type.toUpperCase(), pageW / 2, 56, { align: 'center' });
-    docPdf.setFont('helvetica', 'normal');
+    docPdf.setFont('times', 'normal');
     docPdf.setFontSize(10);
     docPdf.text(`Nomor: ${letter.letterNumber}`, pageW / 2, 62, { align: 'center' });
 
@@ -124,9 +124,9 @@ export default function LettersPage() {
     const sigX = pageW - 85;
     docPdf.text(`Kendari, ${formatDateWita(letter.issuedAt || letter.createdAt)}`, sigX, sigY);
     docPdf.text(inst.leaderTitle, sigX, sigY + 6);
-    docPdf.setFont('helvetica', 'bold');
+    docPdf.setFont('times', 'bold');
     docPdf.text(inst.leaderName, sigX, sigY + 28);
-    docPdf.setFont('helvetica', 'normal');
+    docPdf.setFont('times', 'normal');
     docPdf.text(`NIP. ${inst.leaderNip}`, sigX, sigY + 33);
 
     const safeFileName = letter.letterNumber.replace(/[^a-zA-Z0-9_-]/g, '_');

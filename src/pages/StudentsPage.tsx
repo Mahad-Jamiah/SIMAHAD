@@ -2,9 +2,10 @@ import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Download, Eye, FileSpreadsheet, FileText, Plus, Search, Upload } from 'lucide-react';
+import { CreditCard, Download, Eye, FileSpreadsheet, FileText, Plus, Search, Upload } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, PaginationBar, StatusText } from '../components/UiPrimitives';
+import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { validateStudentImportRows, type StudentImportRow } from '../lib/domainLogic';
 import type { CoachingStatus, Student } from '../types/simahad';
 
@@ -24,6 +25,7 @@ export default function StudentsPage() {
   const [page, setPage] = useState(1);
 
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [cardStudent, setCardStudent] = useState<Student | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -240,9 +242,11 @@ export default function StudentsPage() {
       if (!isFirstPage) {
         doc.addPage();
       }
+      doc.setFont('times', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(9, 63, 105);
       doc.text('UPT. MA’HAD AL-JAMI’AH — UIN KENDARI', 14, 14);
+      doc.setFont('times', 'normal');
       doc.setFontSize(10);
       doc.setTextColor(30, 41, 59);
       doc.text(title, 14, 20);
@@ -278,7 +282,7 @@ export default function StudentsPage() {
         startY: 29,
         head: [['No', 'NIM', 'Nama Lengkap', 'NIK / TTL', 'Fakultas / Prodi', 'Lantai & Kamar', 'HP & Domisili', 'Orang Tua / Wali']],
         body: bodyRows.length > 0 ? bodyRows : [['-', '-', 'Tidak ada data pada kategori ini', '-', '-', '-', '-', '-']],
-        styles: { fontSize: 7.5, cellPadding: 2 },
+        styles: { font: 'times', fontSize: 7.5, cellPadding: 2 },
         headStyles: { fillColor: [9, 63, 105], textColor: 255 },
         alternateRowStyles: { fillColor: [248, 250, 252] },
       });
@@ -666,14 +670,25 @@ export default function StudentsPage() {
                       <StatusText status={stu.coachingStatus} />
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedStudent(stu)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#005F99] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Detail
-                      </button>
+                      <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setCardStudent(stu)}
+                          title="Cetak atau unduh Kartu Identitas & QR Mahasantri"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#093F69] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          Kartu QR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStudent(stu)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#005F99] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Detail
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1133,6 +1148,26 @@ export default function StudentsPage() {
           </div>
         </div>
       </Modal>
+
+      <StudentIdCardModal
+        open={Boolean(cardStudent)}
+        data={
+          cardStudent
+            ? {
+                student: cardStudent,
+                photoDataUrl: dataset.users.find((u) => u.id === cardStudent.userId)?.photoDataUrl || null,
+                facultyName: dataset.faculties.find((f) => f.id === cardStudent.facultyId)?.code || '-',
+                studyProgramName: dataset.studyPrograms.find((p) => p.id === cardStudent.studyProgramId)?.name || '-',
+                dormitoryName: dataset.dormitories.find((d) => d.id === cardStudent.dormitoryId)?.name || '-',
+                floorName: dataset.floors.find((fl) => fl.id === cardStudent.floorId)?.name || '-',
+                roomNumber: dataset.rooms.find((r) => r.id === cardStudent.roomId)?.roomNumber || '-',
+                institution: dataset.institution,
+              }
+            : null
+        }
+        onClose={() => setCardStudent(null)}
+        onDownloaded={() => pushToast('success', 'Kartu Identitas Mahasantri & QR (PDF) berhasil diunduh.')}
+      />
     </div>
   );
 }

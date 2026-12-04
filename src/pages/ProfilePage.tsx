@@ -4,6 +4,7 @@ import {
   Building2,
   Camera,
   CheckCircle2,
+  CreditCard,
   GraduationCap,
   Home,
   KeyRound,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import type { Student, UserAccount } from '../types/simahad';
 
@@ -319,13 +321,14 @@ const GUARDIAN_RELATIONS = [
 ];
 
 export default function ProfilePage() {
-  const { apiFetch, refreshState, updateCurrentUser, pushToast } = useSimahad();
+  const { apiFetch, refreshState, updateCurrentUser, pushToast, dataset } = useSimahad();
   const [bundle, setBundle] = useState<ProfileBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('UMUM');
   const [form, setForm] = useState<ProfileFormState>(EMPTY_FORM);
+  const [idCardOpen, setIdCardOpen] = useState(false);
 
   // Password change modal
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
@@ -597,6 +600,16 @@ export default function ProfilePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {student && dataset?.institution && (
+            <button
+              type="button"
+              onClick={() => setIdCardOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#093F69] bg-[#EDC72A] rounded-lg hover:bg-amber-300 transition-colors whitespace-nowrap"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Kartu Mahasantri &amp; QR
+            </button>
+          )}
           {activePhoto && (
             <button
               type="button"
@@ -1436,6 +1449,24 @@ export default function ProfilePage() {
           </div>
         </form>
       </Modal>
+
+      {student && dataset?.institution && (
+        <StudentIdCardModal
+          open={idCardOpen}
+          data={{
+            student,
+            photoDataUrl: bundle?.user.photoDataUrl || null,
+            facultyName: student.facultyCode || student.facultyName || '-',
+            studyProgramName: student.studyProgramName || '-',
+            dormitoryName: student.dormitoryName || '-',
+            floorName: student.floorName || '-',
+            roomNumber: student.roomNumber || '-',
+            institution: dataset.institution,
+          }}
+          onClose={() => setIdCardOpen(false)}
+          onDownloaded={() => pushToast('success', 'Kartu Identitas Mahasantri & QR (PDF) berhasil diunduh.')}
+        />
+      )}
     </div>
   );
 }

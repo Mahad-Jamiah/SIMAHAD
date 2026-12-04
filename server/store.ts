@@ -9,6 +9,7 @@ import {
   buildOfficialRooms,
   createMudabbirahLantai4User,
 } from '../src/lib/mahadDormitoryCatalog.ts';
+import { buildDefaultDataProtection } from '../src/lib/dataProtection.ts';
 import type { SimahadDataset } from '../src/types/simahad.ts';
 
 export interface PasswordHashRecord {
@@ -27,6 +28,8 @@ export interface PersistedStorePayload {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'simahad-store.json');
+const BACKUP_STORE_PATH = path.join(DATA_DIR, 'simahad-store.backup.json');
+const DAILY_BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
 function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
   const nowIso = new Date().toISOString();
@@ -166,13 +169,17 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
     rm.occupiedCount = countsByRoom.get(rm.id) ?? 0;
   }
 
+  if (!dataset.dataProtection) {
+    dataset.dataProtection = buildDefaultDataProtection(nowIso);
+  }
+
   return dataset;
 }
 
-export function loadPersistedStore(): PersistedStorePayload | null {
+function tryReadStoreFile(filePath: string): PersistedStorePayload | null {
   try {
-    if (!fs.existsSync(STORE_PATH)) return null;
-    const raw = fs.readFileSync(STORE_PATH, 'utf-8');
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf-8');
     if (!raw.trim()) return null;
     const parsed = JSON.parse(raw) as PersistedStorePayload;
     if (!parsed || !parsed.dataset || !Array.isArray(parsed.dataset.users)) {
@@ -180,10 +187,44 @@ export function loadPersistedStore(): PersistedStorePayload | null {
     }
     parsed.dataset = migrateAssetPaths(parsed.dataset);
     return parsed;
-  } catch (err) {
-    console.warn('[SIMA’HAD Store] Failed to read persisted store; falling back to default seed:', err);
+  } catch {
     return null;
   }
+}
+
+export function loadPersistedStore(): PersistedStorePayload | null {
+  // 1. Primary live store
+  const primary = tryReadStoreFile(STORE_PATH);
+  if (primary) return primary;
+
+  // 2. Automatic fallback to rolling verified backup mirror
+  const mirror = tryReadStoreFile(BACKUP_STORE_PATH);
+  if (mirror) {
+    console.warn('[SIMA’HAD Store] Memulihkan otomatis dari cadangan mirror simahad-store.backup.json.');
+    return mirror;
+  }
+
+  // 3. Automatic fallback to newest daily snapshot
+  try {
+    if (fs.existsSync(DAILY_BACKUP_DIR)) {
+      const files = fs
+        .readdirSync(DAILY_BACKUP_DIR)
+        .filter((f) => /^simahad-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+        .sort()
+        .reverse();
+      for (const file of files) {
+        const snapshot = tryReadStoreFile(path.join(DAILY_BACKUP_DIR, file));
+        if (snapshot) {
+          console.warn(`[SIMA’HAD Store] Memulihkan otomatis dari snapshot harian ${file}.`);
+          return snapshot;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[SIMA’HAD Store] Gagal memeriksa cadangan harian:', err);
+  }
+
+  return null;
 }
 
 export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version' | 'savedAt'>): void {
@@ -191,14 +232,56 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     }
+    const nowIso = new Date().toISOString();
     const serialized = JSON.stringify({
-      version: 1,
-      savedAt: new Date().toISOString(),
+      version: 2,
+      savedAt: nowIso,
       ...payload,
     });
+
+    // Keep previous valid store as mirror backup before replacing primary store
+    if (fs.existsSync(STORE_PATH)) {
+      try {
+        fs.copyFileSync(STORE_PATH, BACKUP_STORE_PATH);
+      } catch {
+        // non-fatal mirror copy
+      }
+    }
+
     const tmpPath = `${STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(tmpPath, STORE_PATH);
+
+    // Ensure rolling mirror is also up to date
+    try {
+      const tmpBackup = `${BACKUP_STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpBackup, serialized, { encoding: 'utf-8', mode: 0o600 });
+      fs.renameSync(tmpBackup, BACKUP_STORE_PATH);
+    } catch {
+      // non-fatal mirror update
+    }
+
+    // Create daily immutable snapshot (max 14 days retained) for zero-data-loss protection
+    try {
+      if (!fs.existsSync(DAILY_BACKUP_DIR)) {
+        fs.mkdirSync(DAILY_BACKUP_DIR, { recursive: true, mode: 0o700 });
+      }
+      const dateTag = nowIso.slice(0, 10);
+      const dailyPath = path.join(DAILY_BACKUP_DIR, `simahad-${dateTag}.json`);
+      if (!fs.existsSync(dailyPath)) {
+        fs.writeFileSync(dailyPath, serialized, { encoding: 'utf-8', mode: 0o600 });
+        const snapshots = fs
+          .readdirSync(DAILY_BACKUP_DIR)
+          .filter((f) => /^simahad-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+          .sort();
+        while (snapshots.length > 14) {
+          const oldest = snapshots.shift();
+          if (oldest) fs.unlinkSync(path.join(DAILY_BACKUP_DIR, oldest));
+        }
+      }
+    } catch {
+      // non-fatal daily snapshot
+    }
   } catch (err) {
     console.error('[SIMA’HAD Store] Failed to persist state:', err);
   }
