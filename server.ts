@@ -687,7 +687,7 @@ export function createApiApp(): express.Express {
     const customRecord = userPasswordRecords.get(user.id);
     if (!customRecord && adminPasscodeRecord === null) {
       res.status(412).json({
-        error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau masuk menggunakan Google (Firebase Auth).',
+        error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau masuk menggunakan akun Google.',
       });
       return;
     }
