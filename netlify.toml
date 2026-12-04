@@ -7,6 +7,7 @@
   NODE_VERSION = "22"
 
 [functions]
+  directory = "netlify/functions"
   node_bundler = "esbuild"
   external_node_modules = ["express", "serverless-http", "vite"]
   included_files = ["firebase-applet-config.json"]
