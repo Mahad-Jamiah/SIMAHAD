@@ -3,11 +3,9 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
-  CheckCircle2,
   Database,
   Download,
   Image as ImageIcon,
-  KeyRound,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -15,9 +13,7 @@ import {
   Shield,
   Trash2,
   Upload,
-  UserCheck,
   UserPlus,
-  XCircle,
 } from 'lucide-react';
 import {
   Bar,
@@ -352,7 +348,7 @@ export function SettingsPage() {
   const { user, dataset, loading, apiFetch, refreshState, refreshPublicOverview, syncInstitutionToFirestore, pushToast } =
     useSimahad();
 
-  const [tab, setTab] = useState<'LEMBAGA' | 'MEDIA' | 'VERIFIKASI' | 'AKUN' | 'DATABASE'>('LEMBAGA');
+  const [tab, setTab] = useState<'LEMBAGA' | 'MEDIA' | 'AKUN' | 'DATABASE'>('LEMBAGA');
   const [mediaBusyKey, setMediaBusyKey] = useState<string | null>(null);
   const [instForm, setInstForm] = useState(() => dataset?.institution || null);
   const [newUserOpen, setNewUserOpen] = useState(false);
@@ -364,9 +360,6 @@ export function SettingsPage() {
     gender: 'PUTRA',
     phone: '',
   });
-  const [resetPwdModal, setResetPwdModal] = useState<{ id: string; ticketCode: string; targetName: string } | null>(null);
-  const [tempPassword, setTempPassword] = useState('');
-  const [resetNote, setResetNote] = useState('');
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -374,9 +367,6 @@ export function SettingsPage() {
 
   const activeInst = instForm || dataset.institution;
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
-  const pendingRegCount = (dataset.registrationRequests ?? []).filter((r) => r.status === 'MENUNGGU_VERIFIKASI').length;
-  const pendingResetCount = (dataset.passwordResetRequests ?? []).filter((r) => r.status === 'MENUNGGU_VERIFIKASI').length;
-  const totalPendingVerif = pendingRegCount + pendingResetCount;
 
   function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -528,78 +518,12 @@ export function SettingsPage() {
     }
   }
 
-  async function handleResolveRegistration(id: string, approve: boolean) {
-    setSubmitting(true);
-    try {
-      await apiFetch(`/api/admin/registrations/${id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({ approve }),
-      });
-      await refreshState();
-      pushToast(
-        approve ? 'success' : 'info',
-        approve
-          ? 'Pendaftaran akun disetujui dan langsung diaktifkan pada SIMA’HAD.'
-          : 'Permohonan pendaftaran akun telah ditolak.'
-      );
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses pendaftaran akun.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleSubmitPasswordReset(e: React.FormEvent) {
-    e.preventDefault();
-    if (!resetPwdModal) return;
-    if (tempPassword.length < 8) {
-      pushToast('error', 'Kata sandi sementara minimal 8 karakter.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await apiFetch(`/api/admin/password-resets/${resetPwdModal.id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({
-          approve: true,
-          temporaryPassword: tempPassword,
-          resolutionNote: resetNote || undefined,
-        }),
-      });
-      await refreshState();
-      setResetPwdModal(null);
-      setTempPassword('');
-      setResetNote('');
-      pushToast('success', 'Kata sandi baru berhasil ditetapkan (hash scrypt) dan tiket diselesaikan.');
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses reset kata sandi.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleRejectPasswordReset(id: string) {
-    setSubmitting(true);
-    try {
-      await apiFetch(`/api/admin/password-resets/${id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({ approve: false }),
-      });
-      await refreshState();
-      pushToast('info', 'Permohonan reset kata sandi ditolak.');
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal menolak permohonan reset sandi.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold text-[#093F69]">Pengaturan Kelembagaan, Akun &amp; Sistem</h1>
         <p className="text-xs text-[#64748B]">
-          Konfigurasi identitas UPT. Ma’had Al-Jami’ah UIN Kendari, verifikasi pendaftaran akun &amp; lupa sandi, manajemen RBAC, dan data sistem.
+          Konfigurasi identitas UPT. Ma’had Al-Jami’ah UIN Kendari, manajemen akun &amp; RBAC, media website, dan data sistem.
         </p>
       </div>
 
@@ -607,10 +531,6 @@ export function SettingsPage() {
         {([
           { id: 'LEMBAGA' as const, label: 'Identitas & Logo Resmi' },
           ...(isSuperAdmin ? [{ id: 'MEDIA' as const, label: 'Gambar Website' }] : []),
-          {
-            id: 'VERIFIKASI' as const,
-            label: `Verifikasi Akun & Reset Sandi (${totalPendingVerif})`,
-          },
           { id: 'AKUN' as const, label: `Manajemen Akun & RBAC (${dataset.users.length})` },
           { id: 'DATABASE' as const, label: 'Data Demonstrasi & Backup' },
         ]).map((t) => (
@@ -922,200 +842,6 @@ export function SettingsPage() {
         </div>
       )}
 
-      {tab === 'VERIFIKASI' && (
-        <div className="space-y-6">
-          {/* Pending Account Registrations */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-[#005F99]" />
-                <div>
-                  <h2 className="text-sm font-bold text-[#093F69]">
-                    Verifikasi Pendaftaran Akun Baru ({pendingRegCount} Menunggu)
-                  </h2>
-                  <p className="text-xs text-[#64748B]">
-                    Setiap pendaftaran dari halaman Login otomatis masuk ke daftar ini untuk diverifikasi sebelum aktif.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {(dataset.registrationRequests ?? []).length === 0 ? (
-              <p className="text-xs text-[#64748B] py-4 text-center border border-dashed border-slate-200 rounded-lg">
-                Belum ada permohonan pendaftaran akun baru.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px] text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[#64748B]">
-                      <th className="py-2.5 px-3">Tiket &amp; Waktu</th>
-                      <th className="py-2.5 px-3">Nama &amp; Identitas</th>
-                      <th className="py-2.5 px-3">Peran &amp; Ma’had</th>
-                      <th className="py-2.5 px-3">Kontak HP</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3 text-right">Tindak Lanjut Admin</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(dataset.registrationRequests ?? []).map((reg) => (
-                      <tr key={reg.id}>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <p className="font-mono font-semibold text-[#005F99]">{reg.ticketCode}</p>
-                          <p className="text-[11px] text-[#64748B]">{formatDateTimeWita(reg.createdAt)}</p>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <p className="font-semibold text-[#1E293B]">{reg.fullName}</p>
-                          <p className="font-mono text-[11px] text-[#64748B]">
-                            {reg.email} {reg.nim ? `· NIM ${reg.nim}` : reg.nip ? `· NIP ${reg.nip}` : ''}
-                          </p>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <p className="font-medium text-[#093F69]">{reg.requestedRole}</p>
-                          <p className="text-[11px] text-[#64748B]">
-                            {reg.gender === 'PUTRA' ? 'Ma’had Putra' : 'Ma’had Putri'}
-                          </p>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[#1E293B]">{reg.phone}</td>
-                        <td className="py-2.5 px-3">
-                          <StatusText status={reg.status} />
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {reg.status === 'MENUNGGU_VERIFIKASI' ? (
-                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => void handleResolveRegistration(reg.id, true)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#1A9343] rounded-md hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                Setujui &amp; Aktifkan
-                              </button>
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => void handleResolveRegistration(reg.id, false)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] rounded-md hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <XCircle className="w-3.5 h-3.5 shrink-0" />
-                                Tolak
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-[#64748B]">
-                              {reg.reviewedBy || '-'}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Pending Forgot Password Requests */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#005F99]" />
-              <div>
-                <h2 className="text-sm font-bold text-[#093F69]">
-                  Permohonan Lupa Kata Sandi ({pendingResetCount} Menunggu)
-                </h2>
-                <p className="text-xs text-[#64748B]">
-                  Verifikasi identitas pemohon lalu tetapkan kata sandi sementara yang aman (di-hash scrypt di server).
-                </p>
-              </div>
-            </div>
-
-            {(dataset.passwordResetRequests ?? []).length === 0 ? (
-              <p className="text-xs text-[#64748B] py-4 text-center border border-dashed border-slate-200 rounded-lg">
-                Belum ada permohonan reset kata sandi.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px] text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[#64748B]">
-                      <th className="py-2.5 px-3">Tiket &amp; Waktu</th>
-                      <th className="py-2.5 px-3">NIM / Email Diajukan</th>
-                      <th className="py-2.5 px-3">Akun Cocok di Sistem</th>
-                      <th className="py-2.5 px-3">Kontak &amp; Keterangan</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3 text-right">Tindak Lanjut</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(dataset.passwordResetRequests ?? []).map((rst) => (
-                      <tr key={rst.id}>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <p className="font-mono font-semibold text-[#005F99]">{rst.ticketCode}</p>
-                          <p className="text-[11px] text-[#64748B]">{formatDateTimeWita(rst.createdAt)}</p>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[#1E293B]">{rst.identifier}</td>
-                        <td className="py-2.5 px-3">
-                          {rst.matchedUserName ? (
-                            <>
-                              <p className="font-semibold text-[#1E293B]">{rst.matchedUserName}</p>
-                              <p className="text-[11px] text-[#0075BA]">{rst.matchedUserRole}</p>
-                            </>
-                          ) : (
-                            <span className="text-[#DC2626]">Tidak cocok dengan akun terdaftar</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <p className="font-mono text-[#1E293B]">{rst.contactPhone || '-'}</p>
-                          <p className="text-[11px] text-[#64748B]">{rst.reason || '-'}</p>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <StatusText status={rst.status} />
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {rst.status === 'MENUNGGU_VERIFIKASI' ? (
-                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                              {rst.matchedUserId && (
-                                <button
-                                  type="button"
-                                  disabled={submitting}
-                                  onClick={() => {
-                                    setTempPassword('');
-                                    setResetNote('');
-                                    setResetPwdModal({
-                                      id: rst.id,
-                                      ticketCode: rst.ticketCode,
-                                      targetName: rst.matchedUserName || rst.identifier,
-                                    });
-                                  }}
-                                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#005F99] rounded-md hover:bg-[#0075BA] whitespace-nowrap"
-                                >
-                                  Atur Sandi Baru
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => void handleRejectPasswordReset(rst.id)}
-                                className="px-2.5 py-1.5 text-xs font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50 whitespace-nowrap"
-                              >
-                                Tolak
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-[#64748B]">{rst.resolvedBy || '-'}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {tab === 'AKUN' && (
         <div className="space-y-4">
           <div className="flex justify-end">
@@ -1273,61 +999,6 @@ export function SettingsPage() {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setNewUserOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">Batal</button>
             <button type="submit" disabled={submitting} className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">Buat Akun</button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(resetPwdModal)}
-        title={`Tetapkan Kata Sandi Baru (${resetPwdModal?.ticketCode || ''})`}
-        subtitle={`Target akun: ${resetPwdModal?.targetName || ''}. Sandi disimpan terenkripsi hash scrypt.`}
-        onClose={() => setResetPwdModal(null)}
-        maxWidth="max-w-sm"
-      >
-        <form onSubmit={handleSubmitPasswordReset} className="space-y-4 text-xs">
-          <div>
-            <label htmlFor="admin-temp-pwd" className="block font-medium mb-1">
-              Kata Sandi Sementara (Min. 8 Karakter)
-            </label>
-            <input
-              id="admin-temp-pwd"
-              type="password"
-              required
-              minLength={8}
-              value={tempPassword}
-              onChange={(e) => setTempPassword(e.target.value)}
-              placeholder="Masukkan sandi baru minimal 8 karakter"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-            />
-          </div>
-          <div>
-            <label htmlFor="admin-reset-note" className="block font-medium mb-1">
-              Catatan Penyelesaian (Opsional)
-            </label>
-            <input
-              id="admin-reset-note"
-              type="text"
-              value={resetNote}
-              onChange={(e) => setResetNote(e.target.value)}
-              placeholder="contoh: Sandi sementara dikirim via WhatsApp resmi"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setResetPwdModal(null)}
-              className="px-4 py-2 border border-slate-200 rounded-lg"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
-            >
-              Simpan &amp; Selesaikan
-            </button>
           </div>
         </form>
       </Modal>

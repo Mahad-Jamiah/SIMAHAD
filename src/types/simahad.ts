@@ -75,6 +75,7 @@ export interface UserAccount {
   scopeFloorId?: string;
   scopeGroupIds?: string[];
   studentId?: string;
+  requiresProfileOnboarding?: boolean;
   lastLoginAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -212,6 +213,7 @@ export interface Student {
   guardianAddress?: string;
   emergencyContact: string;
   guardianContact: string;
+  profileCompleted?: boolean;
   createdAt: string;
   updatedAt: string;
 }

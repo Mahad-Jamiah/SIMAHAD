@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics';
+import {
+  buildOfficialDormitories,
+  buildOfficialFloors,
+  buildOfficialRoomId,
+  buildOfficialRooms,
+  createMudabbirahLantai4User,
+} from '../src/lib/mahadDormitoryCatalog';
 import type { SimahadDataset } from '../src/types/simahad';
 
 export interface PasswordHashRecord {
@@ -21,6 +29,7 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'simahad-store.json');
 
 function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
+  const nowIso = new Date().toISOString();
   for (const dorm of dataset.dormitories ?? []) {
     if (typeof dorm.imageUrl === 'string' && dorm.imageUrl.startsWith('/src/assets/images/')) {
       dorm.imageUrl = dorm.imageUrl.replace('/src/assets/images/', '/assets/images/');
@@ -35,6 +44,128 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
   if (dataset.institution && dataset.institution.heroBannerDataUrl === undefined) {
     dataset.institution.heroBannerDataUrl = null;
   }
+
+  // Ensure faculties & study programs stay aligned with official UIN Kendari catalog while keeping custom additions
+  const officialFacIds = new Set(UIN_KENDARI_FACULTIES.map((f) => f.id));
+  const extraFaculties = (dataset.faculties ?? []).filter((f) => !officialFacIds.has(f.id));
+  dataset.faculties = [...UIN_KENDARI_FACULTIES.map((f) => ({ ...f })), ...extraFaculties];
+
+  const officialProdiIds = new Set(UIN_KENDARI_STUDY_PROGRAMS.map((p) => p.id));
+  const extraProdis = (dataset.studyPrograms ?? []).filter((p) => !officialProdiIds.has(p.id));
+  dataset.studyPrograms = [...UIN_KENDARI_STUDY_PROGRAMS.map((p) => ({ ...p })), ...extraProdis];
+
+  // Ensure official Ma’had Putra (3 lantai, 43 kamar) & Ma’had Putri (4 lantai, 45 kamar) catalog
+  const officialDorms = buildOfficialDormitories();
+  const officialDormIds = new Set(officialDorms.map((d) => d.id));
+  const existingDormMap = new Map((dataset.dormitories ?? []).map((d) => [d.id, d]));
+  const mergedDorms = officialDorms.map((d) => {
+    const existing = existingDormMap.get(d.id);
+    return existing ? { ...d, status: existing.status, imageUrl: existing.imageUrl || d.imageUrl } : d;
+  });
+  const extraDorms = (dataset.dormitories ?? []).filter((d) => !officialDormIds.has(d.id));
+  dataset.dormitories = [...mergedDorms, ...extraDorms];
+
+  const officialFloors = buildOfficialFloors();
+  const officialFloorIds = new Set(officialFloors.map((f) => f.id));
+  const existingFloorMap = new Map((dataset.floors ?? []).map((f) => [f.id, f]));
+  const mergedFloors = officialFloors.map((f) => {
+    const existing = existingFloorMap.get(f.id);
+    return existing
+      ? {
+          ...f,
+          floorLeaderId: existing.floorLeaderId || f.floorLeaderId,
+          mentorId: existing.mentorId || f.mentorId,
+        }
+      : f;
+  });
+  const extraFloors = (dataset.floors ?? []).filter((f) => !officialFloorIds.has(f.id));
+  dataset.floors = [...mergedFloors, ...extraFloors];
+
+  // Ensure Mudabbirah Lantai 4 Putri exists when seeded mudabbir accounts exist
+  if (
+    dataset.users.some((u) => u.id === 'usr_mudabbir_6') &&
+    !dataset.users.some((u) => u.id === 'usr_mudabbir_7')
+  ) {
+    dataset.users.push(createMudabbirahLantai4User(nowIso));
+  }
+
+  // Migrate legacy 24-room catalog (room_floor_putra_* / room_floor_putri_*) to official 88-room catalog
+  const officialRooms = buildOfficialRooms();
+  const officialRoomIds = new Set(officialRooms.map((r) => r.id));
+  const existingRoomMap = new Map((dataset.rooms ?? []).map((r) => [r.id, r]));
+  const mergedRooms = officialRooms.map((r) => {
+    const existing = existingRoomMap.get(r.id);
+    return existing
+      ? {
+          ...r,
+          capacity: existing.capacity || r.capacity,
+          status: existing.status || r.status,
+          inventorySummary: existing.inventorySummary || r.inventorySummary,
+          occupiedCount: 0,
+        }
+      : { ...r, occupiedCount: 0 };
+  });
+  const extraNonLegacyRooms = (dataset.rooms ?? [])
+    .filter((r) => !officialRoomIds.has(r.id) && !/^room_floor_(putra|putri)_\d+_\d+$/.test(r.id))
+    .map((r) => ({ ...r, occupiedCount: 0 }));
+  dataset.rooms = [...mergedRooms, ...extraNonLegacyRooms];
+
+  const validRoomIds = new Set(dataset.rooms.map((r) => r.id));
+  const floorRoomCounters = new Map<string, number>();
+
+  // Remap any students pointing at legacy rooms (while preserving empty roomId for pending onboarding students)
+  for (const stu of dataset.students ?? []) {
+    if (stu.roomId && !validRoomIds.has(stu.roomId)) {
+      const floorRooms = dataset.rooms.filter((r) => r.floorId === stu.floorId);
+      const fallbackRooms =
+        floorRooms.length > 0 ? floorRooms : dataset.rooms.filter((r) => r.dormitoryId === stu.dormitoryId);
+      if (fallbackRooms.length > 0) {
+        const key = stu.floorId || stu.dormitoryId;
+        const idx = floorRoomCounters.get(key) ?? 0;
+        const assigned = fallbackRooms[idx % fallbackRooms.length];
+        floorRoomCounters.set(key, idx + 1);
+        stu.roomId = assigned.id;
+        stu.floorId = assigned.floorId;
+        stu.dormitoryId = assigned.dormitoryId;
+      }
+    }
+  }
+
+  // Remap legacy roomTransfer & facilityReport references if present
+  const legacyRoomMap: Record<string, { id: string; num: string }> = {
+    room_floor_putra_1_1: { id: buildOfficialRoomId('dorm_putra', '1'), num: '1' },
+    room_floor_putra_1_2: { id: buildOfficialRoomId('dorm_putra', '2'), num: '2' },
+    room_floor_putra_2_3: { id: buildOfficialRoomId('dorm_putra', '16'), num: '16' },
+    room_floor_putri_1_2: { id: buildOfficialRoomId('dorm_putri', '104'), num: '104' },
+  };
+  for (const trf of dataset.roomTransfers ?? []) {
+    if (legacyRoomMap[trf.fromRoomId]) {
+      trf.fromRoomId = legacyRoomMap[trf.fromRoomId].id;
+      trf.fromRoomNumber = legacyRoomMap[trf.fromRoomId].num;
+    }
+    if (legacyRoomMap[trf.toRoomId]) {
+      trf.toRoomId = legacyRoomMap[trf.toRoomId].id;
+      trf.toRoomNumber = legacyRoomMap[trf.toRoomId].num;
+    }
+  }
+  for (const rep of dataset.facilityReports ?? []) {
+    if (legacyRoomMap[rep.roomId]) {
+      rep.roomId = legacyRoomMap[rep.roomId].id;
+      rep.roomNumber = legacyRoomMap[rep.roomId].num;
+    }
+  }
+
+  // Recompute accurate occupiedCount for every room
+  const countsByRoom = new Map<string, number>();
+  for (const stu of dataset.students ?? []) {
+    if (stu.roomId && validRoomIds.has(stu.roomId)) {
+      countsByRoom.set(stu.roomId, (countsByRoom.get(stu.roomId) ?? 0) + 1);
+    }
+  }
+  for (const rm of dataset.rooms) {
+    rm.occupiedCount = countsByRoom.get(rm.id) ?? 0;
+  }
+
   return dataset;
 }
 

@@ -17,6 +17,12 @@ import {
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
 } from './qrTokenEngine';
+import {
+  buildOfficialDormitories,
+  buildOfficialFloors,
+  buildOfficialRooms,
+  createMudabbirahLantai4User,
+} from './mahadDormitoryCatalog';
 import type {
   AttendanceSession,
   Dormitory,
@@ -455,3 +461,42 @@ test('QR Presensi RBAC restricts Pimpinan/Admin, locks Mudabbir to own floor, an
   assert.equal(scanFloor1.ok, true);
   assert.equal(scanFloor2.ok, true);
 });
+
+test('Official Ma’had Putra (3 lantai, 43 kamar) and Ma’had Putri (4 lantai, 45 kamar) catalog matches exact UIN Kendari room lists', () => {
+  const dorms = buildOfficialDormitories();
+  const floors = buildOfficialFloors();
+  const rooms = buildOfficialRooms();
+
+  assert.equal(dorms.length, 2);
+  assert.equal(floors.filter((f) => f.dormitoryId === 'dorm_putra').length, 3);
+  assert.equal(floors.filter((f) => f.dormitoryId === 'dorm_putri').length, 4);
+  assert.equal(rooms.length, 88);
+
+  const byFloor = (floorId: string) => rooms.filter((r) => r.floorId === floorId).map((r) => r.roomNumber);
+
+  // Putra
+  assert.deepEqual(byFloor('floor_putra_1'), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']);
+  assert.deepEqual(byFloor('floor_putra_2'), ['14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28']);
+  assert.deepEqual(byFloor('floor_putra_3'), ['29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43']);
+
+  // Putri
+  assert.deepEqual(byFloor('floor_putri_1'), ['103', '104', '105', '106', '107', '108', '110', '111', '112', '116', '117', '118']);
+  assert.deepEqual(byFloor('floor_putri_2'), ['203', '204', '205', '206', '207', '208', '210', '211', '212', '213']);
+  assert.deepEqual(byFloor('floor_putri_3'), ['303', '304', '305', '306', '307', '308', '310', '311', '312', '313', '316', '317', '318']);
+  assert.deepEqual(byFloor('floor_putri_4'), ['403', '404', '405', '406', '407', '408', '410', '411', '412', '413']);
+
+  // Mudabbirah Lantai 4 Putri sees only students placed in floor_putri_4 (and not unplaced or other-floor students)
+  const mudabbirahL4 = createMudabbirahLantai4User('2026-01-01T00:00:00.000Z');
+  const unplacedStudent: Student = { ...sampleStudentFloor1, gender: 'PUTRI', dormitoryId: 'dorm_putri', floorId: '', roomId: '' };
+  const placedL4Student: Student = {
+    ...sampleStudentFloor1,
+    gender: 'PUTRI',
+    dormitoryId: 'dorm_putri',
+    floorId: 'floor_putri_4',
+    roomId: 'room_putri_410',
+  };
+  assert.equal(canUserAccessStudent(mudabbirahL4, unplacedStudent), false);
+  assert.equal(canUserAccessStudent(mudabbirahL4, placedL4Student), true);
+  assert.equal(canUserAccessStudent(mudabbirahL4, sampleStudentFloor1), false);
+});
+

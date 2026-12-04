@@ -418,6 +418,11 @@ async function startServer() {
     const putraStudentUser = dataset.users.find((u) => u.studentId === putraStudent?.id);
     const putriStudentUser = dataset.users.find((u) => u.studentId === putriStudent?.id);
 
+    const putraRoom = dataset.rooms.find((r) => r.id === putraStudent?.roomId);
+    const putriRoom = dataset.rooms.find((r) => r.id === putriStudent?.roomId);
+    const putraFloor = dataset.floors.find((f) => f.id === putraStudent?.floorId);
+    const putriFloor = dataset.floors.find((f) => f.id === putriStudent?.floorId);
+
     const items = [
       putraStudentUser
         ? {
@@ -426,7 +431,7 @@ async function startServer() {
             role: 'MAHASANTRI',
             label: 'Mahasantri Putra (KIP Kuliah)',
             fullName: putraStudentUser.fullName,
-            scope: 'Ma’had Putra · Lantai 1 · Kamar P-101',
+            scope: `Ma’had Putra · ${putraFloor?.name || 'Lantai 1 Putra'} · Kamar ${putraRoom?.roomNumber || '1'}`,
             identifier: putraStudentUser.nim || putraStudentUser.email,
           }
         : null,
@@ -437,7 +442,7 @@ async function startServer() {
             role: 'MAHASANTRI',
             label: 'Mahasantri Putri (KIP Kuliah)',
             fullName: putriStudentUser.fullName,
-            scope: 'Ma’had Putri · Lantai 1 · Kamar I-101',
+            scope: `Ma’had Putri · ${putriFloor?.name || 'Lantai 1 Putri'} · Kamar ${putriRoom?.roomNumber || '103'}`,
             identifier: putriStudentUser.nim || putriStudentUser.email,
           }
         : null,
@@ -447,7 +452,7 @@ async function startServer() {
         role: 'MUDABBIR',
         label: 'Mudabbir Lantai 1 Putra',
         fullName: 'Muhammad Farhan Al-Azhar',
-        scope: 'Ma’had Putra · Lantai 1 Putra',
+        scope: 'Ma’had Putra · Lantai 1 Putra (Kamar 1–13)',
         identifier: 'mudabbir.p1@simahad.uinkendari.test',
       },
       {
@@ -456,8 +461,17 @@ async function startServer() {
         role: 'MUDABBIR',
         label: 'Mudabbirah Lantai 1 Putri',
         fullName: 'Aisyah Khairunnisa',
-        scope: 'Ma’had Putri · Lantai 1 Putri',
+        scope: 'Ma’had Putri · Lantai 1 Putri (Kamar 103–118)',
         identifier: 'mudabbirah.i1@simahad.uinkendari.test',
+      },
+      {
+        portal: 'MUDABBIR',
+        userId: 'usr_mudabbir_7',
+        role: 'MUDABBIR',
+        label: 'Mudabbirah Lantai 4 Putri',
+        fullName: 'Siti Rahmawati Azzahra',
+        scope: 'Ma’had Putri · Lantai 4 Putri (Kamar 403–413)',
+        identifier: 'mudabbirah.i4@simahad.uinkendari.test',
       },
       {
         portal: 'PENGASUH',
@@ -726,7 +740,7 @@ async function startServer() {
         id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
         userId: adm.id,
         title: `Verifikasi Pendaftaran Akun Baru (${ticketCode})`,
-        message: `${fullName} mendaftar sebagai ${requestedRole} (${nim || email}). Buka Pengaturan Sistem -> Verifikasi Akun untuk memproses.`,
+        message: `${fullName} mendaftar sebagai ${requestedRole} (${nim || email}). Buka menu Verifikasi Akun untuk memproses.`,
         type: 'TINDAK_LANJUT',
         read: false,
         createdAt: nowIso,
@@ -791,7 +805,7 @@ async function startServer() {
         id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
         userId: adm.id,
         title: `Permohonan Reset Kata Sandi (${ticketCode})`,
-        message: `Permohonan reset sandi untuk identitas "${identifier}"${matched ? ` (${matched.fullName})` : ''}. Proses di Pengaturan Sistem -> Verifikasi Akun.`,
+        message: `Permohonan reset sandi untuk identitas "${identifier}"${matched ? ` (${matched.fullName})` : ''}. Proses melalui menu Verifikasi Akun.`,
         type: 'TINDAK_LANJUT',
         read: false,
         createdAt: nowIso,
@@ -865,6 +879,7 @@ async function startServer() {
     let scopeDormitoryId: string | undefined = reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri';
     let scopeFloorId: string | undefined;
     let studentId: string | undefined;
+    const requiresProfileOnboarding = reg.requestedRole === 'MAHASANTRI';
 
     if (reg.requestedRole === 'MUDABBIR') {
       const floor = dataset.floors.find((f) => f.dormitoryId === scopeDormitoryId);
@@ -872,25 +887,15 @@ async function startServer() {
     }
 
     if (reg.requestedRole === 'MAHASANTRI') {
-      const availableRoom =
-        dataset.rooms.find(
-          (r) => r.dormitoryId === scopeDormitoryId && r.status === 'AKTIF' && r.occupiedCount < r.capacity
-        ) || dataset.rooms.find((r) => r.dormitoryId === scopeDormitoryId);
-      const targetFloor = dataset.floors.find((f) => f.id === availableRoom?.floorId) || dataset.floors.find((f) => f.dormitoryId === scopeDormitoryId);
-      scopeFloorId = targetFloor?.id;
       studentId = `stu_${crypto.randomBytes(5).toString('hex')}`;
-
-      if (availableRoom) {
-        availableRoom.occupiedCount += 1;
-      }
-
+      // Penempatan lantai & kamar wajib diisi oleh Mahasantri pada saat login pertama kali
       const newStudent: Student = {
         id: studentId,
         userId,
         nim: reg.nim || `202599${String(dataset.students.length + 1).padStart(4, '0')}`,
         fullName: reg.fullName,
         gender: reg.gender,
-        birthPlaceDate: 'Kendari, -',
+        birthPlaceDate: '',
         religion: 'Islam',
         citizenship: 'WNI (Indonesia)',
         facultyId: reg.facultyId || dataset.faculties[0]?.id || 'fac_ftik',
@@ -903,15 +908,16 @@ async function startServer() {
         coachingPeriod: dataset.institution.activePeriod,
         coachingStatus: 'AKTIF',
         dormitoryId: scopeDormitoryId,
-        floorId: scopeFloorId || 'floor_putra_1',
-        roomId: availableRoom?.id || 'room_floor_putra_1_1',
-        mentorId: targetFloor?.mentorId || 'usr_pengasuh_1',
-        floorLeaderId: targetFloor?.floorLeaderId || 'usr_mudabbir_1',
-        coachingGroupId: `grp_${scopeFloorId || 'floor_putra_1'}`,
-        address: 'Sulawesi Tenggara',
+        floorId: '',
+        roomId: '',
+        mentorId: '',
+        floorLeaderId: '',
+        coachingGroupId: '',
+        address: '',
         province: 'Sulawesi Tenggara',
-        emergencyContact: reg.phone,
-        guardianContact: '-',
+        emergencyContact: '',
+        guardianContact: '',
+        profileCompleted: false,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -933,6 +939,7 @@ async function startServer() {
       scopeDormitoryId,
       scopeFloorId,
       studentId,
+      requiresProfileOnboarding,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -948,6 +955,18 @@ async function startServer() {
     reg.reviewedBy = actor.fullName;
     reg.reviewNote = reviewNote || 'Diverifikasi dan diaktifkan oleh Administrator.';
     reg.reviewedAt = nowIso;
+
+    if (reg.requestedRole === 'MAHASANTRI') {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: newUser.id,
+        title: 'Akun Diverifikasi — Lengkapi Data Diri & Asrama',
+        message: 'Akun Anda telah aktif. Silakan lengkapi formulir biodata profil pengguna serta pilih gedung, lantai, dan nomor kamar asrama Anda.',
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
 
     appendAudit(actor, 'REGISTRATION_APPROVED', 'REGISTRATION', `Menyetujui pendaftaran ${reg.ticketCode} dan mengaktifkan akun ${newUser.fullName} (${newUser.role}).`, true);
     res.json({ ok: true, registration: reg, user: newUser });
@@ -1262,6 +1281,215 @@ async function startServer() {
 
     appendAudit(user, 'UPDATE_OWN_PROFILE', 'PROFILE', `Pengguna ${user.fullName} memperbarui data profil pribadi.`, true);
     res.json({ ok: true, user });
+  });
+
+  // Mandatory First-Login Onboarding for Verified Mahasantri:
+  // Captures complete personal profile + Dormitory (Putra/Putri), Floor, and Room placement,
+  // syncing automatically into Admin Master Data and the assigned Floor Mudabbir/Mudabbirah portal.
+  app.post('/api/profile/onboarding', requireAuth, requireRoles('MAHASANTRI'), (req: AuthenticatedRequest, res) => {
+    const user = req.currentUser!;
+    if (!user.studentId) {
+      res.status(400).json({ error: 'Data mahasantri tidak terhubung dengan akun ini.' });
+      return;
+    }
+    const stu = dataset.students.find((s) => s.id === user.studentId);
+    if (!stu) {
+      res.status(404).json({ error: 'Profil mahasantri tidak ditemukan.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const dormitoryId = sanitizePlainText(body.dormitoryId ?? '', 60);
+    const floorId = sanitizePlainText(body.floorId ?? '', 60);
+    const roomId = sanitizePlainText(body.roomId ?? '', 60);
+
+    const dormitory = dataset.dormitories.find((d) => d.id === dormitoryId && d.status === 'AKTIF');
+    if (!dormitory) {
+      res.status(400).json({ error: 'Pilih gedung asrama yang valid (Ma’had Putra atau Ma’had Putri).' });
+      return;
+    }
+    const floor = dataset.floors.find((f) => f.id === floorId && f.dormitoryId === dormitory.id);
+    if (!floor) {
+      res.status(400).json({ error: 'Lantai hunian tidak sesuai dengan gedung asrama yang dipilih.' });
+      return;
+    }
+    const room = dataset.rooms.find((r) => r.id === roomId && r.floorId === floor.id && r.dormitoryId === dormitory.id);
+    if (!room) {
+      res.status(400).json({ error: 'Nomor kamar tidak ditemukan pada lantai yang dipilih.' });
+      return;
+    }
+    if (room.status !== 'AKTIF') {
+      res.status(400).json({ error: `Kamar ${room.roomNumber} sedang tidak aktif atau dalam perbaikan.` });
+      return;
+    }
+    if (stu.roomId !== room.id && room.occupiedCount >= room.capacity) {
+      res.status(400).json({
+        error: `Kapasitas Kamar ${room.roomNumber} sudah penuh (${room.occupiedCount}/${room.capacity}). Silakan pilih kamar lain.`,
+      });
+      return;
+    }
+
+    // Validate required identity fields
+    const phone = sanitizePlainText(body.phone ?? stu.phone, 30);
+    const nik = sanitizePlainText(body.nik ?? '', 24);
+    const birthPlaceDate = sanitizePlainText(body.birthPlaceDate ?? '', 100);
+    const address = sanitizePlainText(body.address ?? '', 240);
+    const village = sanitizePlainText(body.village ?? '', 100);
+    const district = sanitizePlainText(body.district ?? '', 100);
+    const city = sanitizePlainText(body.city ?? '', 100);
+    const province = sanitizePlainText(body.province ?? 'Sulawesi Tenggara', 100);
+    const fatherName = sanitizePlainText(body.fatherName ?? '', 120);
+    const motherName = sanitizePlainText(body.motherName ?? '', 120);
+    const guardianName = sanitizePlainText(body.guardianName ?? '', 120);
+    const guardianPhone = sanitizePlainText(body.guardianPhone ?? '', 30);
+    const emergencyContact = sanitizePlainText(body.emergencyContact ?? '', 120);
+
+    if (!phone || !nik || !birthPlaceDate) {
+      res.status(400).json({ error: 'Nomor HP/WhatsApp, NIK, dan Tempat/Tanggal Lahir wajib diisi.' });
+      return;
+    }
+    if (!address || !village || !district || !city) {
+      res.status(400).json({ error: 'Alamat lengkap domisili asal (Jalan, Desa/Kelurahan, Kecamatan, Kab/Kota) wajib diisi.' });
+      return;
+    }
+    if (!fatherName || !motherName) {
+      res.status(400).json({ error: 'Nama lengkap Ayah dan Ibu kandung wajib diisi.' });
+      return;
+    }
+    if (!guardianName || !guardianPhone || !emergencyContact) {
+      res.status(400).json({ error: 'Nama Wali, Nomor HP Wali, dan Kontak Darurat wajib diisi.' });
+      return;
+    }
+
+    // Optional profile photo validation
+    if (body.photoDataUrl !== undefined && body.photoDataUrl !== null && body.photoDataUrl !== '') {
+      const str = String(body.photoDataUrl);
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(str) || str.length > 450_000) {
+        res.status(400).json({ error: 'Format foto profil tidak valid. Gunakan PNG/JPG/WEBP maksimal 300 KB.' });
+        return;
+      }
+      user.photoDataUrl = str;
+    }
+
+    // Optional faculty / study program verification
+    const facultyId = sanitizePlainText(body.facultyId ?? stu.facultyId, 60);
+    const studyProgramId = sanitizePlainText(body.studyProgramId ?? stu.studyProgramId, 60);
+    const validFac = dataset.faculties.find((f) => f.id === facultyId);
+    const validProdi = dataset.studyPrograms.find((p) => p.id === studyProgramId && p.facultyId === facultyId);
+    if (validFac) stu.facultyId = validFac.id;
+    if (validProdi) stu.studyProgramId = validProdi.id;
+
+    // Update room occupancy atomically
+    if (stu.roomId && stu.roomId !== room.id) {
+      const prevRoom = dataset.rooms.find((r) => r.id === stu.roomId);
+      if (prevRoom && prevRoom.occupiedCount > 0) {
+        prevRoom.occupiedCount -= 1;
+      }
+    }
+    if (stu.roomId !== room.id) {
+      room.occupiedCount += 1;
+    }
+
+    const nowIso = new Date().toISOString();
+    const resolvedGender = dormitory.category; // Keep student gender strictly aligned with chosen dormitory sector
+
+    // Update Student record with complete personal profile & floor/room placement
+    stu.gender = resolvedGender;
+    stu.phone = phone;
+    stu.nik = nik;
+    stu.birthPlaceDate = birthPlaceDate;
+    stu.religion = sanitizePlainText(body.religion ?? 'Islam', 40) || 'Islam';
+    stu.citizenship = sanitizePlainText(body.citizenship ?? 'WNI (Indonesia)', 50) || 'WNI (Indonesia)';
+    stu.bloodType = sanitizePlainText(body.bloodType ?? '', 20);
+
+    stu.address = address;
+    stu.rtRw = sanitizePlainText(body.rtRw ?? '', 30);
+    stu.village = village;
+    stu.district = district;
+    stu.city = city;
+    stu.province = province || 'Sulawesi Tenggara';
+    stu.postalCode = sanitizePlainText(body.postalCode ?? '', 16);
+    stu.residenceType = sanitizePlainText(body.residenceType ?? 'Asrama UPT. Ma’had Al-Jami’ah', 120);
+
+    stu.fatherName = fatherName;
+    stu.fatherAliveStatus = sanitizePlainText(body.fatherAliveStatus ?? 'Masih Hidup', 40);
+    stu.fatherEducation = sanitizePlainText(body.fatherEducation ?? '', 60);
+    stu.fatherOccupation = sanitizePlainText(body.fatherOccupation ?? '', 80);
+    stu.fatherIncomeRange = sanitizePlainText(body.fatherIncomeRange ?? '', 80);
+    stu.fatherPhone = sanitizePlainText(body.fatherPhone ?? '', 30);
+
+    stu.motherName = motherName;
+    stu.motherAliveStatus = sanitizePlainText(body.motherAliveStatus ?? 'Masih Hidup', 40);
+    stu.motherEducation = sanitizePlainText(body.motherEducation ?? '', 60);
+    stu.motherOccupation = sanitizePlainText(body.motherOccupation ?? '', 80);
+    stu.motherIncomeRange = sanitizePlainText(body.motherIncomeRange ?? '', 80);
+    stu.motherPhone = sanitizePlainText(body.motherPhone ?? '', 30);
+    stu.parentsAddress = sanitizePlainText(body.parentsAddress ?? address, 260);
+
+    stu.guardianName = guardianName;
+    stu.guardianRelation = sanitizePlainText(body.guardianRelation ?? 'Orang Tua / Wali', 60);
+    stu.guardianOccupation = sanitizePlainText(body.guardianOccupation ?? '', 80);
+    stu.guardianPhone = guardianPhone;
+    stu.guardianAddress = sanitizePlainText(body.guardianAddress ?? address, 260);
+    stu.emergencyContact = emergencyContact;
+    stu.guardianContact = `${guardianName} (${guardianPhone})`;
+
+    // Sync Dormitory, Floor, Room, Mudabbir/Mudabbirah & Pengasuh
+    stu.dormitoryId = dormitory.id;
+    stu.floorId = floor.id;
+    stu.roomId = room.id;
+    stu.floorLeaderId = floor.floorLeaderId || '';
+    stu.mentorId = floor.mentorId || '';
+    stu.coachingGroupId = `grp_${floor.id}`;
+    stu.profileCompleted = true;
+    stu.updatedAt = nowIso;
+
+    // Sync UserAccount
+    user.gender = resolvedGender;
+    user.roleLabel = resolvedGender === 'PUTRA' ? 'Mahasantri Putra' : 'Mahasantri Putri';
+    user.phone = phone;
+    user.address = address;
+    user.scopeDormitoryId = dormitory.id;
+    user.scopeFloorId = floor.id;
+    user.requiresProfileOnboarding = false;
+    user.updatedAt = nowIso;
+
+    // Automatically notify the Floor Mudabbir / Mudabbirah so they see the newly assigned Mahasantri
+    if (floor.floorLeaderId) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: floor.floorLeaderId,
+        title: `Mahasantri Baru Masuk di ${floor.name}`,
+        message: `${stu.fullName} (NIM ${stu.nim}) telah melengkapi biodata dan menempati Kamar ${room.roomNumber} (${dormitory.name} — ${floor.name}). Data otomatis masuk ke daftar binaan Anda.`,
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+
+    // Notify Admins so they know full identity data is ready for download
+    const adminTargets = dataset.users.filter((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN_OPERATOR');
+    for (const adm of adminTargets) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: adm.id,
+        title: `Data Identitas Mahasantri Lengkap (${dormitory.name})`,
+        message: `${stu.fullName} (NIM ${stu.nim}) telah mengisi biodata lengkap & menempati ${floor.name}, Kamar ${room.roomNumber}.`,
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+
+    appendAudit(
+      user,
+      'MAHASANTRI_ONBOARDING_COMPLETED',
+      'STUDENT',
+      `${stu.fullName} (${stu.nim}) melengkapi profil perdana & memilih ${dormitory.name}, ${floor.name}, Kamar ${room.roomNumber}.`,
+      true
+    );
+
+    res.json({ ok: true, user, student: stu });
   });
 
   // =========================================================================

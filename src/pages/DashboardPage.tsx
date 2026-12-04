@@ -1,11 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
+  BookOpen,
   Building2,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
+  Info,
   QrCode,
   UserCheck,
   Users,
@@ -23,7 +25,8 @@ import {
   YAxis,
 } from 'recharts';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, StatusText } from '../components/UiPrimitives';
+import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { formatDateWita } from '../lib/domainLogic';
 
 function StatCard({
@@ -46,6 +49,7 @@ function StatCard({
 
 export default function DashboardPage() {
   const { user, dataset, loading } = useSimahad();
+  const [infoModal, setInfoModal] = useState<'GUIDE' | 'ABOUT' | null>(null);
 
   const metrics = useMemo(() => {
     if (!dataset) return null;
@@ -117,6 +121,66 @@ export default function DashboardPage() {
   if (loading || !dataset || !user || !metrics) {
     return <LoadingSkeleton rows={6} />;
   }
+
+  const inst = dataset.institution;
+
+  const infoQuickBar = (
+    <>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-[#093F69]">Pusat Informasi &amp; Bantuan SIMA’HAD</p>
+          <p className="text-xs text-[#64748B]">
+            Baca panduan lengkap penggunaan setiap fitur sesuai peran atau lihat informasi tentang aplikasi dan tim pengembang.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setInfoModal('GUIDE')}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#005F99] bg-white border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Panduan Penggunaan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInfoModal('ABOUT')}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1E293B] bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"
+          >
+            <Info className="w-4 h-4 text-[#0075BA]" />
+            <span>Tentang Aplikasi</span>
+          </button>
+        </div>
+      </div>
+
+      <Modal
+        open={infoModal === 'GUIDE'}
+        onClose={() => setInfoModal(null)}
+        title="Panduan Penggunaan Aplikasi SIMA’HAD"
+        subtitle="Petunjuk langkah demi langkah berdasarkan peran pengguna"
+        maxWidth="max-w-5xl"
+      >
+        <ApplicationGuideContent compact />
+      </Modal>
+
+      <Modal
+        open={infoModal === 'ABOUT'}
+        onClose={() => setInfoModal(null)}
+        title="Tentang Aplikasi & Tim Pengembang"
+        subtitle="Profil sistem dan tim penyusun SIMA’HAD UPT. Ma’had Al-Jami’ah UIN Kendari"
+        maxWidth="max-w-5xl"
+      >
+        <AboutApplicationContent
+          appName={inst.appName}
+          fullName={inst.fullName}
+          unitName={inst.unitName}
+          parentInstitution={inst.parentInstitution}
+          website={inst.website || 'mahad.uinkendari.ac.id'}
+          activeCoachingYear={inst.activeCoachingYear}
+        />
+      </Modal>
+    </>
+  );
 
   // =========================================================================
   // MAHASANTRI MOBILE-OPTIMIZED PERSONAL DASHBOARD
@@ -229,6 +293,8 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        {infoQuickBar}
       </div>
     );
   }
@@ -482,6 +548,8 @@ export default function DashboardPage() {
           </Link>
         </div>
       )}
+
+      {infoQuickBar}
     </div>
   );
 }

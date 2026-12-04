@@ -1,4 +1,12 @@
 import { generateDynamicQrToken } from '../src/lib/qrTokenEngine';
+import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics';
+import {
+  buildOfficialDormitories,
+  buildOfficialFloors,
+  buildOfficialRoomId,
+  buildOfficialRooms,
+  createMudabbirahLantai4User,
+} from '../src/lib/mahadDormitoryCatalog';
 import type {
   Achievement,
   Activity,
@@ -86,45 +94,11 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     day: '2-digit',
   }).format(now);
 
-  const faculties: Faculty[] = [
-    { id: 'fac_ftik', code: 'FTIK', name: 'Fakultas Tarbiyah dan Ilmu Keguruan' },
-    { id: 'fac_febi', code: 'FEBI', name: 'Fakultas Ekonomi dan Bisnis Islam' },
-    { id: 'fac_fuad', code: 'FUAD', name: 'Fakultas Ushuluddin, Adab, dan Dakwah' },
-    { id: 'fac_fasya', code: 'FASYA', name: 'Fakultas Syariah' },
-  ];
+  const faculties: Faculty[] = UIN_KENDARI_FACULTIES.map((f) => ({ ...f }));
+  const studyPrograms: StudyProgram[] = UIN_KENDARI_STUDY_PROGRAMS.map((p) => ({ ...p }));
 
-  const studyPrograms: StudyProgram[] = [
-    { id: 'prodi_pai', facultyId: 'fac_ftik', code: 'PAI', name: 'Pendidikan Agama Islam' },
-    { id: 'prodi_pba', facultyId: 'fac_ftik', code: 'PBA', name: 'Pendidikan Bahasa Arab' },
-    { id: 'prodi_tbi', facultyId: 'fac_ftik', code: 'TBI', name: 'Tadris Bahasa Inggris' },
-    { id: 'prodi_pbs', facultyId: 'fac_febi', code: 'PBS', name: 'Perbankan Syariah' },
-    { id: 'prodi_es', facultyId: 'fac_febi', code: 'ES', name: 'Ekonomi Syariah' },
-    { id: 'prodi_iat', facultyId: 'fac_fuad', code: 'IAT', name: 'Ilmu Al-Qur’an dan Tafsir' },
-    { id: 'prodi_kpi', facultyId: 'fac_fuad', code: 'KPI', name: 'Komunikasi dan Penyiaran Islam' },
-    { id: 'prodi_hki', facultyId: 'fac_fasya', code: 'HKI', name: 'Hukum Keluarga Islam' },
-  ];
-
-  // 2 Gedung Ma’had (Ma’had Putra & Ma’had Putri)
-  const dormitories: Dormitory[] = [
-    {
-      id: 'dorm_putra',
-      code: 'MP-01',
-      name: 'Ma’had Putra',
-      category: 'PUTRA',
-      status: 'AKTIF',
-      addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Sektor Putra',
-      imageUrl: '/assets/images/dorm_putra_exterior_1796254993036.jpg',
-    },
-    {
-      id: 'dorm_putri',
-      code: 'MI-02',
-      name: 'Ma’had Putri',
-      category: 'PUTRI',
-      status: 'AKTIF',
-      addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Sektor Putri',
-      imageUrl: '/assets/images/dorm_putri_exterior_1796254994268.jpg',
-    },
-  ];
+  // 2 Gedung Ma’had (Ma’had Putra: 3 Lantai / 43 Kamar & Ma’had Putri: 4 Lantai / 45 Kamar)
+  const dormitories: Dormitory[] = buildOfficialDormitories();
 
   // Staff Accounts: 1 Super Admin, 1 Admin/Operator, 2 Pimpinan, 4 Pengasuh, 6 Mudabbir/Mudabbirah
   const staffUsers: UserAccount[] = [
@@ -328,39 +302,14 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       createdAt: '2025-08-01T01:00:00.000Z',
       updatedAt: nowIso,
     },
+    createMudabbirahLantai4User(nowIso),
   ];
 
-  // 6 Lantai (3 Putra, 3 Putri)
-  const floors: Floor[] = [
-    { id: 'floor_putra_1', dormitoryId: 'dorm_putra', floorNumber: 1, name: 'Lantai 1 Putra', floorLeaderId: 'usr_mudabbir_1', mentorId: 'usr_pengasuh_1' },
-    { id: 'floor_putra_2', dormitoryId: 'dorm_putra', floorNumber: 2, name: 'Lantai 2 Putra', floorLeaderId: 'usr_mudabbir_2', mentorId: 'usr_pengasuh_1' },
-    { id: 'floor_putra_3', dormitoryId: 'dorm_putra', floorNumber: 3, name: 'Lantai 3 Putra', floorLeaderId: 'usr_mudabbir_3', mentorId: 'usr_pengasuh_2' },
-    { id: 'floor_putri_1', dormitoryId: 'dorm_putri', floorNumber: 1, name: 'Lantai 1 Putri', floorLeaderId: 'usr_mudabbir_4', mentorId: 'usr_pengasuh_3' },
-    { id: 'floor_putri_2', dormitoryId: 'dorm_putri', floorNumber: 2, name: 'Lantai 2 Putri', floorLeaderId: 'usr_mudabbir_5', mentorId: 'usr_pengasuh_3' },
-    { id: 'floor_putri_3', dormitoryId: 'dorm_putri', floorNumber: 3, name: 'Lantai 3 Putri', floorLeaderId: 'usr_mudabbir_6', mentorId: 'usr_pengasuh_4' },
-  ];
+  // 7 Lantai Resmi (3 Lantai Putra, 4 Lantai Putri) & 88 Kamar Resmi (43 Putra, 45 Putri)
+  const floors: Floor[] = buildOfficialFloors();
+  const rooms: Room[] = buildOfficialRooms();
 
-  // 24 Kamar (4 kamar per lantai, kapasitas 5–6 -> total 132 bed, 120 mahasantri)
-  const rooms: Room[] = [];
-  floors.forEach((fl) => {
-    const prefix = fl.dormitoryId === 'dorm_putra' ? 'P' : 'I';
-    for (let r = 1; r <= 4; r++) {
-      const roomNum = `${prefix}-${fl.floorNumber}0${r}`;
-      const capacity = r <= 2 ? 6 : 5; // 2 rooms cap 6, 2 rooms cap 5 => 22 per floor, 132 total
-      rooms.push({
-        id: `room_${fl.id}_${r}`,
-        dormitoryId: fl.dormitoryId,
-        floorId: fl.id,
-        roomNumber: roomNum,
-        capacity,
-        occupiedCount: 0,
-        status: 'AKTIF',
-        inventorySummary: `${capacity} Dipan, ${capacity} Lemari, 2 Meja Belajar, 1 Kipas Angin`,
-      });
-    }
-  });
-
-  // 120 Mahasantri (60 Putra, 60 Putri -> 20 per lantai -> 5 per kamar)
+  // 120 Mahasantri (60 Putra across 3 floors = 20/floor, 60 Putri across 4 floors = 15/floor)
   const students: Student[] = [];
   const studentUsers: UserAccount[] = [];
   let seq = 1;
@@ -368,9 +317,10 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
   floors.forEach((fl) => {
     const isPutra = fl.dormitoryId === 'dorm_putra';
     const floorRooms = rooms.filter((rm) => rm.floorId === fl.id);
+    const studentsOnFloor = isPutra ? 20 : 15;
 
-    for (let idxOnFloor = 0; idxOnFloor < 20; idxOnFloor++) {
-      const room = floorRooms[Math.floor(idxOnFloor / 5)];
+    for (let idxOnFloor = 0; idxOnFloor < studentsOnFloor; idxOnFloor++) {
+      const room = floorRooms[idxOnFloor % floorRooms.length];
       room.occupiedCount += 1;
 
       const firstPool = isPutra ? MALE_FIRST_NAMES : FEMALE_FIRST_NAMES;
@@ -474,6 +424,7 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
         guardianAddress: fullAddressText,
         emergencyContact: `${motherName} (${motherPhone})`,
         guardianContact: `${guardianName} (${guardianPhone})`,
+        profileCompleted: true,
         createdAt: '2025-08-15T02:00:00.000Z',
         updatedAt: nowIso,
       });
@@ -492,6 +443,7 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
         scopeDormitoryId: fl.dormitoryId,
         scopeFloorId: fl.id,
         studentId,
+        requiresProfileOnboarding: false,
         createdAt: '2025-08-15T02:00:00.000Z',
         updatedAt: nowIso,
       });
@@ -1211,12 +1163,12 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       nim: students[2].nim,
       fromDormitoryId: 'dorm_putra',
       fromFloorId: 'floor_putra_1',
-      fromRoomId: 'room_floor_putra_1_2',
-      fromRoomNumber: 'P-102',
+      fromRoomId: buildOfficialRoomId('dorm_putra', '2'),
+      fromRoomNumber: '2',
       toDormitoryId: 'dorm_putra',
       toFloorId: 'floor_putra_1',
-      toRoomId: 'room_floor_putra_1_1',
-      toRoomNumber: 'P-101',
+      toRoomId: buildOfficialRoomId('dorm_putra', '1'),
+      toRoomNumber: '1',
       reason: 'Penyesuaian kelompok halaqah tahsin tingkat lanjut.',
       approvedBy: 'Andi Rahmatullah, S.Kom.',
       createdAt: new Date(nowMs - 86400000 * 10).toISOString(),
@@ -1228,8 +1180,8 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       id: 'facrep_001',
       dormitoryId: 'dorm_putra',
       floorId: 'floor_putra_2',
-      roomId: 'room_floor_putra_2_3',
-      roomNumber: 'P-203',
+      roomId: buildOfficialRoomId('dorm_putra', '16'),
+      roomNumber: '16',
       itemName: 'Lampu LED Kamar',
       description: 'Lampu utama berkedip dan perlu penggantian ballast.',
       severity: 'RINGAN',
@@ -1241,8 +1193,8 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       id: 'facrep_002',
       dormitoryId: 'dorm_putri',
       floorId: 'floor_putri_1',
-      roomId: 'room_floor_putri_1_2',
-      roomNumber: 'I-102',
+      roomId: buildOfficialRoomId('dorm_putri', '104'),
+      roomNumber: '104',
       itemName: 'Kran Air Kamar Mandi',
       description: 'Kran bocor halus di sisi kanan, perlu penggantian seal.',
       severity: 'SEDANG',
@@ -1370,19 +1322,11 @@ export function createEmptyDataset(): SimahadDataset {
         updatedAt: nowIso,
       },
     ],
-    faculties: [
-      { id: 'fac_ftik', code: 'FTIK', name: 'Fakultas Tarbiyah dan Ilmu Keguruan' },
-      { id: 'fac_febi', code: 'FEBI', name: 'Fakultas Ekonomi dan Bisnis Islam' },
-      { id: 'fac_fuad', code: 'FUAD', name: 'Fakultas Ushuluddin, Adab, dan Dakwah' },
-      { id: 'fac_fasya', code: 'FASYA', name: 'Fakultas Syariah' },
-    ],
-    studyPrograms: [
-      { id: 'prodi_pai', facultyId: 'fac_ftik', code: 'PAI', name: 'Pendidikan Agama Islam' },
-      { id: 'prodi_pbs', facultyId: 'fac_febi', code: 'PBS', name: 'Perbankan Syariah' },
-    ],
-    dormitories: [],
-    floors: [],
-    rooms: [],
+    faculties: UIN_KENDARI_FACULTIES.map((f) => ({ ...f })),
+    studyPrograms: UIN_KENDARI_STUDY_PROGRAMS.map((p) => ({ ...p })),
+    dormitories: buildOfficialDormitories(),
+    floors: buildOfficialFloors(),
+    rooms: buildOfficialRooms(),
     roomTransfers: [],
     facilityReports: [],
     students: [],

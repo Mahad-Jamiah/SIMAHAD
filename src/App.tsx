@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SimahadProvider, useSimahad } from './context/SimahadContext';
 import { ToastStack } from './components/UiPrimitives';
@@ -18,6 +18,8 @@ import EvaluationsPage from './pages/EvaluationsPage';
 import LettersPage from './pages/LettersPage';
 import AnnouncementsPage from './pages/AnnouncementsPage';
 import ProfilePage from './pages/ProfilePage';
+import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
+import AccountVerificationPage from './pages/AccountVerificationPage';
 import { AuditLogsPage, ReportsPage, SettingsPage } from './pages/ReportsAuditSettingsPage';
 import type { SystemRole } from './types/simahad';
 
@@ -29,8 +31,16 @@ function ProtectedRoute({
   allowedRoles?: SystemRole[];
 }) {
   const { user } = useSimahad();
+  const location = useLocation();
   if (!user) {
     return <Navigate to="/login" replace />;
+  }
+  const isOnboardingPath = location.pathname === '/app/lengkapi-profil';
+  if (user.role === 'MAHASANTRI' && user.requiresProfileOnboarding && !isOnboardingPath) {
+    return <Navigate to="/app/lengkapi-profil" replace />;
+  }
+  if (isOnboardingPath && (!user.requiresProfileOnboarding || user.role !== 'MAHASANTRI')) {
+    return <Navigate to="/app" replace />;
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return <Navigate to="/app" replace />;
@@ -54,6 +64,14 @@ function SimahadRouter() {
           }
         >
           <Route index element={<DashboardPage />} />
+          <Route
+            path="lengkapi-profil"
+            element={
+              <ProtectedRoute allowedRoles={['MAHASANTRI']}>
+                <MahasantriOnboardingPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="mahasantri"
             element={
@@ -106,6 +124,14 @@ function SimahadRouter() {
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN']}>
                 <AuditLogsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="verifikasi-akun"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR']}>
+                <AccountVerificationPage />
               </ProtectedRoute>
             }
           />

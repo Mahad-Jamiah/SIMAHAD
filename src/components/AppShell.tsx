@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   User,
   UserCheck,
   Users,
@@ -148,6 +149,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN'],
       },
       {
+        to: '/app/verifikasi-akun',
+        label: 'Verifikasi Akun',
+        icon: ShieldCheck,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR'],
+      },
+      {
         to: '/app/pengaturan',
         label: 'Pengaturan Sistem',
         icon: Settings,
@@ -171,8 +178,10 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/pengumuman': 'Pengumuman & Notifikasi',
   '/app/laporan': 'Monitoring & Pelaporan',
   '/app/audit': 'Jejak Audit Sistem',
+  '/app/verifikasi-akun': 'Verifikasi Akun & Reset Sandi',
   '/app/pengaturan': 'Pengaturan Kelembagaan & RBAC',
   '/app/profil': 'Profil Pengguna',
+  '/app/lengkapi-profil': 'Lengkapi Profil & Penempatan Asrama',
 };
 
 export default function AppShell() {
@@ -265,6 +274,43 @@ export default function AppShell() {
 
   const currentTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
   const inst = dataset?.institution;
+  const isMandatoryOnboarding = user.role === 'MAHASANTRI' && Boolean(user.requiresProfileOnboarding);
+
+  if (isMandatoryOnboarding) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b-2 border-[#EDC72A] px-4 lg:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <InstitutionLogo logoDataUrl={inst?.logoDataUrl} size="sm" />
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#093F69] truncate">{inst?.appName || 'SIMA’HAD'} · UIN Kendari</p>
+              <p className="text-[11px] text-[#64748B] truncate">{currentTitle}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden sm:block text-right">
+              <p className="text-xs font-semibold text-[#1E293B]">{user.fullName}</p>
+              <p className="text-[11px] text-[#64748B]">{user.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                navigate('/');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 p-4 lg:p-6 w-full mx-auto">
+          <Outlet />
+        </main>
+      </div>
+    );
+  }
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-gradient-to-b from-[#093F69] to-[#062C4B] text-slate-200 select-none">

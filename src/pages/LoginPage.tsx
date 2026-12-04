@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
+import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../lib/uinKendariAcademics';
 
 interface DemoDirectoryItem {
   portal: string;
@@ -97,27 +98,31 @@ export default function LoginPage() {
     [demoAccounts, demoFilter]
   );
 
-  const faculties = publicOverview?.faculties ?? [
-    { id: 'fac_ftik', code: 'FTIK', name: 'Fakultas Tarbiyah dan Ilmu Keguruan' },
-    { id: 'fac_febi', code: 'FEBI', name: 'Fakultas Ekonomi dan Bisnis Islam' },
-    { id: 'fac_fuad', code: 'FUAD', name: 'Fakultas Ushuluddin, Adab, dan Dakwah' },
-    { id: 'fac_fasya', code: 'FASYA', name: 'Fakultas Syariah' },
-  ];
+  const faculties = useMemo(
+    () => (publicOverview?.faculties && publicOverview.faculties.length > 0 ? publicOverview.faculties : UIN_KENDARI_FACULTIES),
+    [publicOverview?.faculties]
+  );
 
-  const studyPrograms = useMemo(() => {
-    const allProdi = publicOverview?.studyPrograms ?? [
-      { id: 'prodi_pai', facultyId: 'fac_ftik', code: 'PAI', name: 'Pendidikan Agama Islam' },
-      { id: 'prodi_pba', facultyId: 'fac_ftik', code: 'PBA', name: 'Pendidikan Bahasa Arab' },
-      { id: 'prodi_pbs', facultyId: 'fac_febi', code: 'PBS', name: 'Perbankan Syariah' },
-      { id: 'prodi_iat', facultyId: 'fac_fuad', code: 'IAT', name: 'Ilmu Al-Qur’an dan Tafsir' },
-      { id: 'prodi_hki', facultyId: 'fac_fasya', code: 'HKI', name: 'Hukum Keluarga Islam' },
-    ];
-    return allProdi.filter((p) => p.facultyId === regForm.facultyId);
-  }, [publicOverview?.studyPrograms, regForm.facultyId]);
+  const allStudyPrograms = useMemo(
+    () =>
+      publicOverview?.studyPrograms && publicOverview.studyPrograms.length > 0
+        ? publicOverview.studyPrograms
+        : UIN_KENDARI_STUDY_PROGRAMS,
+    [publicOverview?.studyPrograms]
+  );
+
+  const studyPrograms = useMemo(
+    () => allStudyPrograms.filter((p) => p.facultyId === regForm.facultyId),
+    [allStudyPrograms, regForm.facultyId]
+  );
 
   useEffect(() => {
     if (user) {
-      navigate('/app', { replace: true });
+      if (user.role === 'MAHASANTRI' && user.requiresProfileOnboarding) {
+        navigate('/app/lengkapi-profil', { replace: true });
+      } else {
+        navigate('/app', { replace: true });
+      }
     }
   }, [user, navigate]);
 
@@ -746,9 +751,7 @@ export default function LoginPage() {
                             value={regForm.facultyId}
                             onChange={(e) => {
                               const nextFac = e.target.value;
-                              const firstProdi = (publicOverview?.studyPrograms ?? []).find(
-                                (p) => p.facultyId === nextFac
-                              );
+                              const firstProdi = allStudyPrograms.find((p) => p.facultyId === nextFac);
                               setRegForm({
                                 ...regForm,
                                 facultyId: nextFac,
@@ -776,7 +779,7 @@ export default function LoginPage() {
                           >
                             {studyPrograms.map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.name}
+                                {p.name} ({p.code})
                               </option>
                             ))}
                           </select>

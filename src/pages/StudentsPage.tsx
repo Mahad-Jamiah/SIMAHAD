@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { Download, Eye, Plus, Search, Upload } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { Download, Eye, FileSpreadsheet, FileText, Plus, Search, Upload } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, PaginationBar, StatusText } from '../components/UiPrimitives';
 import { validateStudentImportRows, type StudentImportRow } from '../lib/domainLogic';
@@ -8,10 +10,14 @@ import type { CoachingStatus, Student } from '../types/simahad';
 
 const PAGE_SIZE = 12;
 
+type GenderScopeFilter = 'ALL' | 'PUTRA' | 'PUTRI';
+type ExportGenderChoice = 'PUTRA' | 'PUTRI' | 'BOTH_SEPARATED';
+
 export default function StudentsPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
   const [search, setSearch] = useState('');
-  const [dormFilter, setDormFilter] = useState('ALL');
+  const [genderTab, setGenderTab] = useState<GenderScopeFilter>('ALL');
+  const [floorFilter, setFloorFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [facultyFilter, setFacultyFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState<'name' | 'nim'>('nim');
@@ -20,6 +26,9 @@ export default function StudentsPage() {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportChoice, setExportChoice] = useState<ExportGenderChoice>('PUTRA');
+  const [exportFloorId, setExportFloorId] = useState('ALL');
 
   // Add Student Form state
   const [form, setForm] = useState({
@@ -41,30 +50,281 @@ export default function StudentsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN_OPERATOR';
+  const showGenderSwitch =
+    user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN_OPERATOR' || user?.role === 'PIMPINAN';
+
+  const putraCount = useMemo(
+    () => (dataset ? dataset.students.filter((s) => s.gender === 'PUTRA').length : 0),
+    [dataset]
+  );
+  const putriCount = useMemo(
+    () => (dataset ? dataset.students.filter((s) => s.gender === 'PUTRI').length : 0),
+    [dataset]
+  );
+
+  const floorsForFilter = useMemo(() => {
+    if (!dataset) return [];
+    const list = dataset.floors.filter((f) => {
+      if (user?.role === 'MUDABBIR' && user.scopeFloorId) return f.id === user.scopeFloorId;
+      if (user?.role === 'PENGASUH' && user.scopeDormitoryId) return f.dormitoryId === user.scopeDormitoryId;
+      if (genderTab === 'PUTRA') return f.dormitoryId === 'dorm_putra';
+      if (genderTab === 'PUTRI') return f.dormitoryId === 'dorm_putri';
+      return true;
+    });
+    return list.sort((a, b) => a.dormitoryId.localeCompare(b.dormitoryId) || a.floorNumber - b.floorNumber);
+  }, [dataset, genderTab, user?.role, user?.scopeFloorId, user?.scopeDormitoryId]);
+
+  const floorsForExport = useMemo(() => {
+    if (!dataset) return [];
+    const list = dataset.floors.filter((f) => {
+      if (user?.role === 'MUDABBIR' && user.scopeFloorId) return f.id === user.scopeFloorId;
+      if (user?.role === 'PENGASUH' && user.scopeDormitoryId) return f.dormitoryId === user.scopeDormitoryId;
+      if (exportChoice === 'PUTRA') return f.dormitoryId === 'dorm_putra';
+      if (exportChoice === 'PUTRI') return f.dormitoryId === 'dorm_putri';
+      return true;
+    });
+    return list.sort((a, b) => a.dormitoryId.localeCompare(b.dormitoryId) || a.floorNumber - b.floorNumber);
+  }, [dataset, exportChoice, user?.role, user?.scopeFloorId, user?.scopeDormitoryId]);
 
   const filtered = useMemo(() => {
     if (!dataset) return [];
     const q = search.trim().toLowerCase();
     return dataset.students
       .filter((s) => {
-        if (dormFilter !== 'ALL' && s.dormitoryId !== dormFilter) return false;
+        if (genderTab !== 'ALL' && s.gender !== genderTab) return false;
+        if (floorFilter !== 'ALL' && s.floorId !== floorFilter) return false;
         if (statusFilter !== 'ALL' && s.coachingStatus !== statusFilter) return false;
         if (facultyFilter !== 'ALL' && s.facultyId !== facultyFilter) return false;
         if (q && !s.fullName.toLowerCase().includes(q) && !s.nim.toLowerCase().includes(q)) return false;
         return true;
       })
       .sort((a, b) => (sortBy === 'nim' ? a.nim.localeCompare(b.nim) : a.fullName.localeCompare(b.fullName)));
-  }, [dataset, search, dormFilter, statusFilter, facultyFilter, sortBy]);
+  }, [dataset, search, genderTab, floorFilter, statusFilter, facultyFilter, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   if (loading || !dataset) return <LoadingSkeleton rows={8} />;
 
-  const availableRoomsForGender = dataset.rooms.filter((r) => {
-    const d = dataset.dormitories.find((dm) => dm.id === r.dormitoryId);
-    return d?.category === form.gender && r.status === 'AKTIF' && r.occupiedCount < r.capacity;
-  });
+  const availableRoomsForGender = dataset.rooms
+    .filter((r) => {
+      const d = dataset.dormitories.find((dm) => dm.id === r.dormitoryId);
+      return d?.category === form.gender && r.status === 'AKTIF' && r.occupiedCount < r.capacity;
+    })
+    .sort((a, b) => Number(a.roomNumber) - Number(b.roomNumber));
+
+  function buildFullIdentityRows(studentsList: Student[]) {
+    return studentsList
+      .slice()
+      .sort((a, b) => a.nim.localeCompare(b.nim))
+      .map((s, idx) => {
+        const fac = dataset?.faculties.find((f) => f.id === s.facultyId);
+        const prodi = dataset?.studyPrograms.find((p) => p.id === s.studyProgramId);
+        const dorm = dataset?.dormitories.find((d) => d.id === s.dormitoryId);
+        const floor = dataset?.floors.find((fl) => fl.id === s.floorId);
+        const room = dataset?.rooms.find((r) => r.id === s.roomId);
+        const mudabbir = dataset?.users.find((u) => u.id === s.floorLeaderId);
+        const pengasuh = dataset?.users.find((u) => u.id === s.mentorId);
+        return {
+          No: idx + 1,
+          NIM: s.nim,
+          'Nama Lengkap': s.fullName,
+          'Jenis Kelamin': s.gender === 'PUTRA' ? 'Laki-laki (Putra)' : 'Perempuan (Putri)',
+          NIK: s.nik || '-',
+          'Tempat, Tanggal Lahir': s.birthPlaceDate || '-',
+          Agama: s.religion || 'Islam',
+          Kewarganegaraan: s.citizenship || 'WNI (Indonesia)',
+          'Gol. Darah': s.bloodType || '-',
+          Fakultas: fac ? `${fac.code} — ${fac.name}` : '-',
+          'Program Studi': prodi?.name || '-',
+          Angkatan: s.cohort,
+          'Status KIP': s.kipStatus,
+          'Status Pembinaan': s.coachingStatus,
+          'Kelengkapan Profil': s.profileCompleted === false ? 'Belum Lengkap' : 'Lengkap',
+          'Gedung Asrama': dorm?.name || '-',
+          Lantai: floor?.name || 'Belum Memilih Lantai',
+          'Nomor Kamar': room?.roomNumber || 'Belum Memilih Kamar',
+          'Mudabbir / Mudabbirah': mudabbir?.fullName || '-',
+          Pengasuh: pengasuh?.fullName || '-',
+          'No. HP / WhatsApp': s.phone || '-',
+          Email: s.email || '-',
+          'Alamat Jalan': s.address || '-',
+          'RT / RW': s.rtRw || '-',
+          'Kelurahan / Desa': s.village || '-',
+          Kecamatan: s.district || '-',
+          'Kabupaten / Kota': s.city || '-',
+          Provinsi: s.province || '-',
+          'Kode Pos': s.postalCode || '-',
+          'Nama Ayah': s.fatherName || '-',
+          'Pekerjaan Ayah': s.fatherOccupation || '-',
+          'No. HP Ayah': s.fatherPhone || '-',
+          'Nama Ibu': s.motherName || '-',
+          'Pekerjaan Ibu': s.motherOccupation || '-',
+          'No. HP Ibu': s.motherPhone || '-',
+          'Nama Wali': s.guardianName || '-',
+          'Hubungan Wali': s.guardianRelation || '-',
+          'No. HP Wali': s.guardianPhone || '-',
+          'Kontak Darurat': s.emergencyContact || '-',
+        };
+      });
+  }
+
+  function getExportTargetList(gender: 'PUTRA' | 'PUTRI') {
+    return (dataset?.students ?? []).filter((s) => {
+      if (s.gender !== gender) return false;
+      if (exportFloorId !== 'ALL' && s.floorId !== exportFloorId) return false;
+      return true;
+    });
+  }
+
+  function handleDownloadIdentityExcel() {
+    if (!dataset) return;
+    const wb = XLSX.utils.book_new();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    let fileName = `SIMAHAD_Identitas_Mahasantri_${dateStamp}.xlsx`;
+    let reportLabel = 'Data Identitas Mahasantri (Putra & Putri Terpisah)';
+
+    if (exportChoice === 'PUTRA') {
+      const putraList = getExportTargetList('PUTRA');
+      if (putraList.length === 0) {
+        pushToast('error', 'Tidak ada data Mahasantri Putra yang sesuai filter unduhan.');
+        return;
+      }
+      const ws = XLSX.utils.json_to_sheet(buildFullIdentityRows(putraList));
+      XLSX.utils.book_append_sheet(wb, ws, 'Mahasantri Putra');
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putra_${dateStamp}.xlsx`;
+      reportLabel = 'Data Identitas Mahasantri Laki-laki (Putra)';
+    } else if (exportChoice === 'PUTRI') {
+      const putriList = getExportTargetList('PUTRI');
+      if (putriList.length === 0) {
+        pushToast('error', 'Tidak ada data Mahasantri Putri yang sesuai filter unduhan.');
+        return;
+      }
+      const ws = XLSX.utils.json_to_sheet(buildFullIdentityRows(putriList));
+      XLSX.utils.book_append_sheet(wb, ws, 'Mahasantri Putri');
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putri_${dateStamp}.xlsx`;
+      reportLabel = 'Data Identitas Mahasantri Perempuan (Putri)';
+    } else {
+      const putraList = getExportTargetList('PUTRA');
+      const putriList = getExportTargetList('PUTRI');
+      if (putraList.length === 0 && putriList.length === 0) {
+        pushToast('error', 'Tidak ada data mahasantri untuk diunduh.');
+        return;
+      }
+      const wsPutra = XLSX.utils.json_to_sheet(
+        putraList.length > 0 ? buildFullIdentityRows(putraList) : [{ Keterangan: 'Belum ada data Mahasantri Putra' }]
+      );
+      const wsPutri = XLSX.utils.json_to_sheet(
+        putriList.length > 0 ? buildFullIdentityRows(putriList) : [{ Keterangan: 'Belum ada data Mahasantri Putri' }]
+      );
+      XLSX.utils.book_append_sheet(wb, wsPutra, 'Mahasantri Putra');
+      XLSX.utils.book_append_sheet(wb, wsPutri, 'Mahasantri Putri');
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putra_Putri_${dateStamp}.xlsx`;
+    }
+
+    XLSX.writeFile(wb, fileName);
+    void apiFetch('/api/audit/export', {
+      method: 'POST',
+      body: JSON.stringify({ reportName: reportLabel, format: 'XLSX' }),
+    }).catch(() => {});
+    setExportModalOpen(false);
+    pushToast('success', `Berhasil mengunduh ${reportLabel} dalam format Excel (.xlsx).`);
+  }
+
+  function handleDownloadIdentityPdf() {
+    if (!dataset) return;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+    const renderSection = (title: string, studentsList: Student[], isFirstPage: boolean) => {
+      if (!isFirstPage) {
+        doc.addPage();
+      }
+      doc.setFontSize(13);
+      doc.setTextColor(9, 63, 105);
+      doc.text('UPT. MA’HAD AL-JAMI’AH — UIN KENDARI', 14, 14);
+      doc.setFontSize(10);
+      doc.setTextColor(30, 41, 59);
+      doc.text(title, 14, 20);
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(
+        `Periode: ${dataset.institution.activePeriod} · Total: ${studentsList.length} Mahasantri · Tanggal Unduh: ${dateStamp}`,
+        14,
+        25
+      );
+
+      const bodyRows = studentsList
+        .slice()
+        .sort((a, b) => a.nim.localeCompare(b.nim))
+        .map((s, idx) => {
+          const fac = dataset.faculties.find((f) => f.id === s.facultyId);
+          const prodi = dataset.studyPrograms.find((p) => p.id === s.studyProgramId);
+          const floor = dataset.floors.find((fl) => fl.id === s.floorId);
+          const room = dataset.rooms.find((r) => r.id === s.roomId);
+          return [
+            String(idx + 1),
+            s.nim,
+            s.fullName,
+            `${s.nik || '-'}\n${s.birthPlaceDate || '-'}`,
+            `${fac?.code || '-'} / ${prodi?.name || '-'}`,
+            `${floor?.name || 'Belum Pilih'}\nKamar ${room?.roomNumber || '-'}`,
+            `${s.phone || '-'}\n${[s.city, s.province].filter(Boolean).join(', ') || s.address || '-'}`,
+            `Ayah: ${s.fatherName || '-'}\nWali: ${s.guardianContact || s.guardianName || '-'}`,
+          ];
+        });
+
+      autoTable(doc, {
+        startY: 29,
+        head: [['No', 'NIM', 'Nama Lengkap', 'NIK / TTL', 'Fakultas / Prodi', 'Lantai & Kamar', 'HP & Domisili', 'Orang Tua / Wali']],
+        body: bodyRows.length > 0 ? bodyRows : [['-', '-', 'Tidak ada data pada kategori ini', '-', '-', '-', '-', '-']],
+        styles: { fontSize: 7.5, cellPadding: 2 },
+        headStyles: { fillColor: [9, 63, 105], textColor: 255 },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+      });
+    };
+
+    let fileName = `SIMAHAD_Identitas_Mahasantri_${dateStamp}.pdf`;
+    let reportLabel = 'Data Identitas Mahasantri (Putra & Putri Terpisah)';
+
+    if (exportChoice === 'PUTRA') {
+      const list = getExportTargetList('PUTRA');
+      if (list.length === 0) {
+        pushToast('error', 'Tidak ada data Mahasantri Putra yang sesuai filter unduhan.');
+        return;
+      }
+      renderSection('DAFTAR IDENTITAS MAHASANTRI LAKI-LAKI (MA’HAD PUTRA)', list, true);
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putra_${dateStamp}.pdf`;
+      reportLabel = 'Data Identitas Mahasantri Laki-laki (Putra)';
+    } else if (exportChoice === 'PUTRI') {
+      const list = getExportTargetList('PUTRI');
+      if (list.length === 0) {
+        pushToast('error', 'Tidak ada data Mahasantri Putri yang sesuai filter unduhan.');
+        return;
+      }
+      renderSection('DAFTAR IDENTITAS MAHASANTRI PEREMPUAN (MA’HAD PUTRI)', list, true);
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putri_${dateStamp}.pdf`;
+      reportLabel = 'Data Identitas Mahasantri Perempuan (Putri)';
+    } else {
+      const putraList = getExportTargetList('PUTRA');
+      const putriList = getExportTargetList('PUTRI');
+      if (putraList.length === 0 && putriList.length === 0) {
+        pushToast('error', 'Tidak ada data mahasantri untuk diunduh.');
+        return;
+      }
+      renderSection('BAGIAN A — IDENTITAS MAHASANTRI LAKI-LAKI (MA’HAD PUTRA)', putraList, true);
+      renderSection('BAGIAN B — IDENTITAS MAHASANTRI PEREMPUAN (MA’HAD PUTRI)', putriList, false);
+      fileName = `SIMAHAD_Identitas_Mahasantri_Putra_Putri_${dateStamp}.pdf`;
+    }
+
+    doc.save(fileName);
+    void apiFetch('/api/audit/export', {
+      method: 'POST',
+      body: JSON.stringify({ reportName: reportLabel, format: 'PDF' }),
+    }).catch(() => {});
+    setExportModalOpen(false);
+    pushToast('success', `Berhasil mengunduh ${reportLabel} dalam format PDF resmi.`);
+  }
 
   async function handleCreateStudent(e: React.FormEvent) {
     e.preventDefault();
@@ -107,43 +367,13 @@ export default function StudentsPage() {
     }
   }
 
-  function handleExportExcel() {
-    const rows = filtered.map((s) => {
-      const fac = dataset?.faculties.find((f) => f.id === s.facultyId);
-      const prodi = dataset?.studyPrograms.find((p) => p.id === s.studyProgramId);
-      const dorm = dataset?.dormitories.find((d) => d.id === s.dormitoryId);
-      const room = dataset?.rooms.find((r) => r.id === s.roomId);
-      return {
-        NIM: s.nim,
-        'Nama Lengkap': s.fullName,
-        'Jenis Kelamin': s.gender,
-        Fakultas: fac?.code || '-',
-        'Program Studi': prodi?.name || '-',
-        Angkatan: s.cohort,
-        'Status KIP': s.kipStatus,
-        'Status Pembinaan': s.coachingStatus,
-        Asrama: dorm?.name || '-',
-        Kamar: room?.roomNumber || '-',
-      };
-    });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Data Mahasantri');
-    XLSX.writeFile(wb, `SIMAHAD_Mahasantri_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    void apiFetch('/api/audit/export', {
-      method: 'POST',
-      body: JSON.stringify({ reportName: 'Master Data Mahasantri', format: 'XLSX' }),
-    }).catch(() => {});
-    pushToast('success', 'Berhasil mengekspor data mahasantri ke Excel (.xlsx).');
-  }
-
   function handleDownloadTemplate() {
     const template = [
       {
         nim: '2025019001',
         fullName: 'Contoh Mahasantri Putra',
         gender: 'PUTRA',
-        facultyCode: 'FTIK',
+        facultyCode: 'FATIK',
         studyProgramName: 'Pendidikan Agama Islam',
         cohort: '2025',
         phone: '085241009001',
@@ -178,7 +408,7 @@ export default function StudentsPage() {
         nim: String(r.nim ?? r.NIM ?? '').trim(),
         fullName: String(r.fullName ?? r['Nama Lengkap'] ?? r.nama ?? '').trim(),
         gender: String(r.gender ?? r['Jenis Kelamin'] ?? '').trim().toUpperCase(),
-        facultyCode: String(r.facultyCode ?? r.Fakultas ?? 'FTIK').trim(),
+        facultyCode: String(r.facultyCode ?? r.Fakultas ?? 'FATIK').trim(),
         studyProgramName: String(r.studyProgramName ?? r['Program Studi'] ?? 'PAI').trim(),
         cohort: String(r.cohort ?? r.Angkatan ?? '2025').trim(),
         phone: String(r.phone ?? r.Telepon ?? '').trim(),
@@ -211,23 +441,38 @@ export default function StudentsPage() {
     }
   }
 
+  const exportPreviewCount =
+    exportChoice === 'PUTRA'
+      ? getExportTargetList('PUTRA').length
+      : exportChoice === 'PUTRI'
+        ? getExportTargetList('PUTRI').length
+        : getExportTargetList('PUTRA').length + getExportTargetList('PUTRI').length;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold text-[#093F69]">Master Data Mahasantri</h1>
           <p className="text-xs text-[#64748B]">
-            Database terpusat mahasantri penerima Beasiswa KIP Kuliah beserta penempatan asrama dan pembina.
+            Database identitas mahasantri terintegrasi otomatis dengan formulir biodata, penempatan lantai, dan pembina asrama.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1E293B] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            onClick={() => {
+              if (genderTab === 'PUTRA') setExportChoice('PUTRA');
+              else if (genderTab === 'PUTRI') setExportChoice('PUTRI');
+              else if (user?.scopeDormitoryId === 'dorm_putri') setExportChoice('PUTRI');
+              else if (user?.scopeDormitoryId === 'dorm_putra') setExportChoice('PUTRA');
+              else setExportChoice('PUTRA');
+              setExportFloorId(floorFilter);
+              setExportModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-[#157a37] whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Excel
+            Unduh Data Identitas
           </button>
           {canManage && (
             <>
@@ -252,9 +497,41 @@ export default function StudentsPage() {
         </div>
       </div>
 
+      {/* Separated Putra / Putri Switcher */}
+      {showGenderSwitch && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          {[
+            { key: 'ALL' as GenderScopeFilter, label: 'Semua Mahasantri', count: dataset.students.length },
+            { key: 'PUTRA' as GenderScopeFilter, label: 'Mahasantri Laki-laki (Ma’had Putra)', count: putraCount },
+            { key: 'PUTRI' as GenderScopeFilter, label: 'Mahasantri Perempuan (Ma’had Putri)', count: putriCount },
+          ].map((tab) => {
+            const active = genderTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                data-testid={`gender-tab-${tab.key.toLowerCase()}`}
+                onClick={() => {
+                  setGenderTab(tab.key);
+                  setFloorFilter('ALL');
+                  setPage(1);
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#093F69] text-white border-[#093F69]'
+                    : 'bg-white text-[#1E293B] border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {tab.label} <span className="tabular-nums opacity-85">({tab.count})</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Filters Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="relative lg:col-span-2">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+        <div className={`relative ${user?.role === 'MUDABBIR' ? 'lg:col-span-5' : 'lg:col-span-4'}`}>
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="search"
@@ -268,22 +545,24 @@ export default function StudentsPage() {
             className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#005F99]"
           />
         </div>
-        <select
-          value={dormFilter}
-          onChange={(e) => {
-            setDormFilter(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter gedung asrama"
-          className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-        >
-          <option value="ALL">Semua Gedung Asrama</option>
-          {dataset.dormitories.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
+        {user?.role !== 'MUDABBIR' && (
+          <select
+            value={floorFilter}
+            onChange={(e) => {
+              setFloorFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter lantai asrama"
+            className="lg:col-span-2 w-full min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+          >
+            <option value="ALL">Semua Lantai ({floorsForFilter.length})</option>
+            {floorsForFilter.map((fl) => (
+              <option key={fl.id} value={fl.id}>
+                {fl.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={facultyFilter}
           onChange={(e) => {
@@ -291,7 +570,7 @@ export default function StudentsPage() {
             setPage(1);
           }}
           aria-label="Filter fakultas"
-          className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+          className={`${user?.role === 'MUDABBIR' ? 'lg:col-span-3' : 'lg:col-span-2'} w-full min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white`}
         >
           <option value="ALL">Semua Fakultas</option>
           {dataset.faculties.map((f) => (
@@ -300,30 +579,28 @@ export default function StudentsPage() {
             </option>
           ))}
         </select>
-        <div className="flex gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter status pembinaan"
-            className="flex-1 px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="AKTIF">Aktif</option>
-            <option value="CUTI">Cuti</option>
-            <option value="SELESAI">Selesai</option>
-            <option value="NONAKTIF">Nonaktif</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => setSortBy((s) => (s === 'nim' ? 'name' : 'nim'))}
-            className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-          >
-            Urut: {sortBy === 'nim' ? 'NIM' : 'Nama'}
-          </button>
-        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter status pembinaan"
+          className="lg:col-span-2 w-full min-w-0 px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="ALL">Semua Status</option>
+          <option value="AKTIF">Aktif</option>
+          <option value="CUTI">Cuti</option>
+          <option value="SELESAI">Selesai</option>
+          <option value="NONAKTIF">Nonaktif</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setSortBy((s) => (s === 'nim' ? 'name' : 'nim'))}
+          className="lg:col-span-2 w-full px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap text-center"
+        >
+          Urut: {sortBy === 'nim' ? 'NIM' : 'Nama'}
+        </button>
       </div>
 
       {/* Data Table */}
@@ -334,13 +611,13 @@ export default function StudentsPage() {
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[820px]">
+          <table className="w-full text-left border-collapse min-w-[860px]">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-[#64748B]">
                 <th className="py-2.5 px-3">NIM</th>
                 <th className="py-2.5 px-3">Nama Mahasantri</th>
                 <th className="py-2.5 px-3">Fakultas / Prodi</th>
-                <th className="py-2.5 px-3">Asrama &amp; Kamar</th>
+                <th className="py-2.5 px-3">Asrama, Lantai &amp; Kamar</th>
                 <th className="py-2.5 px-3">KIP Kuliah</th>
                 <th className="py-2.5 px-3">Status</th>
                 <th className="py-2.5 px-3 text-right">Aksi</th>
@@ -351,14 +628,16 @@ export default function StudentsPage() {
                 const fac = dataset.faculties.find((f) => f.id === stu.facultyId);
                 const prodi = dataset.studyPrograms.find((p) => p.id === stu.studyProgramId);
                 const dorm = dataset.dormitories.find((d) => d.id === stu.dormitoryId);
+                const floor = dataset.floors.find((fl) => fl.id === stu.floorId);
                 const room = dataset.rooms.find((r) => r.id === stu.roomId);
+                const needsOnboarding = stu.profileCompleted === false || !stu.roomId;
                 return (
                   <tr key={stu.id} className="hover:bg-slate-50/70">
                     <td className="py-2.5 px-3 font-mono tabular-nums text-[#1E293B]">{stu.nim}</td>
                     <td className="py-2.5 px-3">
                       <p className="font-semibold text-[#1E293B]">{stu.fullName}</p>
                       <p className="text-[11px] text-[#64748B]">
-                        {stu.gender} · Angkatan {stu.cohort}
+                        {stu.gender === 'PUTRA' ? 'Laki-laki (Putra)' : 'Perempuan (Putri)'} · Angkatan {stu.cohort}
                       </p>
                     </td>
                     <td className="py-2.5 px-3">
@@ -366,8 +645,19 @@ export default function StudentsPage() {
                       <p className="text-[11px] text-[#64748B] truncate max-w-[180px]">{prodi?.name}</p>
                     </td>
                     <td className="py-2.5 px-3">
-                      <p className="text-[#1E293B]">{room?.roomNumber || '-'}</p>
-                      <p className="text-[11px] text-[#64748B] truncate max-w-[170px]">{dorm?.name}</p>
+                      {needsOnboarding ? (
+                        <div>
+                          <p className="text-[#B45309] font-medium">Menunggu Isi Profil &amp; Kamar</p>
+                          <p className="text-[11px] text-[#64748B]">{dorm?.name || '-'}</p>
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="text-[#1E293B] font-medium">
+                            {floor?.name || '-'} · Kamar {room?.roomNumber || '-'}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] truncate max-w-[190px]">{dorm?.name}</p>
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-3">
                       <StatusText status={stu.kipStatus} />
@@ -394,12 +684,126 @@ export default function StudentsPage() {
         </div>
       )}
 
+      {/* Download Identity Modal (Separated Putra / Putri) */}
+      <Modal
+        open={exportModalOpen}
+        title="Unduh Data Identitas Lengkap Mahasantri"
+        subtitle="Pilih kategori Mahasantri Laki-laki (Putra) atau Perempuan (Putri) untuk mengunduh biodata lengkap profil pengguna."
+        onClose={() => setExportModalOpen(false)}
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="space-y-2">
+            <p className="font-semibold text-[#093F69]">1. Pilih Kategori Data Mahasantri</p>
+            <div className="grid grid-cols-1 gap-2">
+              {[
+                {
+                  key: 'PUTRA' as ExportGenderChoice,
+                  title: 'Mahasantri Laki-laki (Ma’had Putra)',
+                  desc: `Hanya data identitas lengkap mahasantri Putra (${putraCount} data tersedia).`,
+                  disabled: user?.scopeDormitoryId === 'dorm_putri',
+                },
+                {
+                  key: 'PUTRI' as ExportGenderChoice,
+                  title: 'Mahasantri Perempuan (Ma’had Putri)',
+                  desc: `Hanya data identitas lengkap mahasantri Putri (${putriCount} data tersedia).`,
+                  disabled: user?.scopeDormitoryId === 'dorm_putra',
+                },
+                {
+                  key: 'BOTH_SEPARATED' as ExportGenderChoice,
+                  title: 'Semua Mahasantri (Dipisah 2 Sheet/Bagian: Putra & Putri)',
+                  desc: 'Menghasilkan 2 sheet terpisah di Excel atau 2 bagian halaman terpisah di PDF.',
+                  disabled: Boolean(user?.scopeDormitoryId),
+                },
+              ]
+                .filter((opt) => !opt.disabled)
+                .map((opt) => {
+                  const selected = exportChoice === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      data-testid={`export-choice-${opt.key.toLowerCase()}`}
+                      onClick={() => {
+                        setExportChoice(opt.key);
+                        setExportFloorId('ALL');
+                      }}
+                      className={`text-left p-3.5 rounded-xl border-2 transition-colors ${
+                        selected
+                          ? 'border-[#005F99] bg-[#005F99]/[0.05]'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                      }`}
+                    >
+                      <p className="font-semibold text-[#093F69]">{opt.title}</p>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {exportChoice !== 'BOTH_SEPARATED' && (
+            <div>
+              <label htmlFor="export-floor-select" className="block font-semibold text-[#093F69] mb-1">
+                2. Filter Lantai (Opsional)
+              </label>
+              <select
+                id="export-floor-select"
+                value={exportFloorId}
+                onChange={(e) => setExportFloorId(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="ALL">Seluruh Lantai pada Gedung Pilihan</option>
+                {floorsForExport.map((fl) => (
+                  <option key={fl.id} value={fl.id}>
+                    {fl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="p-3 bg-[#F8FAFC] border border-slate-200 rounded-lg text-[11px] text-[#64748B] leading-relaxed">
+            <strong className="text-[#1E293B]">Kolom Identitas Termasuk:</strong> NIM, Nama, Gender, NIK, TTL, Gol.
+            Darah, Fakultas/Prodi, Gedung/Lantai/Kamar, Mudabbir/ah, Pengasuh, No. HP, Email, Alamat Domisili Lengkap,
+            Data Ayah &amp; Ibu, serta Wali &amp; Kontak Darurat ({exportPreviewCount} data siap diunduh).
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setExportModalOpen(false)}
+              className="px-4 py-2 border border-slate-200 rounded-lg font-medium"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadIdentityPdf}
+              className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#093F69] bg-white border border-[#093F69] rounded-lg hover:bg-slate-50"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Unduh PDF Resmi
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadIdentityExcel}
+              className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-[#157a37]"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Unduh Excel Lengkap (.xlsx)
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Detail Modal */}
       <Modal
         open={Boolean(selectedStudent)}
         title={selectedStudent?.fullName || ''}
         subtitle={selectedStudent ? `NIM ${selectedStudent.nim} · ${selectedStudent.email}` : ''}
         onClose={() => setSelectedStudent(null)}
+        maxWidth="max-w-2xl"
       >
         {selectedStudent && (
           <div className="space-y-5 text-xs">
@@ -407,7 +811,14 @@ export default function StudentsPage() {
               <div>
                 <dt className="text-[#64748B]">Jenis Kelamin &amp; TTL</dt>
                 <dd className="font-medium text-[#1E293B] mt-0.5">
-                  {selectedStudent.gender} · {selectedStudent.birthPlaceDate}
+                  {selectedStudent.gender === 'PUTRA' ? 'Laki-laki (Putra)' : 'Perempuan (Putri)'} ·{' '}
+                  {selectedStudent.birthPlaceDate || 'Belum diisi'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#64748B]">NIK &amp; Golongan Darah</dt>
+                <dd className="font-medium text-[#1E293B] mt-0.5 font-mono">
+                  {selectedStudent.nik || 'Belum diisi'} · Gol. {selectedStudent.bloodType || '-'}
                 </dd>
               </div>
               <div>
@@ -418,28 +829,56 @@ export default function StudentsPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Penempatan Asrama</dt>
+                <dt className="text-[#64748B]">Penempatan Asrama, Lantai &amp; Kamar</dt>
                 <dd className="font-medium text-[#1E293B] mt-0.5">
-                  {dataset.dormitories.find((d) => d.id === selectedStudent.dormitoryId)?.name} · Kamar{' '}
-                  {dataset.rooms.find((r) => r.id === selectedStudent.roomId)?.roomNumber}
+                  {dataset.dormitories.find((d) => d.id === selectedStudent.dormitoryId)?.name || '-'} ·{' '}
+                  {dataset.floors.find((fl) => fl.id === selectedStudent.floorId)?.name || 'Belum Memilih Lantai'} ·
+                  Kamar {dataset.rooms.find((r) => r.id === selectedStudent.roomId)?.roomNumber || '-'}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Pengasuh &amp; Mudabbir/ah</dt>
+                <dt className="text-[#64748B]">Pengasuh &amp; Mudabbir/ah Lantai</dt>
                 <dd className="font-medium text-[#1E293B] mt-0.5">
                   {dataset.users.find((u) => u.id === selectedStudent.mentorId)?.fullName || '-'} /{' '}
                   {dataset.users.find((u) => u.id === selectedStudent.floorLeaderId)?.fullName || '-'}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Kontak Telepon &amp; Wali</dt>
+                <dt className="text-[#64748B]">Kontak HP &amp; Kontak Darurat</dt>
                 <dd className="font-medium text-[#1E293B] mt-0.5 font-mono">
-                  {selectedStudent.phone} · Wali: {selectedStudent.guardianContact}
+                  {selectedStudent.phone || '-'} · Darurat: {selectedStudent.emergencyContact || '-'}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-[#64748B]">Alamat Domisili Asal</dt>
+                <dd className="font-medium text-[#1E293B] mt-0.5">
+                  {[
+                    selectedStudent.address,
+                    selectedStudent.rtRw ? `RT/RW ${selectedStudent.rtRw}` : '',
+                    selectedStudent.village ? `Kel/Desa ${selectedStudent.village}` : '',
+                    selectedStudent.district ? `Kec. ${selectedStudent.district}` : '',
+                    selectedStudent.city,
+                    selectedStudent.province,
+                  ]
+                    .filter(Boolean)
+                    .join(', ') || 'Belum diisi'}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Alamat Asal</dt>
-                <dd className="font-medium text-[#1E293B] mt-0.5">{selectedStudent.address}</dd>
+                <dt className="text-[#64748B]">Data Orang Tua (Ayah &amp; Ibu)</dt>
+                <dd className="font-medium text-[#1E293B] mt-0.5">
+                  Ayah: {selectedStudent.fatherName || '-'} ({selectedStudent.fatherPhone || '-'})
+                  <br />
+                  Ibu: {selectedStudent.motherName || '-'} ({selectedStudent.motherPhone || '-'})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#64748B]">Data Wali Mahasantri</dt>
+                <dd className="font-medium text-[#1E293B] mt-0.5">
+                  {selectedStudent.guardianName || selectedStudent.guardianContact || '-'}
+                  {selectedStudent.guardianRelation ? ` (${selectedStudent.guardianRelation})` : ''}
+                  {selectedStudent.guardianPhone ? ` · ${selectedStudent.guardianPhone}` : ''}
+                </dd>
               </div>
             </dl>
 
@@ -505,12 +944,12 @@ export default function StudentsPage() {
                 onChange={(e) => setForm({ ...form, gender: e.target.value, roomId: '' })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
-                <option value="PUTRA">PUTRA</option>
-                <option value="PUTRI">PUTRI</option>
+                <option value="PUTRA">PUTRA (Laki-laki)</option>
+                <option value="PUTRI">PUTRI (Perempuan)</option>
               </select>
             </div>
             <div>
-              <label className="block font-medium mb-1">Kamar Tersedia ({form.gender})</label>
+              <label className="block font-medium mb-1">Lantai &amp; Kamar Tersedia ({form.gender})</label>
               <select
                 required
                 value={form.roomId}
@@ -518,11 +957,14 @@ export default function StudentsPage() {
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="">-- Pilih Kamar --</option>
-                {availableRoomsForGender.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.roomNumber} ({r.occupiedCount}/{r.capacity} terisi)
-                  </option>
-                ))}
+                {availableRoomsForGender.map((r) => {
+                  const fl = dataset.floors.find((f) => f.id === r.floorId);
+                  return (
+                    <option key={r.id} value={r.id}>
+                      {fl?.name || '-'} · Kamar {r.roomNumber} ({r.occupiedCount}/{r.capacity} terisi)
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <div>

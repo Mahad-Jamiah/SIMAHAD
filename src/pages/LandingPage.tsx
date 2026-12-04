@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
+import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { formatDateWita } from '../lib/domainLogic';
 
 const SERVICE_ITEMS = [
@@ -79,15 +80,18 @@ export default function LandingPage() {
             </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#1E293B]" aria-label="Navigasi Utama">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#1E293B]" aria-label="Navigasi Utama">
             <a href="#layanan" className="hover:text-[#005F99] transition-colors whitespace-nowrap shrink-0">
               Layanan
+            </a>
+            <a href="#panduan" className="hover:text-[#005F99] transition-colors whitespace-nowrap shrink-0">
+              Panduan
             </a>
             <a href="#pengumuman" className="hover:text-[#005F99] transition-colors whitespace-nowrap shrink-0">
               Pengumuman
             </a>
-            <a href="#bantuan" className="hover:text-[#005F99] transition-colors whitespace-nowrap shrink-0">
-              Bantuan
+            <a href="#tentang" className="hover:text-[#005F99] transition-colors whitespace-nowrap shrink-0">
+              Tentang
             </a>
             <a
               href={`https://${inst.website || 'mahad.uinkendari.ac.id'}`}
@@ -140,10 +144,10 @@ export default function LandingPage() {
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <a
-                  href="#pengumuman"
+                  href="#panduan"
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-transparent border border-white/70 rounded-lg hover:bg-white/10 transition-colors whitespace-nowrap"
                 >
-                  Pengumuman Resmi
+                  Panduan Penggunaan
                 </a>
               </div>
 
@@ -225,6 +229,29 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Detailed Application Usage Guide Section */}
+      <section id="panduan" className="bg-white border-y border-slate-200">
+        <div className="max-w-7xl mx-auto w-full px-6 py-16">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+            <div className="max-w-2xl space-y-2">
+              <p className="text-xs font-semibold text-[#0075BA]">Petunjuk Operasional Sistem</p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#093F69] tracking-tight">
+                Panduan Penggunaan Aplikasi
+              </h2>
+              <div className="flex items-center gap-0.5 pt-1" aria-hidden="true">
+                <span className="h-1 w-8 rounded-full bg-[#1A9343]" />
+                <span className="h-1 w-8 rounded-full bg-[#EDC72A]" />
+              </div>
+            </div>
+            <p className="text-xs text-[#64748B] max-w-sm sm:text-right">
+              Pilih kategori peran di bawah untuk membaca langkah penggunaan setiap fitur SIMA’HAD secara rinci.
+            </p>
+          </div>
+
+          <ApplicationGuideContent />
+        </div>
+      </section>
+
       {/* Public Announcements */}
       <section id="pengumuman" className="max-w-7xl mx-auto w-full px-6 py-16">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
@@ -259,6 +286,31 @@ export default function LandingPage() {
               </article>
             ))
           )}
+        </div>
+      </section>
+
+      {/* About Application & Creators Section */}
+      <section id="tentang" className="bg-white border-t border-slate-200">
+        <div className="max-w-7xl mx-auto w-full px-6 py-16">
+          <div className="max-w-2xl space-y-2 mb-10">
+            <p className="text-xs font-semibold text-[#0075BA]">Tentang Aplikasi</p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#093F69] tracking-tight">
+              Tentang SIMA’HAD &amp; Tim Pengembang
+            </h2>
+            <div className="flex items-center gap-0.5 pt-1" aria-hidden="true">
+              <span className="h-1 w-8 rounded-full bg-[#1A9343]" />
+              <span className="h-1 w-8 rounded-full bg-[#EDC72A]" />
+            </div>
+          </div>
+
+          <AboutApplicationContent
+            appName={inst.appName}
+            fullName={inst.fullName}
+            unitName={inst.unitName}
+            parentInstitution={inst.parentInstitution}
+            website={inst.website || 'mahad.uinkendari.ac.id'}
+            activeCoachingYear={inst.activeCoachingYear}
+          />
         </div>
       </section>
 
