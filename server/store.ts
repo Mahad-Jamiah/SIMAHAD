@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
@@ -26,10 +25,7 @@ export interface PersistedStorePayload {
   pendingRegistrationPasswords: Record<string, PasswordHashRecord>;
 }
 
-const IS_SERVERLESS = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const DATA_DIR = IS_SERVERLESS
-  ? path.join(os.tmpdir(), 'simahad-data')
-  : path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'simahad-store.json');
 
 function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {

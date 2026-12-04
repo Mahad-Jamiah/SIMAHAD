@@ -46,7 +46,7 @@ import type {
 } from './src/types/simahad.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const IS_PROD = process.env.NODE_ENV === 'production' || process.env.CONTEXT === 'production';
+const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
 const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
@@ -418,15 +418,7 @@ export function createApiApp(): express.Express {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  // Normalize Netlify Function proxy path (/.netlify/functions/api/* -> /api/*)
-  app.use((req, _res, next) => {
-    if (req.url.startsWith('/.netlify/functions/api')) {
-      req.url = '/api' + req.url.slice('/.netlify/functions/api'.length);
-    }
-    next();
-  });
-
-  // Basic security headers compatible with AI Studio iframe & Netlify
+  // Basic security headers compatible with AI Studio iframe
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
