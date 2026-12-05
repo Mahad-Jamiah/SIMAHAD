@@ -61,6 +61,14 @@ import {
   validateFacilityEvidenceImage,
   validatePermissionAttachment,
 } from './featureHelpers';
+import {
+  buildDriveBackupFileName,
+  buildDriveMultipartBody,
+  formatFileSizeShort,
+  parseDriveBackupPayload,
+  selectDriveRetentionToPrune,
+  shouldTriggerAutoDriveBackup,
+} from './googleDriveBackup';
 import type {
   AttendanceSession,
   Dormitory,
@@ -960,3 +968,65 @@ test('Cloud persistence synthetic auth aliases and public/private user document 
   assert.equal(privDoc.passwordSalt, '0123456789abcdef0123456789abcdef');
   assert.equal(privDoc.passwordHash, 'a'.repeat(128));
 });
+
+test('Google Drive automatic backup helpers filter mutations, build non-destructive multipart uploads, and validate restore payloads', () => {
+  // Mutation trigger filtering
+  assert.equal(shouldTriggerAutoDriveBackup('/api/users', 'POST'), true);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/profile/me', 'PATCH'), true);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/facility-reports', 'POST'), true);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/admin/media', 'PUT'), true);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/state', 'GET'), false);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/auth/login', 'POST'), false);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/admin/export-backup?silent=1', 'GET'), false);
+  assert.equal(shouldTriggerAutoDriveBackup('/api/admin/cloud-push-all', 'POST'), false);
+
+  // Non-destructive timestamped filenames
+  assert.equal(
+    buildDriveBackupFileName('2026-12-05T10:15:30.000Z', 'AUTO'),
+    'SIMAHAD_AutoBackup_2026-12-05_10-15-30UTC.json'
+  );
+  assert.equal(
+    buildDriveBackupFileName('2026-12-05T10:15:30.000Z', 'MANUAL'),
+    'SIMAHAD_AutoBackup_2026-12-05_10-15-30UTC_Manual.json'
+  );
+
+  // RFC 2046 multipart/related upload body
+  const multipart = buildDriveMultipartBody(
+    { name: 'SIMAHAD_AutoBackup.json', parents: ['folder_123'] },
+    '{"format":"SIMAHAD_BACKUP_V2"}',
+    'test_boundary'
+  );
+  assert.equal(multipart.contentType, 'multipart/related; boundary=test_boundary');
+  assert.ok(multipart.body.includes('--test_boundary\r\n'));
+  assert.ok(multipart.body.includes('"parents":["folder_123"]'));
+  assert.ok(multipart.body.includes('{"format":"SIMAHAD_BACKUP_V2"}'));
+  assert.ok(multipart.body.endsWith('\r\n--test_boundary--'));
+
+  // Restore payload validation
+  const empty = createEmptyDataset();
+  const validWrap = parseDriveBackupPayload(
+    JSON.stringify({
+      format: 'SIMAHAD_BACKUP_V2',
+      exportedAt: '2026-12-05T10:00:00.000Z',
+      dataset: empty,
+    })
+  );
+  assert.equal(validWrap.ok, true);
+  assert.equal(validWrap.summary?.users, empty.users.length);
+  assert.equal(parseDriveBackupPayload('{"invalid":true}').ok, false);
+  assert.equal(parseDriveBackupPayload('not-json').ok, false);
+
+  // Retention helper & size formatter
+  const prune = selectDriveRetentionToPrune(
+    [
+      { id: '1', name: 'old.json', createdTime: '2026-01-01T00:00:00Z', modifiedTime: '2026-01-01T00:00:00Z', sizeBytes: 100 },
+      { id: '2', name: 'new.json', createdTime: '2026-12-05T00:00:00Z', modifiedTime: '2026-12-05T00:00:00Z', sizeBytes: 200 },
+      { id: '3', name: 'mid.json', createdTime: '2026-06-01T00:00:00Z', modifiedTime: '2026-06-01T00:00:00Z', sizeBytes: 150 },
+    ],
+    2
+  );
+  assert.deepEqual(prune.map((f) => f.id), ['1']);
+  assert.equal(formatFileSizeShort(512), '512 B');
+  assert.equal(formatFileSizeShort(2048), '2.0 KB');
+});
+

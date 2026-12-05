@@ -112,7 +112,7 @@ const FIREBASE_CONFIG_META = (() => {
   }
   return {
     projectId: projectId || 'spherical-aquifer-0c9s2',
-    databaseId: databaseId || '(default)',
+    databaseId: databaseId || 'ai-studio-baf72ae3-5ab4-403c-93af-7d630bd6f6f6',
     apiKey,
   };
 })();
@@ -3811,12 +3811,15 @@ export function createApiApp(): express.Express {
 
   app.get('/api/admin/export-backup', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
     const exportedAt = new Date().toISOString();
-    appendAudit(
-      req.currentUser!,
-      'EXPORT_BACKUP',
-      'SYSTEM',
-      `Super Admin mengunduh cadangan JSON penuh (${dataset.users.length} akun, ${dataset.students.length} mahasantri, ${dataset.attendances.length} presensi).`
-    );
+    const isSilentAuto = String(req.query?.silent || '') === '1';
+    if (!isSilentAuto) {
+      appendAudit(
+        req.currentUser!,
+        'EXPORT_BACKUP',
+        'SYSTEM',
+        `Super Admin mengunduh cadangan JSON penuh (${dataset.users.length} akun, ${dataset.students.length} mahasantri, ${dataset.attendances.length} presensi).`
+      );
+    }
     res.json({
       format: 'SIMAHAD_BACKUP_V2',
       exportedAt,

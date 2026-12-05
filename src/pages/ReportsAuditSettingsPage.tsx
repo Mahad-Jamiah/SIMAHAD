@@ -3,10 +3,13 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  CheckCircle2,
   Cloud,
   CloudUpload,
   Database,
   Download,
+  ExternalLink,
+  HardDrive,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -45,6 +48,15 @@ import {
   type CloudStatusSnapshot,
   type CloudSyncSummary,
 } from '../lib/cloudSync';
+import { getDriveAccessToken } from '../firebase';
+import {
+  deleteDriveBackupSnapshot,
+  downloadDriveBackupSnapshot,
+  DRIVE_BACKUP_FOLDER_NAME,
+  formatFileSizeShort,
+  listDriveBackupSnapshots,
+  type DriveBackupFileItem,
+} from '../lib/googleDriveBackup';
 import type {
   EmploymentStatus,
   GenderType,
@@ -451,8 +463,20 @@ const QUICK_PENGURUS_CATEGORIES: StaffCategory[] = [
 ];
 
 export function SettingsPage() {
-  const { user, dataset, loading, apiFetch, refreshState, refreshPublicOverview, syncInstitutionToFirestore, pushToast } =
-    useSimahad();
+  const {
+    user,
+    dataset,
+    loading,
+    apiFetch,
+    refreshState,
+    refreshPublicOverview,
+    syncInstitutionToFirestore,
+    pushToast,
+    driveBackup,
+    connectGoogleDriveBackup,
+    triggerGoogleDriveBackupNow,
+    setDriveAutoBackupEnabled,
+  } = useSimahad();
 
   const [tab, setTab] = useState<'LEMBAGA' | 'MEDIA' | 'AKUN' | 'DATABASE'>('LEMBAGA');
   const [mediaBusyKey, setMediaBusyKey] = useState<string | null>(null);
@@ -465,6 +489,11 @@ export function SettingsPage() {
   const [cloudStatus, setCloudStatus] = useState<CloudStatusSnapshot | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [lastCloudSync, setLastCloudSync] = useState<CloudSyncSummary | null>(null);
+  const [driveFiles, setDriveFiles] = useState<DriveBackupFileItem[]>([]);
+  const [driveLoadingFiles, setDriveLoadingFiles] = useState(false);
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  const [restoreDriveConfirmFile, setRestoreDriveConfirmFile] = useState<DriveBackupFileItem | null>(null);
+  const [deleteDriveConfirmFile, setDeleteDriveConfirmFile] = useState<DriveBackupFileItem | null>(null);
 
   useEffect(() => {
     if (tab !== 'DATABASE') return;
@@ -472,10 +501,24 @@ export function SettingsPage() {
     void inspectFirestoreCloudStatus().then((snap) => {
       if (active) setCloudStatus(snap);
     });
+    const token = getDriveAccessToken();
+    if (token) {
+      setDriveLoadingFiles(true);
+      void listDriveBackupSnapshots(token)
+        .then((files) => {
+          if (active) setDriveFiles(files);
+        })
+        .catch(() => {
+          // non-fatal initial listing error
+        })
+        .finally(() => {
+          if (active) setDriveLoadingFiles(false);
+        });
+    }
     return () => {
       active = false;
     };
-  }, [tab]);
+  }, [tab, driveBackup.connected, driveBackup.lastBackupAt]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -821,18 +864,134 @@ export function SettingsPage() {
     if (!isSuperAdmin || !dataset) return;
     setCloudSyncing(true);
     try {
-      const summary = await syncDatasetToFirestoreCloud(dataset);
+      const serverPushPromise = apiFetch<{
+        syncedUsers?: number;
+        syncedStudents?: number;
+        syncedReports?: number;
+      }>('/api/admin/cloud-push-all', { method: 'POST' }).catch(() => null);
+      const [summary, serverSummary] = await Promise.all([
+        syncDatasetToFirestoreCloud(dataset),
+        serverPushPromise,
+      ]);
       setLastCloudSync(summary);
       const freshStatus = await inspectFirestoreCloudStatus();
       setCloudStatus(freshStatus);
       pushToast(
         'success',
-        `Sinkronisasi Firebase Cloud selesai (${summary.syncedStudents} mahasantri, ${summary.syncedDormitories} asrama, ${summary.syncedActivities} kegiatan, ${summary.syncedAnnouncements} pengumuman, serta profil & media lembaga).`
+        `Sinkronisasi penuh Firebase Cloud selesai (${serverSummary?.syncedUsers ?? dataset.users.length} akun, ${summary.syncedStudents} mahasantri, ${summary.syncedDormitories} asrama, ${summary.syncedActivities} kegiatan, serta profil & media lembaga).`
       );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Sinkronisasi Firebase Cloud gagal.');
     } finally {
       setCloudSyncing(false);
+    }
+  }
+
+  async function handleRefreshDriveFiles() {
+    const token = getDriveAccessToken();
+    if (!token) return;
+    setDriveLoadingFiles(true);
+    try {
+      const files = await listDriveBackupSnapshots(token);
+      setDriveFiles(files);
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED'
+          ? 'Sesi Google Drive berakhir. Silakan hubungkan kembali akun Google.'
+          : 'Gagal memuat daftar berkas cadangan Google Drive.'
+      );
+    } finally {
+      setDriveLoadingFiles(false);
+    }
+  }
+
+  async function handleConnectGoogleDrive() {
+    if (!isSuperAdmin) return;
+    setDriveConnecting(true);
+    try {
+      await connectGoogleDriveBackup();
+      pushToast(
+        'success',
+        'Google Drive berhasil terhubung. Pencadangan otomatis ganda (Firebase Cloud + Google Drive) kini aktif.'
+      );
+      await handleRefreshDriveFiles();
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menghubungkan Google Drive.');
+    } finally {
+      setDriveConnecting(false);
+    }
+  }
+
+  async function handleBackupToDriveNow() {
+    if (!isSuperAdmin) return;
+    try {
+      const res = await triggerGoogleDriveBackupNow('MANUAL');
+      if (res) {
+        pushToast('success', `Cadangan berhasil disimpan ke Google Drive (${res.fileName}).`);
+        await handleRefreshDriveFiles();
+      }
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED'
+          ? 'Sesi Google Drive berakhir. Silakan hubungkan kembali Google Drive.'
+          : err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan cadangan ke Google Drive.'
+      );
+    }
+  }
+
+  async function handleConfirmRestoreFromDrive() {
+    if (!isSuperAdmin || !restoreDriveConfirmFile) return;
+    const token = getDriveAccessToken();
+    if (!token) {
+      pushToast('error', 'Hubungkan Google Drive terlebih dahulu untuk memulihkan cadangan.');
+      setRestoreDriveConfirmFile(null);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const parsed = await downloadDriveBackupSnapshot(token, restoreDriveConfirmFile.id);
+      if (!parsed.ok || !parsed.dataset) {
+        throw new Error(parsed.error || 'Format cadangan Google Drive tidak valid.');
+      }
+      await apiFetch('/api/admin/restore-backup', {
+        method: 'POST',
+        body: JSON.stringify({ dataset: parsed.dataset }),
+      });
+      await refreshState();
+      await refreshPublicOverview();
+      setRestoreDriveConfirmFile(null);
+      pushToast(
+        'success',
+        `Data berhasil dipulihkan dari Google Drive (${restoreDriveConfirmFile.name}) dan langsung disinkronkan ke Firebase Cloud.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memulihkan data dari Google Drive.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmDeleteFromDrive() {
+    if (!isSuperAdmin || !deleteDriveConfirmFile) return;
+    const token = getDriveAccessToken();
+    if (!token) {
+      setDeleteDriveConfirmFile(null);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await deleteDriveBackupSnapshot(token, deleteDriveConfirmFile.id);
+      setDriveFiles((prev) => prev.filter((f) => f.id !== deleteDriveConfirmFile.id));
+      pushToast('info', `Berkas cadangan "${deleteDriveConfirmFile.name}" telah dihapus dari Google Drive.`);
+      setDeleteDriveConfirmFile(null);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menghapus berkas cadangan di Google Drive.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -1460,7 +1619,7 @@ export function SettingsPage() {
             )}
           </div>
 
-          {/* Card 1B: Sinkronisasi Cloud Firebase Firestore */}
+          {/* Card 1B: Pencadangan Otomatis #1 — Firebase Cloud Firestore */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -1468,11 +1627,16 @@ export function SettingsPage() {
                   <Cloud className="w-5 h-5" />
                 </div>
                 <div className="space-y-1">
-                  <h2 className="text-sm font-bold text-[#093F69]">
-                    Sinkronisasi Cloud Firebase Firestore
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-bold text-[#093F69]">
+                      Pencadangan Otomatis #1: Firebase Cloud Firestore
+                    </h2>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A9343]">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Otomatis (Real-time)
+                    </span>
+                  </div>
                   <p className="text-[#64748B] leading-relaxed">
-                    Salin profil lembaga, logo/banner, data asrama, data mahasantri, jadwal kegiatan, dan pengumuman ke database Cloud Firestore agar tetap aman saat pembaruan server atau publikasi ulang.
+                    Setiap perubahan akun pengguna, foto profil, data mahasantri, laporan fasilitas, kegiatan, jurnal, evaluasi, serta logo/banner lembaga otomatis tersimpan ke Cloud Firestore dan dipulihkan otomatis saat server dimulai ulang.
                   </p>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-[#64748B]">
                     <span>
@@ -1505,7 +1669,7 @@ export function SettingsPage() {
                   className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <CloudUpload className="w-3.5 h-3.5" />
-                  {cloudSyncing ? 'Menyinkronkan...' : 'Sinkronkan ke Firebase Cloud'}
+                  {cloudSyncing ? 'Menyinkronkan...' : 'Sinkronkan Penuh Sekarang'}
                 </button>
               )}
             </div>
@@ -1513,6 +1677,191 @@ export function SettingsPage() {
               <p className="text-[11px] text-[#1A9343] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
                 Sinkronisasi berhasil ({formatDateTimeWita(lastCloudSync.syncedAt)}): Profil &amp; Media Lembaga, {lastCloudSync.syncedDormitories} gedung asrama, {lastCloudSync.syncedStudents} mahasantri, {lastCloudSync.syncedActivities} kegiatan, dan {lastCloudSync.syncedAnnouncements} pengumuman tersimpan di Firestore.
               </p>
+            )}
+          </div>
+
+          {/* Card 1C: Pencadangan Otomatis #2 — Google Drive */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-emerald-50 text-[#1A9343] flex items-center justify-center shrink-0">
+                  <HardDrive className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-bold text-[#093F69]">
+                      Pencadangan Otomatis #2: Google Drive
+                    </h2>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                        driveBackup.connected && driveBackup.autoEnabled ? 'text-[#1A9343]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      {driveBackup.connected && driveBackup.autoEnabled ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Otomatis
+                        </>
+                      ) : driveBackup.connected ? (
+                        'Dijeda Sementara'
+                      ) : (
+                        'Menunggu Koneksi Google Drive'
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-[#64748B] leading-relaxed">
+                    Menyimpan salinan cadangan JSON lengkap (seluruh akun terdaftar, foto profil, data pembinaan, laporan kerusakan, dan media website) secara otomatis ke folder{' '}
+                    <code className="font-mono text-[11px] text-[#093F69] bg-slate-100 px-1.5 py-0.5 rounded">
+                      {DRIVE_BACKUP_FOLDER_NAME}
+                    </code>{' '}
+                    di Google Drive Anda setiap kali terjadi perubahan data.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-[#64748B]">
+                    <span>
+                      Status Google Drive:{' '}
+                      <strong className={driveBackup.connected ? 'text-[#1A9343]' : 'text-[#D97706]'}>
+                        {driveBackup.connected
+                          ? `Terhubung (${driveBackup.connectedEmail || 'Akun Google'})`
+                          : 'Belum terhubung di sesi ini'}
+                      </strong>
+                    </span>
+                    {driveBackup.lastBackupAt && (
+                      <span className="tabular-nums">
+                        Cadangan Drive terakhir: <strong>{formatDateTimeWita(driveBackup.lastBackupAt)}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {driveBackup.lastError && (
+                    <p className="text-[11px] text-[#DC2626] pt-1">{driveBackup.lastError}</p>
+                  )}
+                </div>
+              </div>
+
+              {isSuperAdmin && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!driveBackup.connected ? (
+                    <button
+                      type="button"
+                      disabled={driveConnecting || submitting}
+                      onClick={() => void handleConnectGoogleDrive()}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1F1F1F] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-sm disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                        <path
+                          fill="#EA4335"
+                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                        />
+                      </svg>
+                      <span>{driveConnecting ? 'Menghubungkan...' : 'Hubungkan Google Drive'}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={driveBackup.syncing || submitting}
+                        onClick={() => void handleBackupToDriveNow()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5" />
+                        {driveBackup.syncing ? 'Mencadangkan...' : 'Cadangkan ke Drive Sekarang'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDriveAutoBackupEnabled(!driveBackup.autoEnabled)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-[#1E293B] border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        {driveBackup.autoEnabled ? 'Jeda Otomatis' : 'Aktifkan Otomatis'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {isSuperAdmin && driveBackup.connected && (
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-[#093F69]">
+                    Riwayat Cadangan Tersimpan di Google Drive ({driveFiles.length})
+                  </p>
+                  <button
+                    type="button"
+                    disabled={driveLoadingFiles}
+                    onClick={() => void handleRefreshDriveFiles()}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#005F99] hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${driveLoadingFiles ? 'animate-spin' : ''}`} />
+                    {driveLoadingFiles ? 'Memuat...' : 'Segarkan Daftar'}
+                  </button>
+                </div>
+
+                {driveFiles.length === 0 ? (
+                  <p className="text-[11px] text-[#64748B] bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5">
+                    {driveLoadingFiles
+                      ? 'Memuat berkas cadangan dari folder Google Drive...'
+                      : 'Belum ada berkas cadangan di folder Google Drive. Pencadangan otomatis pertama sedang disiapkan atau klik "Cadangkan ke Drive Sekarang".'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                    {driveFiles.slice(0, 8).map((file) => (
+                      <div
+                        key={file.id}
+                        className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white hover:bg-slate-50/70"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] font-semibold text-[#1E293B] truncate">
+                            {file.name}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] tabular-nums">
+                            {formatDateTimeWita(file.modifiedTime || file.createdTime)} ·{' '}
+                            {formatFileSizeShort(file.sizeBytes)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {file.webViewLink && (
+                            <a
+                              href={file.webViewLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#64748B] border border-slate-200 rounded-md hover:bg-slate-100"
+                            >
+                              <ExternalLink className="w-3 h-3" /> Lihat
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => setRestoreDriveConfirmFile(file)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#005F99] border border-[#005F99]/30 rounded-md hover:bg-sky-50 disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Pulihkan
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => setDeleteDriveConfirmFile(file)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-50"
+                            aria-label={`Hapus cadangan ${file.name}`}
+                          >
+                            <Trash2 className="w-3 h-3" /> Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -1832,6 +2181,25 @@ export function SettingsPage() {
         danger
         onConfirm={() => void handleResetDemo()}
         onCancel={() => setResetConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(restoreDriveConfirmFile)}
+        title="Pulihkan Data dari Google Drive?"
+        message={`Anda akan memulihkan seluruh data aplikasi dari berkas "${restoreDriveConfirmFile?.name || ''}". Data aktif saat ini akan digantikan oleh isi cadangan tersebut, lalu otomatis disinkronkan ke Firebase Cloud.`}
+        confirmLabel="Ya, Pulihkan Data"
+        onConfirm={() => void handleConfirmRestoreFromDrive()}
+        onCancel={() => setRestoreDriveConfirmFile(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteDriveConfirmFile)}
+        title="Hapus Berkas Cadangan di Google Drive?"
+        message={`Berkas "${deleteDriveConfirmFile?.name || ''}" akan dihapus secara permanen dari folder ${DRIVE_BACKUP_FOLDER_NAME} di Google Drive Anda. Tindakan ini tidak dapat dibatalkan.`}
+        confirmLabel="Ya, Hapus dari Drive"
+        danger
+        onConfirm={() => void handleConfirmDeleteFromDrive()}
+        onCancel={() => setDeleteDriveConfirmFile(null)}
       />
     </div>
   );

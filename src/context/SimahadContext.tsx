@@ -1,13 +1,38 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { signInWithEmailAndPassword, signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
+import { signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  getDriveAccessToken,
+  getDriveConnectedEmail,
+  handleFirestoreError,
+  OperationType,
+  setDriveAccessToken,
+  signInWithGoogleForDrive,
+  subscribeDriveTokenChange,
+} from '../firebase';
+import {
+  shouldTriggerAutoDriveBackup,
+  uploadBackupSnapshotToDrive,
+  type DriveBackupUploadResult,
+} from '../lib/googleDriveBackup';
 import type { InstitutionSettings, SimahadDataset, UserAccount } from '../types/simahad';
 
 export interface ToastItem {
   id: string;
   type: 'success' | 'error' | 'info';
   message: string;
+}
+
+export interface DriveAutoBackupState {
+  connected: boolean;
+  connectedEmail: string | null;
+  autoEnabled: boolean;
+  syncing: boolean;
+  lastBackupAt: string | null;
+  lastFileName: string | null;
+  lastError: string | null;
 }
 
 interface SimahadContextValue {
@@ -25,6 +50,7 @@ interface SimahadContextValue {
     isProduction?: boolean;
   } | null;
   toasts: ToastItem[];
+  driveBackup: DriveAutoBackupState;
   pushToast: (type: ToastItem['type'], message: string) => void;
   dismissToast: (id: string) => void;
   refreshState: () => Promise<void>;
@@ -34,22 +60,68 @@ interface SimahadContextValue {
   loginWithDemoAccount: (userId: string) => Promise<UserAccount>;
   bootstrapSuperAdmin: (fullName: string, password: string) => Promise<UserAccount>;
   loginWithFirebaseGoogle: () => Promise<UserAccount>;
+  connectGoogleDriveBackup: () => Promise<boolean>;
+  triggerGoogleDriveBackupNow: (mode?: 'AUTO' | 'MANUAL') => Promise<DriveBackupUploadResult | null>;
+  setDriveAutoBackupEnabled: (enabled: boolean) => void;
   logout: () => Promise<void>;
   updateCurrentUser: (nextUser: UserAccount) => void;
   syncInstitutionToFirestore: (inst: InstitutionSettings) => Promise<void>;
 }
 
 const SimahadContext = createContext<SimahadContextValue | null>(null);
+const AUTO_DRIVE_DEBOUNCE_MS = 6000;
+const AUTO_DRIVE_MIN_COOLDOWN_MS = 45000;
 
 export function SimahadProvider({ children }: { children: React.ReactNode }) {
   // Security rule: keep Bearer session token strictly in React memory (NEVER localStorage/sessionStorage)
   const tokenRef = useRef<string | null>(null);
+  const userRef = useRef<UserAccount | null>(null);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [authMode, setAuthMode] = useState<'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV' | null>(null);
   const [dataset, setDataset] = useState<SimahadDataset | null>(null);
   const [loading, setLoading] = useState(false);
   const [publicOverview, setPublicOverview] = useState<SimahadContextValue['publicOverview']>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  // Automatic Google Drive backup state (token stays strictly in memory via firebase.ts)
+  const [driveBackup, setDriveBackup] = useState<DriveAutoBackupState>(() => ({
+    connected: Boolean(getDriveAccessToken()),
+    connectedEmail: getDriveConnectedEmail(),
+    autoEnabled: true,
+    syncing: false,
+    lastBackupAt: null,
+    lastFileName: null,
+    lastError: null,
+  }));
+  const driveAutoEnabledRef = useRef(true);
+  const driveSyncInFlightRef = useRef(false);
+  const lastAutoDriveSuccessMsRef = useRef(0);
+  const autoDriveTimerRef = useRef<number | null>(null);
+  const pendingAutoDriveAfterInFlightRef = useRef(false);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    return subscribeDriveTokenChange(() => {
+      const hasToken = Boolean(getDriveAccessToken());
+      setDriveBackup((prev) => ({
+        ...prev,
+        connected: hasToken,
+        connectedEmail: getDriveConnectedEmail(),
+        lastError: hasToken ? null : prev.lastError,
+      }));
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoDriveTimerRef.current !== null) {
+        window.clearTimeout(autoDriveTimerRef.current);
+      }
+    };
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -100,7 +172,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     void refreshPublicOverview();
   }, [refreshPublicOverview]);
 
-  const apiFetch = useCallback(async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
+  const performRawFetch = useCallback(async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
     const headers = new Headers(options.headers);
     if (!headers.has('Content-Type') && options.body) {
       headers.set('Content-Type', 'application/json');
@@ -126,16 +198,150 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     return data as T;
   }, []);
 
+  const triggerGoogleDriveBackupNow = useCallback(
+    async (mode: 'AUTO' | 'MANUAL' = 'MANUAL'): Promise<DriveBackupUploadResult | null> => {
+      const activeUser = userRef.current;
+      const accessToken = getDriveAccessToken();
+      if (!activeUser || activeUser.role !== 'SUPER_ADMIN' || !tokenRef.current || !accessToken) {
+        return null;
+      }
+      if (driveSyncInFlightRef.current) {
+        if (mode === 'AUTO') {
+          pendingAutoDriveAfterInFlightRef.current = true;
+        }
+        return null;
+      }
+      driveSyncInFlightRef.current = true;
+      setDriveBackup((prev) => ({ ...prev, syncing: true, lastError: null }));
+      try {
+        const backupPackage = await performRawFetch<Record<string, unknown>>(
+          mode === 'AUTO' ? '/api/admin/export-backup?silent=1' : '/api/admin/export-backup'
+        );
+        const uploaded = await uploadBackupSnapshotToDrive(accessToken, backupPackage, mode);
+        lastAutoDriveSuccessMsRef.current = Date.now();
+        setDriveBackup((prev) => ({
+          ...prev,
+          connected: true,
+          connectedEmail: getDriveConnectedEmail(),
+          syncing: false,
+          lastBackupAt: uploaded.uploadedAt,
+          lastFileName: uploaded.fileName,
+          lastError: null,
+        }));
+        return uploaded;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Gagal mencadangkan ke Google Drive.';
+        if (message === 'DRIVE_AUTH_EXPIRED') {
+          setDriveAccessToken(null);
+          setDriveBackup((prev) => ({
+            ...prev,
+            connected: false,
+            connectedEmail: null,
+            syncing: false,
+            lastError: 'Sesi Google Drive berakhir. Hubungkan kembali akun Google Anda untuk melanjutkan pencadangan otomatis.',
+          }));
+        } else {
+          setDriveBackup((prev) => ({
+            ...prev,
+            syncing: false,
+            lastError: message,
+          }));
+        }
+        if (mode === 'MANUAL') {
+          throw err;
+        }
+        return null;
+      } finally {
+        driveSyncInFlightRef.current = false;
+        if (pendingAutoDriveAfterInFlightRef.current) {
+          pendingAutoDriveAfterInFlightRef.current = false;
+          if (autoDriveTimerRef.current !== null) {
+            window.clearTimeout(autoDriveTimerRef.current);
+          }
+          autoDriveTimerRef.current = window.setTimeout(() => {
+            autoDriveTimerRef.current = null;
+            void triggerGoogleDriveBackupNow('AUTO');
+          }, AUTO_DRIVE_MIN_COOLDOWN_MS);
+        }
+      }
+    },
+    [performRawFetch]
+  );
+
+  const scheduleAutoDriveBackup = useCallback(
+    (initialDelayMs?: number) => {
+      const activeUser = userRef.current;
+      if (!activeUser || activeUser.role !== 'SUPER_ADMIN') return;
+      if (!driveAutoEnabledRef.current || !getDriveAccessToken()) return;
+
+      const elapsed = Date.now() - lastAutoDriveSuccessMsRef.current;
+      const cooldownWait = Math.max(0, AUTO_DRIVE_MIN_COOLDOWN_MS - elapsed);
+      const delay = initialDelayMs ?? Math.max(AUTO_DRIVE_DEBOUNCE_MS, cooldownWait);
+
+      if (autoDriveTimerRef.current !== null) {
+        window.clearTimeout(autoDriveTimerRef.current);
+      }
+      autoDriveTimerRef.current = window.setTimeout(() => {
+        autoDriveTimerRef.current = null;
+        void triggerGoogleDriveBackupNow('AUTO');
+      }, delay);
+    },
+    [triggerGoogleDriveBackupNow]
+  );
+
+  const apiFetch = useCallback(
+    async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
+      const data = await performRawFetch<T>(url, options);
+      if (shouldTriggerAutoDriveBackup(url, options.method)) {
+        scheduleAutoDriveBackup();
+      }
+      return data;
+    },
+    [performRawFetch, scheduleAutoDriveBackup]
+  );
+
+  const setDriveAutoBackupEnabled = useCallback(
+    (enabled: boolean) => {
+      driveAutoEnabledRef.current = enabled;
+      setDriveBackup((prev) => ({ ...prev, autoEnabled: enabled }));
+      if (!enabled && autoDriveTimerRef.current !== null) {
+        window.clearTimeout(autoDriveTimerRef.current);
+        autoDriveTimerRef.current = null;
+      } else if (enabled && getDriveAccessToken()) {
+        scheduleAutoDriveBackup(2000);
+      }
+    },
+    [scheduleAutoDriveBackup]
+  );
+
+  const connectGoogleDriveBackup = useCallback(async (): Promise<boolean> => {
+    const signInResult = await signInWithGoogleForDrive();
+    if (!signInResult.accessToken) {
+      throw new Error('Izin akses Google Drive tidak diterima. Silakan pilih akun Google dan setujui akses pencadangan.');
+    }
+    setDriveBackup((prev) => ({
+      ...prev,
+      connected: true,
+      connectedEmail: signInResult.user.email || getDriveConnectedEmail(),
+      lastError: null,
+    }));
+    // Immediately run an automatic snapshot when Super Admin connects Google Drive
+    if (userRef.current?.role === 'SUPER_ADMIN') {
+      void triggerGoogleDriveBackupNow('AUTO');
+    }
+    return true;
+  }, [triggerGoogleDriveBackupNow]);
+
   const refreshState = useCallback(async () => {
     if (!tokenRef.current) return;
     setLoading(true);
     try {
-      const data = await apiFetch<SimahadDataset>('/api/state');
+      const data = await performRawFetch<SimahadDataset>('/api/state');
       setDataset(data);
     } finally {
       setLoading(false);
     }
-  }, [apiFetch]);
+  }, [performRawFetch]);
 
   const syncInstitutionToFirestore = useCallback(async (inst: InstitutionSettings) => {
     if (!auth.currentUser || !auth.currentUser.emailVerified) return;
@@ -169,7 +375,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrapSuperAdmin = useCallback(
     async (fullName: string, password: string): Promise<UserAccount> => {
-      const data = await apiFetch<{
+      const data = await performRawFetch<{
         token: string;
         user: UserAccount;
         authMode: 'BOOTSTRAP_DEV';
@@ -179,6 +385,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ fullName, password }),
       });
       tokenRef.current = data.token;
+      userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
       if (data.firebaseAuthEmail && !auth.currentUser) {
@@ -193,12 +400,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', 'Inisialisasi Super Admin berhasil. Selamat datang di SIMA’HAD.');
       return data.user;
     },
-    [apiFetch, pushToast, refreshPublicOverview, refreshState]
+    [performRawFetch, pushToast, refreshPublicOverview, refreshState]
   );
 
   const loginWithCredentials = useCallback(
     async (identifier: string, password: string): Promise<UserAccount> => {
-      const data = await apiFetch<{
+      const data = await performRawFetch<{
         token: string;
         user: UserAccount;
         authMode: 'BOOTSTRAP_DEV';
@@ -208,6 +415,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ identifier, password }),
       });
       tokenRef.current = data.token;
+      userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
       if (data.firebaseAuthEmail && !auth.currentUser) {
@@ -221,12 +429,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', `Berhasil masuk sebagai ${data.user.fullName} (${data.user.roleLabel}).`);
       return data.user;
     },
-    [apiFetch, pushToast, refreshState]
+    [performRawFetch, pushToast, refreshState]
   );
 
   const loginWithDemoAccount = useCallback(
     async (userId: string): Promise<UserAccount> => {
-      const data = await apiFetch<{ token: string; user: UserAccount; authMode: 'BOOTSTRAP_DEV' }>(
+      const data = await performRawFetch<{ token: string; user: UserAccount; authMode: 'BOOTSTRAP_DEV' }>(
         '/api/auth/demo-login',
         {
           method: 'POST',
@@ -234,20 +442,19 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         }
       );
       tokenRef.current = data.token;
+      userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
       await refreshState();
       pushToast('success', `Mode simulasi aktif: ${data.user.fullName} (${data.user.roleLabel}).`);
       return data.user;
     },
-    [apiFetch, pushToast, refreshState]
+    [performRawFetch, pushToast, refreshState]
   );
 
   const loginWithFirebaseGoogle = useCallback(async (): Promise<UserAccount> => {
-    const result = await signInWithPopup(auth, googleProvider);
-    const fbUser = result.user;
-    const idToken = await fbUser.getIdToken();
-    const data = await apiFetch<{ token: string; user: UserAccount; authMode: 'FIREBASE_GOOGLE' }>(
+    const { user: fbUser, idToken, accessToken } = await signInWithGoogleForDrive();
+    const data = await performRawFetch<{ token: string; user: UserAccount; authMode: 'FIREBASE_GOOGLE' }>(
       '/api/auth/firebase-exchange',
       {
         method: 'POST',
@@ -255,6 +462,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       }
     );
     tokenRef.current = data.token;
+    userRef.current = data.user;
     setUser(data.user);
     setAuthMode(data.authMode);
 
@@ -280,14 +488,27 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }
 
     await refreshState();
-    pushToast('success', `Autentikasi Firebase berhasil (${data.user.roleLabel}).`);
+    if (data.user.role === 'SUPER_ADMIN' && accessToken && driveAutoEnabledRef.current) {
+      // Automatically create a fresh Google Drive backup snapshot shortly after Super Admin Google login
+      scheduleAutoDriveBackup(2500);
+      pushToast(
+        'success',
+        `Autentikasi berhasil (${data.user.roleLabel}). Pencadangan otomatis Firebase Cloud & Google Drive aktif.`
+      );
+    } else {
+      pushToast('success', `Autentikasi Firebase berhasil (${data.user.roleLabel}).`);
+    }
     return data.user;
-  }, [apiFetch, pushToast, refreshState]);
+  }, [performRawFetch, pushToast, refreshState, scheduleAutoDriveBackup]);
 
   const logout = useCallback(async () => {
+    if (autoDriveTimerRef.current !== null) {
+      window.clearTimeout(autoDriveTimerRef.current);
+      autoDriveTimerRef.current = null;
+    }
     try {
       if (tokenRef.current) {
-        await apiFetch('/api/auth/logout', { method: 'POST' });
+        await performRawFetch('/api/auth/logout', { method: 'POST' });
       }
       if (auth.currentUser) {
         await firebaseSignOut(auth);
@@ -295,15 +516,25 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // always clear local session state
     } finally {
+      setDriveAccessToken(null);
       tokenRef.current = null;
+      userRef.current = null;
       setUser(null);
       setAuthMode(null);
       setDataset(null);
+      setDriveBackup((prev) => ({
+        ...prev,
+        connected: false,
+        connectedEmail: null,
+        syncing: false,
+        lastError: null,
+      }));
       pushToast('info', 'Anda telah keluar dari sesi SIMA’HAD.');
     }
-  }, [apiFetch, pushToast]);
+  }, [performRawFetch, pushToast]);
 
   const updateCurrentUser = useCallback((nextUser: UserAccount) => {
+    userRef.current = nextUser;
     setUser(nextUser);
   }, []);
 
@@ -315,6 +546,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       loading,
       publicOverview,
       toasts,
+      driveBackup,
       pushToast,
       dismissToast,
       refreshState,
@@ -324,6 +556,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       loginWithDemoAccount,
       bootstrapSuperAdmin,
       loginWithFirebaseGoogle,
+      connectGoogleDriveBackup,
+      triggerGoogleDriveBackupNow,
+      setDriveAutoBackupEnabled,
       logout,
       updateCurrentUser,
       syncInstitutionToFirestore,
@@ -335,6 +570,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       loading,
       publicOverview,
       toasts,
+      driveBackup,
       pushToast,
       dismissToast,
       refreshState,
@@ -344,6 +580,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       loginWithDemoAccount,
       bootstrapSuperAdmin,
       loginWithFirebaseGoogle,
+      connectGoogleDriveBackup,
+      triggerGoogleDriveBackupNow,
+      setDriveAutoBackupEnabled,
       logout,
       updateCurrentUser,
       syncInstitutionToFirestore,
