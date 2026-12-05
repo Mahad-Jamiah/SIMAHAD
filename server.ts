@@ -38,6 +38,7 @@ import {
   canEditEvaluationRecord,
   canOpenQrSessionForFloor,
   canUserAccessStudent,
+  formatDateTimeWita,
   reconcileUnmarkedStudentStatus,
   sanitizePlainText,
   validateIndicatorWeights,
@@ -77,6 +78,21 @@ import {
   todayWitaDate,
 } from './src/lib/religiousCoaching.ts';
 import { getSurah, validateAyahRange } from './src/lib/quranCatalog.ts';
+import {
+  allocatePermitNumber,
+  allowedPermitActions,
+  canSignLetters,
+  eligiblePermitReviewers,
+  getOfficialLetterType,
+  INCOMING_LETTER_TYPE,
+  isValidManualLetterNumber,
+  isValidSignatureImage,
+  requiresPermitLetter,
+  signerTitleFor,
+  validatePermitNumberFormat,
+  type PermitAction,
+} from './src/lib/letterAdministration.ts';
+import { lastPermitWaEvent, normalizeWhatsappNumber, permitWaRecipientIds, type PermitWaPlan } from './src/lib/whatsapp.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -95,8 +111,11 @@ import type {
   MutabaahPrayerStatus,
   TahfidzRecord,
   LetterRecord,
+  LetterSigner,
+  NotificationItem,
   PasswordResetRequest,
   PermissionRequest,
+  SignatureMode,
   SimahadDataset,
   Student,
   SystemRole,
@@ -434,18 +453,32 @@ function buildScopedState(user: UserAccount): SimahadDataset {
           }))
       : visibleSessions;
 
+  // Mahasantri: pengajuannya sendiri + surat resmi terbit yang ditujukan kepadanya (mis. Surat Peringatan).
   const visibleLetters =
     user.role === 'MAHASANTRI'
-      ? dataset.letters.filter((l) => l.requesterId === user.id)
+      ? dataset.letters.filter(
+          (l) =>
+            l.requesterId === user.id ||
+            (Boolean(user.studentId) &&
+              l.studentId === user.studentId &&
+              l.status === 'DITERBITKAN' &&
+              Boolean(getOfficialLetterType(l.type)?.visibleToStudent))
+        )
       : dataset.letters;
 
+  // Gambar tanda tangan hanya dikirim ke pemiliknya; pengguna lain cukup tahu ada/tidaknya.
+  const withoutSignature = (u: UserAccount): UserAccount => ({
+    ...u,
+    signatureDataUrl: u.id === user.id ? u.signatureDataUrl ?? null : undefined,
+    hasSignature: Boolean(u.signatureDataUrl),
+  });
   const visibleUsers =
     user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR'
-      ? dataset.users
+      ? dataset.users.map(withoutSignature)
       : dataset.users
           .filter((u) => u.id === user.id || u.role === 'PIMPINAN' || u.role === 'PENGASUH' || u.role === 'MUDABBIR')
           .map((u) => ({
-            ...u,
+            ...withoutSignature(u),
             phone: u.id === user.id ? u.phone : '',
           }));
 
@@ -525,6 +558,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     evaluationIndicators: dataset.evaluationIndicators,
     evaluationRecords: visibleEvaluations,
     letters: visibleLetters,
+    permitNumbering: dataset.permitNumbering,
     announcements: visibleAnnouncements,
     notifications: visibleNotifications,
     registrationRequests:
@@ -3246,6 +3280,81 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // PERMISSION REQUESTS WORKFLOW
   // =========================================================================
+  // =========================================================================
+  // PERIZINAN & SURAT IZIN ELEKTRONIK
+  // Izin > 24 jam / menginap: Mahasantri → Pengasuh/Musyrif(ah) pilihan → (setujui | tolak | rekomendasikan)
+  //   → Mudir/Sekretaris (salah satu) → Surat Izin bernomor Ma'had & bertanda tangan.
+  // Izin ≤ 24 jam: diputuskan Pengasuh/Musyrif asrama terkait tanpa surat izin.
+  // Mudabbir/Mudabbirah tidak memverifikasi; mereka menerima pemberitahuan.
+  // =========================================================================
+  function pushNotification(userId: string, title: string, message: string, type: NotificationItem['type']): void {
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+      userId,
+      title: sanitizePlainText(title, 160),
+      message: sanitizePlainText(message, 400),
+      type,
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  function activeStaff(filter: (u: UserAccount) => boolean): UserAccount[] {
+    return dataset.users.filter((u) => u.status === 'ACTIVE' && u.role !== 'MAHASANTRI' && filter(u));
+  }
+
+  function newVerificationCode(): string {
+    return crypto.randomBytes(6).toString('hex').toUpperCase();
+  }
+
+  function buildSigner(actor: UserAccount, mode: SignatureMode): LetterSigner {
+    return {
+      userId: actor.id,
+      name: actor.fullName,
+      title: signerTitleFor(actor, dataset.institution.unitName.replace(/^UPT\.\s*/i, '')),
+      nip: actor.nip || actor.identityNumber || '',
+      signatureDataUrl: mode === 'TTD' ? actor.signatureDataUrl ?? null : null,
+    };
+  }
+
+  /** Mode tanda tangan dari permintaan; TTD hanya bila penanda tangan sudah mengunggah tanda tangan. */
+  function resolveSignatureMode(actor: UserAccount, raw: unknown): { mode?: SignatureMode; error?: string } {
+    const mode = raw === 'TTD' ? 'TTD' : raw === 'QR' ? 'QR' : undefined;
+    if (!mode) return { error: 'Pilih bentuk tanda tangan: QR Code verifikasi atau tanda tangan asli.' };
+    if (mode === 'TTD' && !actor.signatureDataUrl) {
+      return { error: 'Anda belum mengunggah tanda tangan. Unggah di menu Profil, atau pilih tanda tangan QR Code.' };
+    }
+    return { mode };
+  }
+
+  /**
+   * Penerima tombol "Kirim via WhatsApp" untuk peristiwa terakhir izin, hanya bagi pelakunya.
+   * Nomor WA penerima diberikan kepada pelaku agar tautan wa.me dapat dibuat.
+   */
+  function buildPermitWaPlan(perm: PermissionRequest, actor: UserAccount): PermitWaPlan | null {
+    const last = lastPermitWaEvent(perm);
+    if (!last || last.actorId !== actor.id) return null;
+    const pimpinanIds = activeStaff((u) => u.role === 'PIMPINAN').map((u) => u.id);
+    const dormPengasuhIds = activeStaff((u) => u.role === 'PENGASUH' && (!u.scopeDormitoryId || u.scopeDormitoryId === perm.dormitoryId)).map((u) => u.id);
+    const recipients = permitWaRecipientIds(perm, last.event, actor.id, { pimpinanIds, dormPengasuhIds }).flatMap(({ userId, kind }) => {
+      const u = dataset.users.find((x) => x.id === userId);
+      if (!u) return [];
+      const student = kind === 'MAHASANTRI' ? dataset.students.find((s) => s.id === perm.studentId) : undefined;
+      const phone = normalizeWhatsappNumber(u.phone) ?? normalizeWhatsappNumber(student?.phone);
+      return [{ userId, name: u.fullName, roleLabel: kind === 'PENGASUH' ? signerTitleFor(u) : u.roleLabel, kind, phone }];
+    });
+    return recipients.length ? { event: last.event, actorName: last.actorName, recipients } : null;
+  }
+
+  app.get('/api/permissions/:id/whatsapp', requireAuth, (req: AuthenticatedRequest, res) => {
+    const perm = dataset.permissionRequests.find((p) => p.id === req.params.id);
+    if (!perm) {
+      res.status(404).json({ error: 'Data perizinan tidak ditemukan.' });
+      return;
+    }
+    res.json({ whatsapp: buildPermitWaPlan(perm, req.currentUser!) });
+  });
+
   app.post('/api/permissions', requireAuth, requireRoles('MAHASANTRI', 'SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student =
@@ -3269,6 +3378,10 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Jenis izin, alasan (min 5 karakter), dan waktu mulai/selesai wajib diisi.' });
       return;
     }
+    if (!Number.isFinite(Date.parse(startTime)) || !Number.isFinite(Date.parse(endTime)) || Date.parse(endTime) <= Date.parse(startTime)) {
+      res.status(400).json({ error: 'Waktu kembali harus setelah waktu mulai.' });
+      return;
+    }
 
     let attachmentDataUrl: string | null = null;
     let attachmentName: string | null = null;
@@ -3282,7 +3395,18 @@ export function createApiApp(): express.Express {
       attachmentName = checked.fileName;
     }
 
-    const requiresLeaderApproval = type.toLowerCase().includes('menginap') || type.toLowerCase().includes('pulang');
+    const needsLetter = requiresPermitLetter(type, startTime, endTime);
+    let reviewer: UserAccount | undefined;
+    if (needsLetter) {
+      reviewer = eligiblePermitReviewers(dataset.users, student.gender).find((u) => u.id === req.body?.reviewerId);
+      if (!reviewer) {
+        res.status(400).json({
+          error: `Izin lebih dari 24 jam/menginap wajib ditujukan kepada salah satu Pengasuh/${student.gender === 'PUTRI' ? 'Musyrifah' : 'Musyrif'} asrama ${student.gender === 'PUTRI' ? 'putri' : 'putra'}.`,
+        });
+        return;
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const perm: PermissionRequest = {
       id: `perm_${crypto.randomBytes(5).toString('hex')}`,
@@ -3301,12 +3425,14 @@ export function createApiApp(): express.Express {
       endTime,
       affectedActivityIds: Array.isArray(req.body?.affectedActivityIds) ? req.body.affectedActivityIds.slice(0, 10) : [],
       status: 'MENUNGGU_VERIFIKASI',
-      requiresLeaderApproval,
+      requiresLeaderApproval: needsLetter,
+      reviewerId: reviewer?.id,
+      reviewerName: reviewer?.fullName,
       attachmentDataUrl,
       attachmentName,
       history: [
         {
-          step: 'Pengajuan Mahasantri',
+          step: reviewer ? `Pengajuan Mahasantri → ${reviewer.fullName}` : 'Pengajuan Mahasantri',
           actorId: actor.id,
           actorName: actor.fullName,
           actorRole: actor.role,
@@ -3320,12 +3446,19 @@ export function createApiApp(): express.Express {
     };
 
     dataset.permissionRequests.unshift(perm);
+    if (reviewer) {
+      pushNotification(reviewer.id, `Pengajuan Izin ${perm.code} menunggu pertimbangan Anda`, `${student.fullName} mengajukan ${type} (${destination || 'tanpa tujuan'}).`, 'IZIN');
+    } else {
+      for (const u of activeStaff((x) => x.role === 'PENGASUH' && (!x.scopeDormitoryId || x.scopeDormitoryId === student.dormitoryId))) {
+        pushNotification(u.id, `Pengajuan Izin ${perm.code}`, `${student.fullName} mengajukan ${type}.`, 'IZIN');
+      }
+    }
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
       runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
     }
     appendAudit(actor, 'PERMISSION_SUBMIT', 'PERMISSION_REQUEST', `Pengajuan ${perm.code} (${type}) oleh ${student.fullName}.`);
-    res.status(201).json({ permission: perm });
+    res.status(201).json({ permission: perm, whatsapp: buildPermitWaPlan(perm, actor) });
   });
 
   app.post('/api/permissions/:id/action', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
@@ -3336,68 +3469,218 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    // Scope guard for Mudabbir & Pengasuh
-    if (actor.role === 'MUDABBIR' && perm.floorId !== actor.scopeFloorId) {
-      res.status(403).json({ error: 'Akses ditolak: perizinan berada di luar lantai penugasan Anda.' });
+    const decision = String(req.body?.decision ?? '') as PermitAction;
+    if (!['DISETUJUI', 'DITOLAK', 'REKOMENDASI', 'SELESAI'].includes(decision)) {
+      res.status(400).json({ error: 'Keputusan perizinan tidak valid.' });
       return;
     }
-    if (actor.role === 'PENGASUH' && actor.scopeDormitoryId && perm.dormitoryId !== actor.scopeDormitoryId) {
-      res.status(403).json({ error: 'Akses ditolak: perizinan berada di luar asrama binaan Anda.' });
+    if (!allowedPermitActions(actor, perm).includes(decision)) {
+      res.status(403).json({
+        error:
+          actor.role === 'MUDABBIR'
+            ? 'Mudabbir/Mudabbirah tidak memverifikasi izin; Anda hanya dapat mengonfirmasi kepulangan mahasantri di lantai Anda.'
+            : 'Anda tidak berwenang mengambil keputusan ini pada tahap pengajuan saat ini.',
+      });
       return;
     }
 
-    const decision = String(req.body?.decision ?? '');
-    const note = sanitizePlainText(req.body?.note || 'Diproses oleh petugas.', 300);
+    const note = sanitizePlainText(req.body?.note ?? '', 300);
+    if (decision === 'DITOLAK' && note.length < 5) {
+      res.status(400).json({ error: 'Alasan penolakan wajib diisi (minimal 5 karakter).' });
+      return;
+    }
     const nowIso = new Date().toISOString();
+    const previousStatus = perm.status;
 
-    if (decision === 'VERIFIKASI') {
-      perm.status = 'MENUNGGU_PERSETUJUAN';
-    } else if (decision === 'REVISI') {
-      perm.status = 'PERLU_REVISI';
-    } else if (decision === 'DISETUJUI') {
-      if (actor.role === 'MUDABBIR') {
-        res.status(403).json({ error: 'Mudabbir/Mudabbirah hanya berwenang melakukan verifikasi awal, bukan persetujuan final.' });
-        return;
+    if (decision === 'DISETUJUI') {
+      if (perm.requiresLeaderApproval) {
+        const sig = resolveSignatureMode(actor, req.body?.signatureMode);
+        if (!sig.mode) {
+          res.status(400).json({ error: sig.error });
+          return;
+        }
+        const used = new Set(dataset.permissionRequests.map((p) => p.permitLetter?.number).filter((n): n is string => Boolean(n)));
+        const { number, sequence } = allocatePermitNumber(dataset.permitNumbering, nowIso, used);
+        perm.permitLetter = {
+          number,
+          sequence,
+          issuedAt: nowIso,
+          signer: buildSigner(actor, sig.mode),
+          signatureMode: sig.mode,
+          verificationCode: newVerificationCode(),
+        };
       }
       perm.status = 'DISETUJUI';
     } else if (decision === 'DITOLAK') {
       perm.status = 'DITOLAK';
-    } else if (decision === 'SELESAI') {
+    } else if (decision === 'REKOMENDASI') {
+      perm.status = 'MENUNGGU_PERSETUJUAN';
+      perm.recommendation = { byId: actor.id, byName: actor.fullName, note: note || 'Direkomendasikan untuk disetujui.', at: nowIso };
+    } else {
       perm.status = 'SELESAI';
       perm.returnedAt = nowIso;
       perm.isLateReturn = Date.now() > Date.parse(perm.endTime);
-    } else {
-      res.status(400).json({ error: 'Keputusan persetujuan tidak valid.' });
-      return;
     }
 
+    const stepLabels: Record<PermitAction, string> = {
+      DISETUJUI: perm.permitLetter && decision === 'DISETUJUI' ? `Disetujui & Surat Izin ${perm.permitLetter.number} terbit` : 'Disetujui',
+      DITOLAK: 'Ditolak',
+      REKOMENDASI: 'Direkomendasikan ke Mudir/Sekretaris',
+      SELESAI: 'Konfirmasi kembali ke asrama',
+    };
     perm.history.push({
-      step: `${actor.roleLabel}`,
+      step: `${actor.roleLabel} · ${stepLabels[decision]}`,
       actorId: actor.id,
       actorName: actor.fullName,
       actorRole: actor.role,
-      decision: decision as 'VERIFIKASI' | 'REVISI' | 'DISETUJUI' | 'DITOLAK' | 'SELESAI',
-      note,
+      decision: decision === 'REKOMENDASI' ? 'VERIFIKASI' : decision,
+      note: note || stepLabels[decision],
       timestamp: nowIso,
     });
     perm.updatedAt = nowIso;
 
-    dataset.notifications.unshift({
-      id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
-      userId: perm.userId,
-      title: `Status Izin ${perm.code}: ${perm.status.replace(/_/g, ' ')}`,
-      message: `${actor.fullName} memperbarui status pengajuan izin Anda (${note}).`,
-      type: 'IZIN',
-      read: false,
-      createdAt: nowIso,
-    });
+    // ---- Pemberitahuan
+    if (decision === 'DISETUJUI') {
+      if (perm.permitLetter) {
+        pushNotification(perm.userId, `Surat Izin ${perm.permitLetter.number} telah terbit`, `Izin ${perm.type} Anda disetujui oleh ${actor.fullName}. Surat izin elektronik dapat dibuka di menu Perizinan.`, 'IZIN');
+        const recommenderId = perm.recommendation && perm.recommendation.byId !== actor.id ? perm.recommendation.byId : undefined;
+        if (recommenderId) {
+          pushNotification(recommenderId, `Izin yang Anda rekomendasikan disetujui`, `${actor.fullName} menyetujui izin ${perm.code} (${perm.studentName}) yang Anda rekomendasikan. Surat Izin ${perm.permitLetter.number} telah terbit.`, 'IZIN');
+        }
+        const recipients = activeStaff(
+          (u) =>
+            u.id !== actor.id &&
+            u.id !== recommenderId &&
+            (u.role === 'PIMPINAN' ||
+              (u.role === 'PENGASUH' && (!u.scopeDormitoryId || u.scopeDormitoryId === perm.dormitoryId)) ||
+              (u.role === 'MUDABBIR' && u.scopeFloorId === perm.floorId))
+        );
+        for (const u of recipients) {
+          pushNotification(u.id, `Izin ${perm.studentName} telah diberikan`, `${perm.studentName} (${perm.nim}) mendapat ${perm.type} s.d. ${formatDateTimeWita(perm.endTime)}. Surat Izin ${perm.permitLetter.number}, disetujui ${actor.fullName}.`, 'IZIN');
+        }
+      } else {
+        pushNotification(perm.userId, `Izin ${perm.code} disetujui`, `${perm.type} Anda disetujui oleh ${actor.fullName}.`, 'IZIN');
+        const mudabbir = activeStaff((u) => u.role === 'MUDABBIR' && u.scopeFloorId === perm.floorId);
+        for (const u of mudabbir) {
+          pushNotification(u.id, `Izin ${perm.studentName} disetujui`, `${perm.type} s.d. ${formatDateTimeWita(perm.endTime)}.`, 'IZIN');
+        }
+      }
+    } else if (decision === 'DITOLAK') {
+      pushNotification(perm.userId, `Izin ${perm.code} ditolak`, `${perm.type} Anda ditolak oleh ${actor.fullName}. Alasan: ${note}`, 'IZIN');
+      if (previousStatus === 'MENUNGGU_PERSETUJUAN' && perm.recommendation && perm.recommendation.byId !== actor.id) {
+        pushNotification(perm.recommendation.byId, `Rekomendasi izin ${perm.studentName} ditolak`, `${actor.fullName} menolak izin ${perm.code} yang Anda rekomendasikan. Alasan: ${note}`, 'IZIN');
+      }
+    } else if (decision === 'REKOMENDASI') {
+      for (const u of activeStaff((x) => x.role === 'PIMPINAN')) {
+        pushNotification(u.id, `Rekomendasi izin ${perm.code} menunggu persetujuan`, `${actor.fullName} merekomendasikan ${perm.type} untuk ${perm.studentName}.`, 'IZIN');
+      }
+      pushNotification(perm.userId, `Izin ${perm.code} diteruskan ke Pimpinan`, `${actor.fullName} merekomendasikan izin Anda kepada Mudir/Sekretaris Ma'had.`, 'IZIN');
+    } else if (decision === 'SELESAI') {
+      pushNotification(perm.userId, `Izin ${perm.code} selesai`, perm.isLateReturn ? 'Kepulangan tercatat melewati batas waktu izin.' : 'Kepulangan Anda ke asrama telah dikonfirmasi.', 'IZIN');
+    }
 
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
       runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
     }
-    appendAudit(actor, `PERMISSION_${decision}`, 'PERMISSION_REQUEST', `Perizinan ${perm.code} (${perm.studentName}) → ${perm.status}.`);
-    res.json({ permission: perm });
+    appendAudit(actor, `PERMISSION_${decision}`, 'PERMISSION_REQUEST', `Perizinan ${perm.code} (${perm.studentName}) → ${perm.status}${perm.permitLetter && decision === 'DISETUJUI' ? ` · ${perm.permitLetter.number}` : ''}.`);
+    res.json({ permission: perm, whatsapp: buildPermitWaPlan(perm, actor) });
+  });
+
+  app.put('/api/permit-numbering', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const format = sanitizePlainText(req.body?.format ?? '', 120);
+    const formatError = validatePermitNumberFormat(format);
+    if (formatError) {
+      res.status(400).json({ error: formatError });
+      return;
+    }
+    const nextNumber = Number(req.body?.nextNumber);
+    const padding = Number(req.body?.padding);
+    if (!Number.isInteger(nextNumber) || nextNumber < 1 || nextNumber > 99999) {
+      res.status(400).json({ error: 'Nomor urut berikutnya harus bilangan bulat 1–99999.' });
+      return;
+    }
+    if (!Number.isInteger(padding) || padding < 1 || padding > 6) {
+      res.status(400).json({ error: 'Jumlah digit nomor urut harus 1–6.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    dataset.permitNumbering = {
+      format,
+      nextNumber,
+      padding,
+      resetYearly: req.body?.resetYearly !== false,
+      // Pengaturan manual berlaku untuk tahun berjalan.
+      currentYear: Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', year: 'numeric' }).format(new Date())),
+      updatedAt: nowIso,
+      updatedBy: actor.fullName,
+    };
+    appendAudit(actor, 'PERMIT_NUMBERING_UPDATE', 'LETTER', `Format nomor Surat Izin: ${format}, nomor berikutnya ${nextNumber}.`);
+    res.json({ permitNumbering: dataset.permitNumbering });
+  });
+
+  app.put('/api/profile/signature', requireAuth, requireRoles('PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const raw = req.body?.signatureDataUrl;
+    if (raw === null || raw === '') {
+      actor.signatureDataUrl = null;
+    } else if (typeof raw === 'string' && isValidSignatureImage(raw)) {
+      actor.signatureDataUrl = raw;
+    } else {
+      res.status(400).json({ error: 'Tanda tangan harus berupa gambar PNG/JPG maksimal 300 KB.' });
+      return;
+    }
+    actor.updatedAt = new Date().toISOString();
+    appendAudit(actor, actor.signatureDataUrl ? 'SIGNATURE_UPLOADED' : 'SIGNATURE_REMOVED', 'USER', `${actor.fullName} ${actor.signatureDataUrl ? 'mengunggah' : 'menghapus'} tanda tangan elektronik.`);
+    res.json({ user: actor });
+  });
+
+  /** Verifikasi keaslian surat dari QR Code (publik, data minimal). */
+  app.get('/api/public/verify-letter/:code', rateLimit('verify-letter', 60, 15 * 60 * 1000), (req, res) => {
+    const code = String(req.params.code ?? '').toUpperCase();
+    if (!/^[A-F0-9]{8,20}$/.test(code)) {
+      res.status(404).json({ error: 'Kode verifikasi tidak dikenal.' });
+      return;
+    }
+    const maskNim = (nim: string) => (nim.length > 4 ? `${nim.slice(0, 2)}${'•'.repeat(nim.length - 4)}${nim.slice(-2)}` : nim);
+    const perm = dataset.permissionRequests.find((p) => p.permitLetter?.verificationCode === code);
+    if (perm?.permitLetter) {
+      res.json({
+        valid: true,
+        kind: 'SURAT_IZIN',
+        number: perm.permitLetter.number,
+        type: `Surat Izin — ${perm.type}`,
+        subjectName: perm.studentName,
+        subjectId: maskNim(perm.nim),
+        validFrom: perm.startTime,
+        validUntil: perm.endTime,
+        issuedAt: perm.permitLetter.issuedAt,
+        signerName: perm.permitLetter.signer.name,
+        signerTitle: perm.permitLetter.signer.title,
+        status: perm.status,
+        institution: dataset.institution.unitName,
+      });
+      return;
+    }
+    const letter = dataset.letters.find((l) => l.verificationCode === code && l.status === 'DITERBITKAN');
+    if (letter) {
+      res.json({
+        valid: true,
+        kind: 'SURAT_RESMI',
+        number: letter.letterNumber,
+        type: letter.type,
+        subjectName: letter.studentName || letter.recipient?.to || '',
+        subjectId: letter.studentNim ? maskNim(letter.studentNim) : '',
+        issuedAt: letter.issuedAt,
+        signerName: letter.signer?.name ?? letter.approvedBy ?? '',
+        signerTitle: letter.signer?.title ?? '',
+        status: letter.status,
+        institution: dataset.institution.unitName,
+      });
+      return;
+    }
+    res.status(404).json({ error: 'Surat dengan kode verifikasi ini tidak ditemukan atau belum diterbitkan.' });
   });
 
   // =========================================================================
@@ -4180,31 +4463,86 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // LETTERS & CORRESPONDENCE
   // =========================================================================
-  app.post('/api/letters', requireAuth, (req: AuthenticatedRequest, res) => {
-    const actor = req.currentUser!;
-    const type = sanitizePlainText(req.body?.type ?? '', 100);
-    const subject = sanitizePlainText(req.body?.subject ?? '', 220);
-    const direction =
-      actor.role === 'MAHASANTRI'
-        ? 'PENGAJUAN_MAHASANTRI'
-        : (['MASUK', 'KELUAR', 'PENGAJUAN_MAHASANTRI'].includes(req.body?.direction) ? req.body.direction : 'KELUAR');
+  function readRecipient(body: Record<string, unknown> | undefined) {
+    const r = (body?.recipient ?? {}) as Record<string, unknown>;
+    return {
+      to: sanitizePlainText(String(r.to ?? ''), 160),
+      institution: sanitizePlainText(String(r.institution ?? ''), 160),
+      place: sanitizePlainText(String(r.place ?? ''), 80),
+    };
+  }
 
-    if (type.length < 3 || subject.length < 5) {
-      res.status(400).json({ error: 'Jenis surat dan perihal wajib diisi.' });
+  app.post('/api/letters', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const direction: LetterRecord['direction'] =
+      actor.role === 'MAHASANTRI' ? 'PENGAJUAN_MAHASANTRI' : req.body?.direction === 'MASUK' ? 'MASUK' : 'KELUAR';
+    const type = direction === 'MASUK' ? INCOMING_LETTER_TYPE : sanitizePlainText(req.body?.type ?? '', 120);
+    const subject = sanitizePlainText(req.body?.subject ?? '', 220);
+    const catalog = getOfficialLetterType(type);
+
+    if (direction !== 'MASUK' && !catalog) {
+      res.status(400).json({ error: 'Jenis surat tidak dikenal.' });
+      return;
+    }
+    if (direction === 'PENGAJUAN_MAHASANTRI' && !catalog?.studentCanRequest) {
+      res.status(400).json({ error: 'Mahasantri hanya dapat mengajukan Surat Keterangan.' });
+      return;
+    }
+    if (subject.length < 5) {
+      res.status(400).json({ error: 'Perihal surat wajib diisi (minimal 5 karakter).' });
       return;
     }
 
-    const seqNo = String(dataset.letters.length + 41).padStart(3, '0');
+    let student: Student | undefined;
+    if (direction === 'PENGAJUAN_MAHASANTRI') {
+      student = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
+    } else if (req.body?.studentId) {
+      student = dataset.students.find((s) => s.id === req.body.studentId);
+      if (!student) {
+        res.status(404).json({ error: 'Mahasantri tidak ditemukan.' });
+        return;
+      }
+      if (!canUserAccessStudent(actor, student)) {
+        res.status(403).json({ error: 'Mahasantri berada di luar wilayah binaan Anda.' });
+        return;
+      }
+    }
+    if (catalog?.requiresStudent && !student) {
+      res.status(400).json({ error: `${type} wajib dikaitkan dengan seorang mahasantri.` });
+      return;
+    }
+
+    const recipient = readRecipient(req.body);
+    if (direction === 'KELUAR' && catalog?.layout === 'DINAS' && recipient.to.length < 3) {
+      res.status(400).json({ error: 'Tujuan surat (Kepada Yth.) wajib diisi.' });
+      return;
+    }
+
+    const manualNumber = sanitizePlainText(req.body?.letterNumber ?? '', 120);
+    if (direction === 'MASUK' && !isValidManualLetterNumber(manualNumber)) {
+      res.status(400).json({ error: 'Nomor surat masuk wajib diisi sesuai surat aslinya.' });
+      return;
+    }
+    if (manualNumber && !isValidManualLetterNumber(manualNumber)) {
+      res.status(400).json({ error: 'Nomor surat tidak valid (3–120 karakter).' });
+      return;
+    }
+
     const letter: LetterRecord = {
       id: `ltr_${crypto.randomBytes(5).toString('hex')}`,
       direction,
-      letterNumber: direction === 'MASUK' ? sanitizePlainText(req.body?.letterNumber || `SM-${seqNo}`, 80) : `DRAFT-${new Date().getFullYear()}-${seqNo}`,
+      // Nomor surat resmi berasal dari Kampus dan diisi manual; boleh menyusul sebelum diterbitkan.
+      letterNumber: manualNumber,
       type,
       subject,
       requesterId: actor.id,
-      requesterName: sanitizePlainText(req.body?.requesterName || actor.fullName, 140),
+      requesterName: sanitizePlainText((direction === 'MASUK' && req.body?.requesterName) || actor.fullName, 160),
       status: 'DIAJUKAN',
       createdAt: new Date().toISOString(),
+      ...(student ? { studentId: student.id, studentName: student.fullName, studentNim: student.nim } : {}),
+      ...(direction === 'KELUAR' && recipient.to ? { recipient } : {}),
+      ...(direction !== 'MASUK' ? { body: sanitizePlainText(req.body?.body ?? '', 4000) } : {}),
+      ...(direction === 'KELUAR' ? { attachmentNote: sanitizePlainText(req.body?.attachmentNote || '-', 80) } : {}),
     };
     dataset.letters.unshift(letter);
     const fbToken = extractFirebaseIdToken(req);
@@ -4227,28 +4565,76 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Status surat tidak valid.' });
       return;
     }
-    if (status === 'DITERBITKAN' && letter.status !== 'DISETUJUI' && actor.role !== 'SUPER_ADMIN' && actor.role !== 'PIMPINAN') {
-      res.status(400).json({ error: 'Dokumen resmi hanya dapat diterbitkan setelah melalui persetujuan resmi.' });
+    if (letter.status === 'DITERBITKAN' || letter.status === 'DIBATALKAN') {
+      res.status(400).json({ error: 'Surat yang sudah diterbitkan/dibatalkan tidak dapat diubah lagi.' });
       return;
     }
+
+    // Nomor surat dari Kampus boleh diisi/diperbarui pada setiap tahap sebelum terbit.
+    if (typeof req.body?.letterNumber === 'string' && req.body.letterNumber.trim()) {
+      const manualNumber = sanitizePlainText(req.body.letterNumber, 120);
+      if (!isValidManualLetterNumber(manualNumber)) {
+        res.status(400).json({ error: 'Nomor surat tidak valid (3–120 karakter).' });
+        return;
+      }
+      letter.letterNumber = manualNumber;
+    }
+
+    const isIncoming = letter.direction === 'MASUK';
+    const catalog = getOfficialLetterType(letter.type);
+    if (status === 'DITERBITKAN') {
+      if (isIncoming) {
+        res.status(400).json({ error: 'Surat masuk cukup diverifikasi/didisposisikan, tidak diterbitkan.' });
+        return;
+      }
+      if (!canSignLetters(actor.role)) {
+        res.status(403).json({ error: 'Surat resmi hanya dapat diterbitkan dan ditandatangani oleh Pimpinan atau Pengasuh/Musyrif(ah).' });
+        return;
+      }
+      if (letter.status !== 'DISETUJUI' && actor.role !== 'PIMPINAN') {
+        res.status(400).json({ error: 'Dokumen resmi hanya dapat diterbitkan setelah melalui persetujuan resmi.' });
+        return;
+      }
+      if (!isValidManualLetterNumber(letter.letterNumber)) {
+        res.status(400).json({ error: 'Isi nomor surat dari Kampus terlebih dahulu sebelum menerbitkan surat.' });
+        return;
+      }
+      const sig = resolveSignatureMode(actor, req.body?.signatureMode);
+      if (!sig.mode) {
+        res.status(400).json({ error: sig.error });
+        return;
+      }
+      letter.signatureMode = sig.mode;
+      letter.signer = buildSigner(actor, sig.mode);
+      letter.verificationCode = newVerificationCode();
+      letter.issuedAt = new Date().toISOString();
+    }
+
     letter.status = status;
     if (req.body?.dispositionNote) letter.dispositionNote = sanitizePlainText(req.body.dispositionNote, 300);
     if (status === 'DISETUJUI' || status === 'DITERBITKAN') {
       letter.approvedBy = actor.fullName;
     }
+
     if (status === 'DITERBITKAN') {
-      const month = String(new Date().getMonth() + 1).padStart(2, '0');
-      const year = new Date().getFullYear();
-      if (letter.letterNumber.startsWith('DRAFT-')) {
-        letter.letterNumber = `B-${String(dataset.letters.length + 100)}/Un.23/UPT.MA/PP.00.9/${month}/${year}`;
+      const student = letter.studentId ? dataset.students.find((s) => s.id === letter.studentId) : undefined;
+      if (student?.userId && (catalog?.visibleToStudent || letter.direction === 'PENGAJUAN_MAHASANTRI')) {
+        pushNotification(student.userId, `${letter.type} telah terbit`, `Nomor ${letter.letterNumber}. Surat dapat dibuka di menu Administrasi Surat.`, 'SURAT');
       }
-      letter.issuedAt = new Date().toISOString();
+      if (catalog?.notifyAllStaff) {
+        for (const u of activeStaff((x) => x.id !== actor.id)) {
+          pushNotification(u.id, `${letter.type}: ${letter.studentName ?? ''}`.trim(), `${letter.type} nomor ${letter.letterNumber} untuk ${letter.studentName ?? '-'} (${letter.studentNim ?? '-'}) telah diterbitkan oleh ${actor.fullName}.`, 'SURAT');
+        }
+      }
+    } else if (status === 'DIBATALKAN' && letter.direction === 'PENGAJUAN_MAHASANTRI' && letter.requesterId) {
+      pushNotification(letter.requesterId, `Pengajuan ${letter.type} tidak dapat diproses`, letter.dispositionNote || 'Pengajuan surat dibatalkan oleh petugas.', 'SURAT');
     }
+
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
       runCloudSyncBg(() => syncLetterToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, letter));
     }
-    appendAudit(actor, `LETTER_${status}`, 'LETTER', `Surat ${letter.letterNumber} → ${status}.`);
+    appendAudit(actor, `LETTER_${status}`, 'LETTER', `Surat ${letter.letterNumber || letter.type} → ${status}.`);
     res.json({ letter });
   });
 

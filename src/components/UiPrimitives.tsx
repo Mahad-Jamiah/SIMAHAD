@@ -39,9 +39,12 @@ export function InstitutionLogo({
 export function StatusText({
   status,
   tone,
+  label,
 }: {
   status: string;
   tone?: 'success' | 'warning' | 'danger' | 'neutral' | 'primary';
+  /** Teks tampilan khusus; bawaan: kode status tanpa garis bawah. */
+  label?: string;
 }) {
   const autoTone = (): 'success' | 'warning' | 'danger' | 'neutral' | 'primary' => {
     if (tone) return tone;
@@ -72,7 +75,7 @@ export function StatusText({
 
   return (
     <span className={`text-xs font-semibold tracking-tight whitespace-nowrap ${colorMap[t]}`}>
-      {status.replace(/_/g, ' ')}
+      {label ?? status.replace(/_/g, ' ')}
     </span>
   );
 }

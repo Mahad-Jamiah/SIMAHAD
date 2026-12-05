@@ -1,10 +1,24 @@
 import React, { useState } from 'react';
-import { Check, Download, FileCheck2, Paperclip, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Check, Download, FileCheck2, FileSignature, MessageCircle, Paperclip, Plus, Send, Trash2, Upload, X } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { isSafeAttachmentPreviewUrl, validatePermissionAttachment } from '../lib/featureHelpers';
-import type { PermissionRequest } from '../types/simahad';
+import {
+  allowedPermitActions,
+  eligiblePermitReviewers,
+  PERMISSION_STATUS_LABELS,
+  permissionStatusLabel,
+  requiresPermitLetter,
+  signerTitleFor,
+  type PermitAction,
+} from '../lib/letterAdministration';
+import { buildPermitLetterDoc, downloadLetterPdf } from '../lib/letterDocument';
+import { LetterDocumentView } from '../components/LetterDocumentView';
+import { SignatureModePicker } from '../components/SignatureModePicker';
+import { WhatsAppNotifyModal } from '../components/WhatsAppNotifyModal';
+import { lastPermitWaEvent, type PermitWaPlan } from '../lib/whatsapp';
+import type { PermissionRequest, SignatureMode } from '../types/simahad';
 
 const PERMISSION_TYPES = [
   'Izin Keluar Asrama',
@@ -23,7 +37,10 @@ export default function PermissionsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [detailPerm, setDetailPerm] = useState<PermissionRequest | null>(null);
   const [actionNote, setActionNote] = useState('');
+  const [signatureMode, setSignatureMode] = useState<SignatureMode>('QR');
+  const [letterPerm, setLetterPerm] = useState<PermissionRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [waState, setWaState] = useState<{ perm: PermissionRequest; plan: PermitWaPlan } | null>(null);
 
   const nowLocal = new Date().toISOString().slice(0, 16);
   const laterLocal = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 16);
@@ -39,12 +56,22 @@ export default function PermissionsPage() {
     affectedActivityIds: [] as string[],
     attachmentDataUrl: null as string | null,
     attachmentName: null as string | null,
+    reviewerId: '',
   });
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   const canSubmit = user.role === 'MAHASANTRI' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
-  const canReview = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'].includes(user.role);
+
+  // Izin > 24 jam / menginap wajib ditujukan kepada Pengasuh/Musyrif(ah) sejenis kelamin.
+  const applicant =
+    user.role === 'MAHASANTRI'
+      ? dataset.students.find((s) => s.id === user.studentId || s.userId === user.id)
+      : dataset.students.find((s) => s.id === form.studentId);
+  const formNeedsLetter =
+    Boolean(form.startTime && form.endTime) &&
+    requiresPermitLetter(form.type, new Date(form.startTime).toISOString(), new Date(form.endTime).toISOString());
+  const reviewerOptions = applicant ? eligiblePermitReviewers(dataset.users, applicant.gender) : [];
 
   const filtered = dataset.permissionRequests.filter((p) => statusFilter === 'ALL' || p.status === statusFilter);
 
@@ -77,18 +104,20 @@ export default function PermissionsPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/permissions', {
+      const res = await apiFetch<{ permission: PermissionRequest; whatsapp: PermitWaPlan | null }>('/api/permissions', {
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          reviewerId: formNeedsLetter ? form.reviewerId : undefined,
           startTime: new Date(form.startTime).toISOString(),
           endTime: new Date(form.endTime).toISOString(),
         }),
       });
       await refreshState();
       setCreateOpen(false);
-      setForm({ ...form, reason: '', destination: '', attachmentDataUrl: null, attachmentName: null });
-      pushToast('success', 'Pengajuan izin digital berhasil dikirim ke alur verifikasi.');
+      setForm({ ...form, reason: '', destination: '', attachmentDataUrl: null, attachmentName: null, reviewerId: '' });
+      pushToast('success', formNeedsLetter ? 'Pengajuan izin terkirim ke Pengasuh/Musyrif(ah) yang Anda pilih.' : 'Pengajuan izin terkirim.');
+      if (res.whatsapp) setWaState({ perm: res.permission, plan: res.whatsapp });
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin.');
     } finally {
@@ -96,17 +125,41 @@ export default function PermissionsPage() {
     }
   }
 
-  async function handleAction(permId: string, decision: string) {
+  async function openWhatsapp(perm: PermissionRequest) {
+    try {
+      const res = await apiFetch<{ whatsapp: PermitWaPlan | null }>(`/api/permissions/${perm.id}/whatsapp`);
+      if (!res.whatsapp) {
+        pushToast('info', 'Tidak ada pemberitahuan WhatsApp untuk dikirim dari akun Anda pada tahap ini.');
+        return;
+      }
+      setDetailPerm(null);
+      setWaState({ perm, plan: res.whatsapp });
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyiapkan pesan WhatsApp.');
+    }
+  }
+
+  async function handleAction(permId: string, decision: PermitAction) {
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ permission: PermissionRequest }>(`/api/permissions/${permId}/action`, {
+      const res = await apiFetch<{ permission: PermissionRequest; whatsapp: PermitWaPlan | null }>(`/api/permissions/${permId}/action`, {
         method: 'POST',
-        body: JSON.stringify({ decision, note: actionNote || `Keputusan ${decision} oleh ${user!.roleLabel}` }),
+        body: JSON.stringify({ decision, note: actionNote, signatureMode }),
       });
       await refreshState();
-      setDetailPerm(res.permission);
+      if (res.whatsapp) {
+        setDetailPerm(null);
+        setWaState({ perm: res.permission, plan: res.whatsapp });
+      } else {
+        setDetailPerm(res.permission);
+      }
       setActionNote('');
-      pushToast('success', `Status izin diperbarui menjadi ${res.permission.status.replace(/_/g, ' ')}.`);
+      pushToast(
+        'success',
+        res.permission.permitLetter && decision === 'DISETUJUI'
+          ? `Surat Izin ${res.permission.permitLetter.number} terbit.`
+          : `Status izin: ${permissionStatusLabel(res.permission)}.`
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memproses perizinan.');
     } finally {
@@ -120,7 +173,9 @@ export default function PermissionsPage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Layanan Perizinan Mahasantri</h1>
           <p className="text-xs text-[#64748B]">
-            Alur berjenjang: Mahasantri → Mudabbir/Mudabbirah → Pengasuh → Pimpinan. Pengajuan belum disetujui tidak otomatis mengubah presensi.
+            Izin lebih dari 24 jam/menginap ditujukan ke Pengasuh/Musyrif(ah) pilihan mahasantri, yang dapat menyetujui, menolak, atau
+            merekomendasikannya ke Mudir/Sekretaris. Izin yang disetujui menerbitkan Surat Izin elektronik bertanda tangan. Izin singkat
+            (≤ 24 jam) diputuskan Pengasuh/Musyrif(ah) asrama.
           </p>
         </div>
         {canSubmit && (
@@ -148,7 +203,7 @@ export default function PermissionsPage() {
                 : 'bg-white text-[#64748B] border-slate-200 hover:bg-slate-50'
             }`}
           >
-            {st === 'ALL' ? `Semua (${dataset.permissionRequests.length})` : st.replace(/_/g, ' ')}
+            {st === 'ALL' ? `Semua (${dataset.permissionRequests.length})` : PERMISSION_STATUS_LABELS[st] ?? st}
           </button>
         ))}
       </div>
@@ -191,7 +246,11 @@ export default function PermissionsPage() {
                     <p>s.d. {formatDateTimeWita(p.endTime)}</p>
                   </td>
                   <td className="py-2.5 px-3">
-                    <StatusText status={p.status} />
+                    <StatusText status={p.status} label={permissionStatusLabel(p)} />
+                    {p.reviewerName && ['MENUNGGU_VERIFIKASI', 'DIAJUKAN'].includes(p.status) && (
+                      <p className="text-[10px] text-[#64748B] mt-0.5">ke {p.reviewerName}</p>
+                    )}
+                    {p.permitLetter && <p className="text-[10px] font-mono text-[#005F99] mt-0.5">{p.permitLetter.number}</p>}
                     {p.isLateReturn && <p className="text-[10px] text-[#DC2626] font-semibold mt-0.5">Terlambat Kembali</p>}
                   </td>
                   <td className="py-2.5 px-3 text-right">
@@ -220,7 +279,7 @@ export default function PermissionsPage() {
               <select
                 required
                 value={form.studentId}
-                onChange={(e) => setForm({ ...form, studentId: e.target.value })}
+                onChange={(e) => setForm({ ...form, studentId: e.target.value, reviewerId: '' })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="">-- Pilih Mahasantri --</option>
@@ -279,6 +338,31 @@ export default function PermissionsPage() {
               />
             </div>
           </div>
+          {formNeedsLetter && (
+            <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg space-y-2">
+              <p className="text-[11px] text-[#0C4A6E]">
+                Izin ini lebih dari 24 jam/menginap, sehingga memerlukan <strong>Surat Izin</strong>. Pilih Pengasuh/
+                {applicant?.gender === 'PUTRI' ? 'Musyrifah' : 'Musyrif'} yang akan mempertimbangkan pengajuan Anda.
+              </p>
+              <label className="block font-medium" htmlFor="permit-reviewer">
+                Ditujukan kepada
+              </label>
+              <select
+                id="permit-reviewer"
+                required
+                value={form.reviewerId}
+                onChange={(e) => setForm({ ...form, reviewerId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="">{applicant ? '-- Pilih Pengasuh / Musyrif(ah) --' : '-- Pilih mahasantri terlebih dahulu --'}</option>
+                {reviewerOptions.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.fullName} — {signerTitleFor(u)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block font-medium mb-1">Tujuan / Lokasi</label>
             <input
@@ -373,8 +457,14 @@ export default function PermissionsPage() {
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[#1E293B]">Status Saat Ini</span>
-                <StatusText status={detailPerm.status} />
+                <StatusText status={detailPerm.status} label={permissionStatusLabel(detailPerm)} />
               </div>
+              {detailPerm.reviewerName && (
+                <p className="text-[#64748B]">
+                  <strong>Ditujukan kepada:</strong> {detailPerm.reviewerName}
+                  {detailPerm.recommendation && <> · <strong>Direkomendasikan</strong> ke Mudir/Sekretaris oleh {detailPerm.recommendation.byName}</>}
+                </p>
+              )}
               <p className="text-[#64748B]">
                 <strong>Tujuan:</strong> {detailPerm.destination} · <strong>Kontak:</strong> {detailPerm.contactDuringLeave}
               </p>
@@ -432,62 +522,139 @@ export default function PermissionsPage() {
               </div>
             </div>
 
-            {canReview && !['SELESAI', 'DITOLAK', 'DIBATALKAN'].includes(detailPerm.status) && (
-              <div className="space-y-3 pt-3 border-t border-slate-200">
+            {detailPerm.permitLetter && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <label className="block font-medium mb-1">Catatan Petugas</label>
-                  <input
-                    type="text"
-                    value={actionNote}
-                    onChange={(e) => setActionNote(e.target.value)}
-                    placeholder="Tuliskan catatan verifikasi/persetujuan..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
+                  <p className="font-semibold text-[#166534]">Surat Izin elektronik telah terbit</p>
+                  <p className="text-[11px] text-[#166534]">
+                    <span className="font-mono">{detailPerm.permitLetter.number}</span> · ditandatangani {detailPerm.permitLetter.signer.name}
+                  </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {detailPerm.status === 'MENUNGGU_VERIFIKASI' && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleAction(detailPerm.id, 'VERIFIKASI')}
-                      className="px-3.5 py-2 font-semibold text-white bg-[#0075BA] rounded-lg"
-                    >
-                      Verifikasi &amp; Teruskan
-                    </button>
-                  )}
-                  {user.role !== 'MUDABBIR' && detailPerm.status !== 'DISETUJUI' && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleAction(detailPerm.id, 'DISETUJUI')}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#16A34A] rounded-lg"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Setujui Izin
-                    </button>
-                  )}
-                  {detailPerm.status === 'DISETUJUI' && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleAction(detailPerm.id, 'SELESAI')}
-                      className="px-3.5 py-2 font-semibold text-white bg-[#005F99] rounded-lg"
-                    >
-                      Konfirmasi Sudah Kembali (Selesai)
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void handleAction(detailPerm.id, 'DITOLAK')}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#DC2626] rounded-lg"
-                  >
-                    <X className="w-3.5 h-3.5" /> Tolak
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setLetterPerm(detailPerm)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 font-semibold text-white bg-[#16A34A] rounded-lg whitespace-nowrap"
+                >
+                  <FileSignature className="w-3.5 h-3.5" /> Lihat Surat Izin
+                </button>
               </div>
             )}
+
+            {lastPermitWaEvent(detailPerm)?.actorId === user.id && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void openWhatsapp(detailPerm)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold text-[#15803D] border border-[#16A34A] rounded-lg hover:bg-green-50"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" /> Kirim via WhatsApp
+                </button>
+              </div>
+            )}
+
+            {(() => {
+              const actions = allowedPermitActions(user, detailPerm);
+              if (!actions.length) return null;
+              const issuesLetter = detailPerm.requiresLeaderApproval && actions.includes('DISETUJUI');
+              return (
+                <div className="space-y-3 pt-3 border-t border-slate-200">
+                  {!actions.includes('SELESAI') && (
+                    <div>
+                      <label className="block font-medium mb-1" htmlFor="permit-action-note">
+                        Catatan / alasan {actions.includes('DITOLAK') ? '(wajib bila menolak)' : ''}
+                      </label>
+                      <input
+                        id="permit-action-note"
+                        type="text"
+                        value={actionNote}
+                        onChange={(e) => setActionNote(e.target.value)}
+                        placeholder="Tuliskan pertimbangan Anda…"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  )}
+                  {issuesLetter && <SignatureModePicker user={user} value={signatureMode} onChange={setSignatureMode} />}
+                  <div className="flex flex-wrap gap-2">
+                    {actions.includes('DISETUJUI') && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleAction(detailPerm.id, 'DISETUJUI')}
+                        className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#16A34A] rounded-lg"
+                      >
+                        <Check className="w-3.5 h-3.5" /> {issuesLetter ? 'Setujui & Terbitkan Surat Izin' : 'Setujui Izin'}
+                      </button>
+                    )}
+                    {actions.includes('REKOMENDASI') && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleAction(detailPerm.id, 'REKOMENDASI')}
+                        className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#0075BA] rounded-lg"
+                      >
+                        <Send className="w-3.5 h-3.5" /> Rekomendasikan ke Mudir/Sekretaris
+                      </button>
+                    )}
+                    {actions.includes('SELESAI') && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleAction(detailPerm.id, 'SELESAI')}
+                        className="px-3.5 py-2 font-semibold text-white bg-[#005F99] rounded-lg"
+                      >
+                        Konfirmasi Sudah Kembali (Selesai)
+                      </button>
+                    )}
+                    {actions.includes('DITOLAK') && (
+                      <button
+                        type="button"
+                        disabled={submitting || actionNote.trim().length < 5}
+                        title={actionNote.trim().length < 5 ? 'Isi alasan penolakan terlebih dahulu' : undefined}
+                        onClick={() => void handleAction(detailPerm.id, 'DITOLAK')}
+                        className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-[#DC2626] rounded-lg disabled:opacity-50"
+                      >
+                        <X className="w-3.5 h-3.5" /> Tolak
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
+      </Modal>
+
+      <WhatsAppNotifyModal perm={waState?.perm ?? null} plan={waState?.plan ?? null} onClose={() => setWaState(null)} />
+
+      <Modal
+        open={Boolean(letterPerm)}
+        title="Surat Izin Elektronik"
+        subtitle={letterPerm?.permitLetter?.number}
+        onClose={() => setLetterPerm(null)}
+        maxWidth="max-w-2xl"
+      >
+        {letterPerm && (() => {
+          const doc = buildPermitLetterDoc(letterPerm, dataset);
+          if (!doc) return null;
+          return (
+            <div className="space-y-4">
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadLetterPdf(doc, dataset.institution, letterPerm.permitLetter!.number).catch((err) =>
+                      pushToast('error', err instanceof Error ? err.message : 'Gagal membuat PDF.')
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+                >
+                  <Download className="w-3.5 h-3.5" /> Unduh PDF
+                </button>
+              </div>
+              <LetterDocumentView doc={doc} inst={dataset.institution} />
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

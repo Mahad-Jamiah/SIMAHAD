@@ -25,6 +25,7 @@ import { auth } from '../firebase';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
+import { SignatureUploadCard } from '../components/SignatureUploadCard';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import type { Student, UserAccount } from '../types/simahad';
 
@@ -715,6 +716,8 @@ export default function ProfilePage() {
           </div>
         </div>
       )}
+
+      <SignatureUploadCard />
 
       {/* Structured Profile Tabs */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

@@ -6,6 +6,7 @@ import { ToastStack } from './components/UiPrimitives';
 import AppShell from './components/AppShell';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
+import LetterVerificationPage from './pages/LetterVerificationPage';
 import DashboardPage from './pages/DashboardPage';
 import StudentsPage from './pages/StudentsPage';
 import DormitoryPage from './pages/DormitoryPage';
@@ -60,6 +61,7 @@ function SimahadRouter() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/verifikasi/:code" element={<LetterVerificationPage />} />
         <Route
           path="/app"
           element={
