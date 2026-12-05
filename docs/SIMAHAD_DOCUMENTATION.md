@@ -68,12 +68,15 @@ Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
 1. Konfigurasi variabel lingkungan sesuai `.env.example`.
 2. Pastikan `firebase-applet-config.json` terhubung ke proyek Firebase dan deploy `firestore.rules`.
 3. Untuk mengaktifkan login Email/Password pada Firebase Authentication secara langsung di produksi, aktifkan provider **Email/Password** di Firebase Console → Authentication → Sign-in method.
-4. Jalankan `npm run build` dan `npm start`.
+4. Jalankan `npm run build` dan `npm start` (Node.js 22.18 atau lebih baru).
+5. Untuk server kampus (folder data terpisah, layanan systemd, cadangan otomatis, dan cara pemulihan) ikuti `docs/PANDUAN_SERVER_KAMPUS.md`.
 
 
 ## Penyimpanan Permanen (Cloud Firestore)
 
-Server menyimpan salinan lengkap data (dataset, hash kata sandi, gambar) ke koleksi Firestore `simahadServerStore` (gzip + base64, dipecah per 800 KB; dokumen `pointer` menunjuk generasi terbaru dan ditulis terakhir). Saat menyala, server membaca salinan cloud dan berkas lokal `data/simahad-store.json`, lalu memakai yang paling baru; data demo hanya dibuat bila keduanya kosong. Perubahan disimpan otomatis beberapa detik setelah setiap permintaan yang mengubah data, dan sekali lagi saat server menerima SIGTERM.
+Server menyimpan seluruh data (dataset, hash kata sandi, gambar) ke koleksi Firestore `simahadServerStore` dengan hemat kuota (format `part-v4`, `server/cloudSnapshot.ts`). Data dipecah per rekaman (`server/snapshotEntries.ts`) lalu dikelompokkan ke **partisi**: presensi, sesi presensi, notifikasi, audit log, mutaba’ah, pertemuan halaqah, setoran tahfidz, dan catatan bahasa per **hari**; data bertanggal lainnya per bulan; sisanya per koleksi. Setiap penyimpanan hanya menulis catatan perubahan kecil (`d_*`, biasanya ±1 KB per tindakan) dan memperbarui dokumen `pointer`. Sesekali catatan perubahan dipadatkan dengan menulis ulang **hanya partisi yang berubah** (`p_*`, daftar partisi di `m_*`), sehingga data hari-hari lama tidak pernah ditulis ulang walau data terus bertambah (uji: 30 hari × 1.400 presensi, satu hari baru hanya menulis ±3% dari ukuran seluruh data). Gambar disimpan sekali sebagai blob (`x_*`). Format lama (v2 dan v3) dibaca dan dimigrasikan otomatis. Saat menyala, server membaca salinan cloud dan berkas lokal `data/simahad-store.json`, lalu memakai yang paling baru. Berkas lokal ditulis paling lambat ±2 detik setelah perubahan (perubahan berdekatan digabung), salinan cloud ±8 detik; keduanya disimpan segera saat server menerima SIGTERM.
+
+Kuota: database Firestore buatan AI Studio berbagi kuota harian (sekitar 40.000 unit tulis dan 50.000 unit baca, reset tengah malam waktu Pasifik). Bila kuota habis (HTTP 429), penyimpanan otomatis menunggu sampai reset (tombol "Simpan ke Cloud Sekarang" tetap dapat mencoba). Bila data cloud tidak dapat dibaca saat server menyala, server masuk mode `UNAVAILABLE`: semua pengguna melihat pemberitahuan, perubahan data ditolak (503) agar cloud tidak tertimpa data kosong, dan pembacaan dicoba ulang otomatis (atau lewat `POST /api/admin/storage-status/retry`). Sinkronisasi lama per-data ke Firestore dimatikan selama Penyimpanan Permanen aktif.
 
 Kredensial server (dicoba berurutan):
 1. `FIRESTORE_EMULATOR_HOST` — pengujian.
@@ -82,7 +85,7 @@ Kredensial server (dicoba berurutan):
 
 Bila cloud tidak dapat dibaca dengan pasti saat server menyala, penyimpanan ke cloud tidak dijalankan agar salinan lama tidak tertimpa. `CLOUD_SNAPSHOT_DISABLED=1` mematikan fitur ini.
 
-- `GET /api/admin/storage-status` — status penyimpanan permanen (Super Admin).
+- `GET /api/admin/storage-status` — status penyimpanan permanen dan cadangan otomatis (Super Admin).
 - `POST /api/admin/storage-status/save` — simpan salinan lengkap sekarang (Super Admin).
 - `POST /api/admin/restore-backup` menerima berkas hingga 64 MB.
 
@@ -90,6 +93,19 @@ Catatan:
 - Kunci penandatangan sesi dan QR (`SESSION_TOKEN_SECRET`, `QR_TOKEN_SECRET`) diambil dari env bila dipasang; bila tidak, kunci acak dibuat sekali lalu disimpan bersama data, sehingga login dan sesi presensi tetap berlaku setelah deploy ulang.
 - Data dipegang di memori server; jalankan Cloud Run dengan maksimal 1 instance. Bila server lain terdeteksi menulis salinan cloud, kartu Penyimpanan Permanen menampilkan peringatan.
 - Backup JSON (unduhan dan Google Drive) memuat hash kata sandi (`credentials`) dan dipulihkan bersama dataset.
+
+## Presensi Periode Aktif & Masa Simpan
+
+- `GET /api/state` hanya memuat rincian presensi **60 hari terakhir** (`ATTENDANCE_STATE_DAYS`) ditambah presensi sesi yang masih terbuka, agar aplikasi tetap ringan untuk ±350 mahasantri × 4 presensi/hari. Rekap seluruh periode dikirim di `attendanceStats` (total, per status, per lantai, per mahasantri) dan dipakai Dasbor serta Monitoring & Pelaporan, sehingga angka rekap tetap mencakup semua periode.
+- `GET /api/attendances?from=YYYY-MM-DD&to=YYYY-MM-DD` — rincian presensi per rentang tanggal (WITA) sesuai hak akses; dipakai tombol "Riwayat Presensi per Rentang Tanggal" di Monitoring & Pelaporan (unduh Excel).
+- Notifikasi lebih dari 90 hari dipangkas otomatis (saat server menyala dan setiap 6 jam). Audit log dibatasi 500 catatan terbaru (sudah ada sebelumnya). Data pembinaan (presensi, izin, pelanggaran, evaluasi, jurnal, dll.) **tidak pernah dihapus otomatis**.
+
+## Cadangan Otomatis Setiap Malam
+
+`server/nightlyBackup.ts` membuat cadangan lengkap (format sama dengan Unduh Backup JSON Lengkap, termasuk hash kata sandi) setiap malam pukul `NIGHTLY_BACKUP_HOUR_WITA` (default 01.00 WITA), dikompresi menjadi `SIMAHAD_Nightly_<tanggal>_<jam>WITA.json.gz`, tanpa perlu ada yang login. Tujuan: `BACKUP_COPY_DIR` (folder/NAS) dan/atau Google Drive (`DRIVE_BACKUP_FOLDER_ID` + kredensial OAuth akun Ma’had atau akun layanan di Shared Drive). `BACKUP_KEEP` cadangan terbaru disimpan per tujuan (default 30); berkas lain di folder tujuan tidak pernah disentuh. Cadangan tidak dijalankan saat data cloud belum terbaca (agar tidak mencadangkan data kosong); bila gagal, dicoba lagi setiap jam. Status tampil di kartu Penyimpanan Permanen (Pengaturan → Data & Sistem) beserta tombol "Cadangkan Sekarang". Berkas `.json.gz` dapat dipulihkan langsung lewat "Pulihkan dari Backup".
+
+- `POST /api/admin/nightly-backup/run` — jalankan cadangan sekarang (Super Admin).
+- Panduan pemasangan di server kampus: `docs/PANDUAN_SERVER_KAMPUS.md`.
 
 ## Akun & Data Demonstrasi
 

@@ -668,6 +668,11 @@ export default function AppShell() {
 
         {/* Main Viewport */}
         <main className={`flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto ${user.role === 'MAHASANTRI' ? 'pb-20 lg:pb-6' : ''}`}>
+          {dataset?.systemNotice && (
+            <div role="alert" className="mb-4 px-4 py-3 text-xs rounded-lg border border-amber-300 bg-amber-50 text-[#92400E]">
+              {dataset.systemNotice}
+            </div>
+          )}
           <Outlet />
         </main>
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
 import { todayWitaDate } from '../lib/religiousCoaching';
+import { countAttendances } from '../lib/attendanceStats';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -66,12 +67,14 @@ export default function DashboardPage() {
     const availableRooms = dataset.rooms.filter((r) => r.status === 'AKTIF' && r.occupiedCount < r.capacity).length;
     const occupancyRate = totalCapacity > 0 ? Math.round((totalOccupied / totalCapacity) * 1000) / 10 : 0;
 
-    const hadirCount = dataset.attendances.filter((a) => a.status === 'HADIR').length;
-    const terlambatCount = dataset.attendances.filter((a) => a.status === 'TERLAMBAT').length;
-    const izinCount = dataset.attendances.filter((a) => a.status === 'IZIN').length;
-    const sakitCount = dataset.attendances.filter((a) => a.status === 'SAKIT').length;
-    const alpaCount = dataset.attendances.filter((a) => a.status === 'ALPA').length;
-    const totalAtt = dataset.attendances.length;
+    // Rekap seluruh periode (server hanya mengirim daftar presensi periode aktif).
+    const attAll = dataset.attendanceStats?.all ?? countAttendances(dataset.attendances);
+    const hadirCount = attAll.HADIR;
+    const terlambatCount = attAll.TERLAMBAT;
+    const izinCount = attAll.IZIN;
+    const sakitCount = attAll.SAKIT;
+    const alpaCount = attAll.ALPA;
+    const totalAtt = attAll.total;
     const attendanceRate = totalAtt > 0 ? Math.round(((hadirCount + terlambatCount) / totalAtt) * 1000) / 10 : 0;
 
     const pendingPermissions = dataset.permissionRequests.filter((p) =>
@@ -84,9 +87,9 @@ export default function DashboardPage() {
       const cap = flRooms.reduce((a, r) => a + r.capacity, 0);
       const occ = flRooms.reduce((a, r) => a + r.occupiedCount, 0);
       const occPct = cap > 0 ? Math.round((occ / cap) * 100) : 0;
-      const flAtt = dataset.attendances.filter((a) => a.floorId === fl.id);
-      const flPresent = flAtt.filter((a) => a.status === 'HADIR' || a.status === 'TERLAMBAT').length;
-      const attPct = flAtt.length > 0 ? Math.round((flPresent / flAtt.length) * 100) : 0;
+      const flAtt = dataset.attendanceStats?.byFloor[fl.id] ?? countAttendances(dataset.attendances.filter((a) => a.floorId === fl.id));
+      const flPresent = flAtt.HADIR + flAtt.TERLAMBAT;
+      const attPct = flAtt.total > 0 ? Math.round((flPresent / flAtt.total) * 100) : 0;
       return {
         name: fl.name.replace('Lantai ', 'Lt.'),
         Hunian: occPct,
@@ -117,6 +120,7 @@ export default function DashboardPage() {
       ongoingActivities,
       floorOccupancyData,
       attendancePie,
+      totalAtt,
     };
   }, [dataset]);
 
@@ -222,7 +226,7 @@ export default function DashboardPage() {
 
         {/* Personal KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard label="Kehadiran Pribadi" value={`${metrics.attendanceRate}%`} sub={`${dataset.attendances.length} catatan sesi`} />
+          <StatCard label="Kehadiran Pribadi" value={`${metrics.attendanceRate}%`} sub={`${metrics.totalAtt} catatan sesi`} />
           <StatCard label="Status Pembinaan" value={me?.coachingStatus || 'AKTIF'} sub={me?.kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Reguler'} />
           <StatCard label="Pengajuan Izin" value={dataset.permissionRequests.length} sub={`${metrics.pendingPermissions} menunggu proses`} />
           <StatCard
@@ -378,7 +382,7 @@ export default function DashboardPage() {
         <StatCard
           label="Persentase Kehadiran"
           value={`${metrics.attendanceRate}%`}
-          sub={`Dari ${dataset.attendances.length} rekaman presensi`}
+          sub={`Dari ${metrics.totalAtt} rekaman presensi`}
         />
         <StatCard
           label="Perizinan & Kegiatan Aktif"
