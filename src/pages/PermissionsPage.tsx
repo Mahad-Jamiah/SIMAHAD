@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Download, FileCheck2, FileSignature, Paperclip, Plus, Send, Trash2, Upload, X } from 'lucide-react';
+import { Check, Download, FileCheck2, FileSignature, MessageCircle, Paperclip, Plus, Send, Trash2, Upload, X } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
@@ -16,6 +16,8 @@ import {
 import { buildPermitLetterDoc, downloadLetterPdf } from '../lib/letterDocument';
 import { LetterDocumentView } from '../components/LetterDocumentView';
 import { SignatureModePicker } from '../components/SignatureModePicker';
+import { WhatsAppNotifyModal } from '../components/WhatsAppNotifyModal';
+import { lastPermitWaEvent, type PermitWaPlan } from '../lib/whatsapp';
 import type { PermissionRequest, SignatureMode } from '../types/simahad';
 
 const PERMISSION_TYPES = [
@@ -38,6 +40,7 @@ export default function PermissionsPage() {
   const [signatureMode, setSignatureMode] = useState<SignatureMode>('QR');
   const [letterPerm, setLetterPerm] = useState<PermissionRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [waState, setWaState] = useState<{ perm: PermissionRequest; plan: PermitWaPlan } | null>(null);
 
   const nowLocal = new Date().toISOString().slice(0, 16);
   const laterLocal = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 16);
@@ -101,7 +104,7 @@ export default function PermissionsPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/permissions', {
+      const res = await apiFetch<{ permission: PermissionRequest; whatsapp: PermitWaPlan | null }>('/api/permissions', {
         method: 'POST',
         body: JSON.stringify({
           ...form,
@@ -114,6 +117,7 @@ export default function PermissionsPage() {
       setCreateOpen(false);
       setForm({ ...form, reason: '', destination: '', attachmentDataUrl: null, attachmentName: null, reviewerId: '' });
       pushToast('success', formNeedsLetter ? 'Pengajuan izin terkirim ke Pengasuh/Musyrif(ah) yang Anda pilih.' : 'Pengajuan izin terkirim.');
+      if (res.whatsapp) setWaState({ perm: res.permission, plan: res.whatsapp });
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin.');
     } finally {
@@ -121,15 +125,34 @@ export default function PermissionsPage() {
     }
   }
 
+  async function openWhatsapp(perm: PermissionRequest) {
+    try {
+      const res = await apiFetch<{ whatsapp: PermitWaPlan | null }>(`/api/permissions/${perm.id}/whatsapp`);
+      if (!res.whatsapp) {
+        pushToast('info', 'Tidak ada pemberitahuan WhatsApp untuk dikirim dari akun Anda pada tahap ini.');
+        return;
+      }
+      setDetailPerm(null);
+      setWaState({ perm, plan: res.whatsapp });
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyiapkan pesan WhatsApp.');
+    }
+  }
+
   async function handleAction(permId: string, decision: PermitAction) {
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ permission: PermissionRequest }>(`/api/permissions/${permId}/action`, {
+      const res = await apiFetch<{ permission: PermissionRequest; whatsapp: PermitWaPlan | null }>(`/api/permissions/${permId}/action`, {
         method: 'POST',
         body: JSON.stringify({ decision, note: actionNote, signatureMode }),
       });
       await refreshState();
-      setDetailPerm(res.permission);
+      if (res.whatsapp) {
+        setDetailPerm(null);
+        setWaState({ perm: res.permission, plan: res.whatsapp });
+      } else {
+        setDetailPerm(res.permission);
+      }
       setActionNote('');
       pushToast(
         'success',
@@ -517,6 +540,18 @@ export default function PermissionsPage() {
               </div>
             )}
 
+            {lastPermitWaEvent(detailPerm)?.actorId === user.id && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void openWhatsapp(detailPerm)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold text-[#15803D] border border-[#16A34A] rounded-lg hover:bg-green-50"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" /> Kirim via WhatsApp
+                </button>
+              </div>
+            )}
+
             {(() => {
               const actions = allowedPermitActions(user, detailPerm);
               if (!actions.length) return null;
@@ -588,6 +623,8 @@ export default function PermissionsPage() {
           </div>
         )}
       </Modal>
+
+      <WhatsAppNotifyModal perm={waState?.perm ?? null} plan={waState?.plan ?? null} onClose={() => setWaState(null)} />
 
       <Modal
         open={Boolean(letterPerm)}

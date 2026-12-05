@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPermitWaMessage, buildWhatsappLink, lastPermitWaEvent, normalizeWhatsappNumber, permitWaRecipientIds } from './whatsapp.ts';
+import type { PermissionRequest } from '../types/simahad.ts';
+
+const basePerm = {
+  id: 'p1', code: 'IZN-1', userId: 'stu', studentId: 's1', studentName: 'Ahmad', nim: '123',
+  type: 'Izin Menginap di Luar Asrama', reason: 'Acara keluarga', destination: 'Kolaka',
+  startTime: '2026-12-05T01:00:00.000Z', endTime: '2026-12-07T01:00:00.000Z',
+  reviewerId: 'pg1', history: [], status: 'MENUNGGU_VERIFIKASI',
+} as unknown as PermissionRequest;
+const ctx = { pimpinanIds: ['mudir', 'sekre'], dormPengasuhIds: ['pg1', 'pg2'] };
+
+test('normalizeWhatsappNumber converts Indonesian formats', () => {
+  assert.equal(normalizeWhatsappNumber('0812-3456-7890'), '6281234567890');
+  assert.equal(normalizeWhatsappNumber('+62 812 3456 7890'), '6281234567890');
+  assert.equal(normalizeWhatsappNumber('81234567890'), '6281234567890');
+  assert.equal(normalizeWhatsappNumber('-'), null);
+  assert.equal(normalizeWhatsappNumber(''), null);
+  assert.equal(normalizeWhatsappNumber('0401-123'), null);
+});
+
+test('buildWhatsappLink encodes the message', () => {
+  assert.equal(buildWhatsappLink('6281', 'a b&c'), 'https://wa.me/6281?text=a%20b%26c');
+});
+
+test('recipient matrix follows the agreed flow', () => {
+  assert.deepEqual(permitWaRecipientIds(basePerm, 'DIAJUKAN', 'stu', ctx), [{ userId: 'pg1', kind: 'PENGASUH' }]);
+  assert.deepEqual(permitWaRecipientIds({ ...basePerm, reviewerId: undefined }, 'DIAJUKAN', 'stu', ctx).map((r) => r.userId), ['pg1', 'pg2']);
+  // Pengasuh decides → student only
+  assert.deepEqual(permitWaRecipientIds(basePerm, 'DISETUJUI', 'pg1', ctx), [{ userId: 'stu', kind: 'MAHASANTRI' }]);
+  // Recommendation → pimpinan only (student gets in-app only)
+  assert.deepEqual(permitWaRecipientIds(basePerm, 'REKOMENDASI', 'pg1', ctx).map((r) => r.userId), ['mudir', 'sekre']);
+  // Pimpinan decides → student + recommending pengasuh
+  const rec = { ...basePerm, recommendation: { byId: 'pg1', byName: 'P', note: '', at: '' } };
+  assert.deepEqual(permitWaRecipientIds(rec, 'DITOLAK', 'sekre', ctx).map((r) => r.userId), ['stu', 'pg1']);
+});
+
+test('lastPermitWaEvent maps the latest history step', () => {
+  const perm = { ...basePerm, history: [{ decision: 'VERIFIKASI', actorId: 'pg1', actorName: 'P' }] } as unknown as PermissionRequest;
+  assert.deepEqual(lastPermitWaEvent(perm), { event: 'REKOMENDASI', actorId: 'pg1', actorName: 'P' });
+  const done = { ...basePerm, history: [{ decision: 'SELESAI', actorId: 'x', actorName: 'X' }] } as unknown as PermissionRequest;
+  assert.equal(lastPermitWaEvent(done), null);
+});
+
+test('approval message includes the permit number and verification link', () => {
+  const perm = {
+    ...basePerm,
+    history: [{ decision: 'DISETUJUI', actorId: 'mudir', actorName: 'Mudir', note: 'ok' }],
+    permitLetter: { number: '001/IZN', verificationCode: 'ABC' },
+  } as unknown as PermissionRequest;
+  const msg = buildPermitWaMessage(perm, { event: 'DISETUJUI', actorName: 'Mudir' }, { userId: 'stu', name: 'Ahmad', roleLabel: 'Mahasantri', kind: 'MAHASANTRI', phone: '628' }, 'https://x.id');
+  assert.match(msg, /DISETUJUI oleh Mudir/);
+  assert.match(msg, /001\/IZN/);
+  assert.match(msg, /https:\/\/x\.id\/verifikasi\/ABC/);
+  assert.match(msg, /https:\/\/x\.id\/app\/perizinan/);
+});

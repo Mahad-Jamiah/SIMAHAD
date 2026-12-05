@@ -92,6 +92,7 @@ import {
   validatePermitNumberFormat,
   type PermitAction,
 } from './src/lib/letterAdministration.ts';
+import { lastPermitWaEvent, normalizeWhatsappNumber, permitWaRecipientIds, type PermitWaPlan } from './src/lib/whatsapp.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -3326,6 +3327,34 @@ export function createApiApp(): express.Express {
     return { mode };
   }
 
+  /**
+   * Penerima tombol "Kirim via WhatsApp" untuk peristiwa terakhir izin, hanya bagi pelakunya.
+   * Nomor WA penerima diberikan kepada pelaku agar tautan wa.me dapat dibuat.
+   */
+  function buildPermitWaPlan(perm: PermissionRequest, actor: UserAccount): PermitWaPlan | null {
+    const last = lastPermitWaEvent(perm);
+    if (!last || last.actorId !== actor.id) return null;
+    const pimpinanIds = activeStaff((u) => u.role === 'PIMPINAN').map((u) => u.id);
+    const dormPengasuhIds = activeStaff((u) => u.role === 'PENGASUH' && (!u.scopeDormitoryId || u.scopeDormitoryId === perm.dormitoryId)).map((u) => u.id);
+    const recipients = permitWaRecipientIds(perm, last.event, actor.id, { pimpinanIds, dormPengasuhIds }).flatMap(({ userId, kind }) => {
+      const u = dataset.users.find((x) => x.id === userId);
+      if (!u) return [];
+      const student = kind === 'MAHASANTRI' ? dataset.students.find((s) => s.id === perm.studentId) : undefined;
+      const phone = normalizeWhatsappNumber(u.phone) ?? normalizeWhatsappNumber(student?.phone);
+      return [{ userId, name: u.fullName, roleLabel: kind === 'PENGASUH' ? signerTitleFor(u) : u.roleLabel, kind, phone }];
+    });
+    return recipients.length ? { event: last.event, actorName: last.actorName, recipients } : null;
+  }
+
+  app.get('/api/permissions/:id/whatsapp', requireAuth, (req: AuthenticatedRequest, res) => {
+    const perm = dataset.permissionRequests.find((p) => p.id === req.params.id);
+    if (!perm) {
+      res.status(404).json({ error: 'Data perizinan tidak ditemukan.' });
+      return;
+    }
+    res.json({ whatsapp: buildPermitWaPlan(perm, req.currentUser!) });
+  });
+
   app.post('/api/permissions', requireAuth, requireRoles('MAHASANTRI', 'SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student =
@@ -3429,7 +3458,7 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
     }
     appendAudit(actor, 'PERMISSION_SUBMIT', 'PERMISSION_REQUEST', `Pengajuan ${perm.code} (${type}) oleh ${student.fullName}.`);
-    res.status(201).json({ permission: perm });
+    res.status(201).json({ permission: perm, whatsapp: buildPermitWaPlan(perm, actor) });
   });
 
   app.post('/api/permissions/:id/action', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
@@ -3514,9 +3543,14 @@ export function createApiApp(): express.Express {
     if (decision === 'DISETUJUI') {
       if (perm.permitLetter) {
         pushNotification(perm.userId, `Surat Izin ${perm.permitLetter.number} telah terbit`, `Izin ${perm.type} Anda disetujui oleh ${actor.fullName}. Surat izin elektronik dapat dibuka di menu Perizinan.`, 'IZIN');
+        const recommenderId = perm.recommendation && perm.recommendation.byId !== actor.id ? perm.recommendation.byId : undefined;
+        if (recommenderId) {
+          pushNotification(recommenderId, `Izin yang Anda rekomendasikan disetujui`, `${actor.fullName} menyetujui izin ${perm.code} (${perm.studentName}) yang Anda rekomendasikan. Surat Izin ${perm.permitLetter.number} telah terbit.`, 'IZIN');
+        }
         const recipients = activeStaff(
           (u) =>
             u.id !== actor.id &&
+            u.id !== recommenderId &&
             (u.role === 'PIMPINAN' ||
               (u.role === 'PENGASUH' && (!u.scopeDormitoryId || u.scopeDormitoryId === perm.dormitoryId)) ||
               (u.role === 'MUDABBIR' && u.scopeFloorId === perm.floorId))
@@ -3550,7 +3584,7 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
     }
     appendAudit(actor, `PERMISSION_${decision}`, 'PERMISSION_REQUEST', `Perizinan ${perm.code} (${perm.studentName}) → ${perm.status}${perm.permitLetter && decision === 'DISETUJUI' ? ` · ${perm.permitLetter.number}` : ''}.`);
-    res.json({ permission: perm });
+    res.json({ permission: perm, whatsapp: buildPermitWaPlan(perm, actor) });
   });
 
   app.put('/api/permit-numbering', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
