@@ -90,3 +90,10 @@ Catatan:
 - Kunci penandatangan sesi dan QR (`SESSION_TOKEN_SECRET`, `QR_TOKEN_SECRET`) diambil dari env bila dipasang; bila tidak, kunci acak dibuat sekali lalu disimpan bersama data, sehingga login dan sesi presensi tetap berlaku setelah deploy ulang.
 - Data dipegang di memori server; jalankan Cloud Run dengan maksimal 1 instance. Bila server lain terdeteksi menulis salinan cloud, kartu Penyimpanan Permanen menampilkan peringatan.
 - Backup JSON (unduhan dan Google Drive) memuat hash kata sandi (`credentials`) dan dipulihkan bersama dataset.
+
+## Akun & Data Demonstrasi
+
+Server tidak lagi membuat akun atau data contoh: pemakaian pertama dimulai dari data kosong (hanya Super Admin Utama dan data acuan: gedung, lantai, kamar, fakultas, prodi). Setiap server menyala, akun dan data demo yang masih ada (dikenali dari data contoh bawaan `createSyntheticDemoDataset`) dihapus otomatis beserta data miliknya; akun terdaftar, data nyata, identitas lembaga, logo, foto gedung, kategori kegiatan, aturan disiplin, dan indikator evaluasi tetap utuh. Login simulasi otomatis nonaktif.
+
+- `POST /api/admin/reset-demo` — hapus akun & data demo sekarang (Super Admin; aman walau Kunci Proteksi aktif).
+- `SIMAHAD_DEMO_DATA=1` — aktifkan kembali data demo khusus untuk pengujian lokal (data demo, login simulasi, dan `POST /api/admin/seed-demo`).

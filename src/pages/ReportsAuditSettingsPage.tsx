@@ -38,6 +38,7 @@ import {
 } from 'recharts';
 import { useSimahad } from '../context/SimahadContext';
 import { PermanentStorageCard } from '../components/PermanentStorageCard';
+import { isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
@@ -527,6 +528,7 @@ export function SettingsPage() {
 
   const activeInst = instForm || dataset.institution;
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const demoUserCount = dataset.users.filter((u) => u.id !== 'usr_super_admin' && isSyntheticDemoUserId(u.id)).length;
   const protectionLocked = isDataProtectionLocked(dataset);
 
   const activePreset = getStaffPreset(staffForm.staffCategory) || STAFF_PRESETS[0];
@@ -790,28 +792,19 @@ export function SettingsPage() {
     }
   }
 
-  async function handleSeedDemo() {
-    setSubmitting(true);
-    try {
-      await apiFetch('/api/admin/seed-demo', { method: 'POST' });
-      await refreshState();
-      await refreshPublicOverview();
-      pushToast('success', 'Data demonstrasi sintetis (2 gedung, 6 lantai, 24 kamar, 120 mahasantri) berhasil di-seed.');
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal seed data demonstrasi.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   async function handleResetDemo() {
     setSubmitting(true);
     try {
-      await apiFetch('/api/admin/reset-demo', { method: 'POST' });
+      const res = await apiFetch<{ removedUsers: number; removedStudents: number; removedRecords: number }>('/api/admin/reset-demo', {
+        method: 'POST',
+      });
       await refreshState();
       await refreshPublicOverview();
       setResetConfirmOpen(false);
-      pushToast('info', 'Data demonstrasi sintetis berhasil dibersihkan secara aman.');
+      pushToast(
+        'success',
+        `Akun & data demo dihapus: ${res.removedUsers} akun, ${res.removedStudents} mahasantri, ${res.removedRecords} data terkait.`
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal membersihkan data demo.');
     } finally {
@@ -1867,41 +1860,38 @@ export function SettingsPage() {
             )}
           </div>
 
-          {/* Card 2: Operasi Data Demonstrasi (Terkunci jika Proteksi Aktif) */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-start gap-3">
-              <Database className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h2 className="text-sm font-bold text-[#1E293B]">Dataset Demonstrasi Sintetis (Development)</h2>
-                <p className="text-[#64748B] leading-relaxed">
-                  Operasi seed dan reset data demo otomatis dikunci saat <strong>Kunci Proteksi</strong> aktif agar data pembinaan nyata, akun pengurus terdaftar, serta logo dan foto website tidak pernah terhapus secara tidak sengaja.
-                </p>
+          {/* Card 2: Akun & Data Demonstrasi */}
+          {isSuperAdmin && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <Database className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h2 className="text-sm font-bold text-[#1E293B]">Akun &amp; Data Demonstrasi</h2>
+                  {demoUserCount > 0 ? (
+                    <p className="text-[#64748B] leading-relaxed">
+                      Masih ada <strong>{demoUserCount} akun demo/simulasi</strong> beserta data contohnya. Menghapusnya hanya
+                      menghapus data contoh bawaan; akun yang terdaftar, data yang Anda masukkan, identitas lembaga, logo, dan
+                      foto gedung tetap utuh. Data demo juga terhapus otomatis setiap server menyala.
+                    </p>
+                  ) : (
+                    <p className="text-[#64748B] leading-relaxed">
+                      Tidak ada akun demo atau simulasi. Login simulasi nonaktif dan server tidak lagi membuat data contoh.
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-
-            {isSuperAdmin ? (
-              <div className="flex flex-wrap gap-3 pt-1">
+              {demoUserCount > 0 && (
                 <button
                   type="button"
-                  disabled={submitting || protectionLocked}
-                  onClick={() => void handleSeedDemo()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Seed Ulang Data Demonstrasi
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || protectionLocked}
+                  disabled={submitting}
                   onClick={() => setResetConfirmOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#DC2626] border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-45"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> Bersihkan Data Demo
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus Semua Akun &amp; Data Demo
                 </button>
-              </div>
-            ) : (
-              <p className="text-[#64748B]">Hanya Super Admin yang memiliki akses ke operasi proteksi, seed, reset, dan backup sistem.</p>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -2177,9 +2167,9 @@ export function SettingsPage() {
 
       <ConfirmDialog
         open={resetConfirmOpen}
-        title="Bersihkan Data Demonstrasi?"
-        message="Seluruh data sintetis (mahasantri, kamar, kegiatan, presensi, perizinan) akan dikosongkan. Akun Super Admin dan identitas lembaga tetap dipertahankan."
-        confirmLabel="Ya, Bersihkan"
+        title="Hapus semua akun & data demo?"
+        message={`${demoUserCount} akun demo/simulasi beserta data contohnya (mahasantri contoh, presensi, perizinan, surat, dll.) akan dihapus. Akun terdaftar, data yang Anda masukkan, identitas lembaga, logo, dan foto gedung tetap utuh.`}
+        confirmLabel="Ya, Hapus Data Demo"
         danger
         onConfirm={() => void handleResetDemo()}
         onCancel={() => setResetConfirmOpen(false)}

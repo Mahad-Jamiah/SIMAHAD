@@ -20,6 +20,7 @@ export function isProtectedPrimarySuperAdmin(user: Pick<UserAccount, 'id' | 'rol
 export function isSyntheticDemoUserId(userId: string): boolean {
   return (
     userId === 'usr_admin_1' ||
+    userId === 'usr_admin_op' ||
     /^usr_(pimpinan|pengasuh|mudabbir|stu)_\d+$/.test(userId)
   );
 }
