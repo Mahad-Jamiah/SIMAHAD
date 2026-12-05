@@ -37,6 +37,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useSimahad } from '../context/SimahadContext';
+import { PermanentStorageCard } from '../components/PermanentStorageCard';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
@@ -959,7 +960,7 @@ export function SettingsPage() {
       }
       await apiFetch('/api/admin/restore-backup', {
         method: 'POST',
-        body: JSON.stringify({ dataset: parsed.dataset }),
+        body: JSON.stringify({ dataset: parsed.dataset, credentials: parsed.credentials }),
       });
       await refreshState();
       await refreshPublicOverview();
@@ -1006,7 +1007,7 @@ export function SettingsPage() {
       const payloadDataset = parsed?.dataset ?? parsed;
       await apiFetch('/api/admin/restore-backup', {
         method: 'POST',
-        body: JSON.stringify({ dataset: payloadDataset }),
+        body: JSON.stringify({ dataset: payloadDataset, credentials: parsed?.credentials }),
       });
       await refreshState();
       await refreshPublicOverview();
@@ -1554,6 +1555,7 @@ export function SettingsPage() {
 
       {tab === 'DATABASE' && (
         <div className="space-y-5 max-w-3xl text-xs">
+          {isSuperAdmin && <PermanentStorageCard />}
           {/* Card 1: Kunci Proteksi Akun, Data Pembinaan & Media Website */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1636,7 +1638,7 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <p className="text-[#64748B] leading-relaxed">
-                    Setiap perubahan akun pengguna, foto profil, data mahasantri, laporan fasilitas, kegiatan, jurnal, evaluasi, serta logo/banner lembaga otomatis tersimpan ke Cloud Firestore dan dipulihkan otomatis saat server dimulai ulang.
+                    Setiap perubahan akun pengguna, foto profil, data mahasantri, laporan fasilitas, kegiatan, jurnal, evaluasi, serta logo/banner lembaga disalin per data ke Cloud Firestore selama pengguna masuk dengan akun Google, dan dipulihkan saat Super Admin masuk dengan Google. Salinan lengkap seluruh data ditangani oleh Penyimpanan Permanen di atas.
                   </p>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-[#64748B]">
                     <span>

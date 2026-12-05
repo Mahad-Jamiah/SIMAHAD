@@ -24,6 +24,8 @@ export interface DriveBackupUploadResult {
 export interface ParsedDriveBackupResult {
   ok: boolean;
   dataset?: Partial<SimahadDataset>;
+  /** Hash kata sandi yang ikut dicadangkan (bila ada). */
+  credentials?: unknown;
   exportedAt?: string;
   summary?: {
     users: number;
@@ -128,6 +130,7 @@ export function parseDriveBackupPayload(rawText: string): ParsedDriveBackupResul
     return {
       ok: true,
       dataset: candidate,
+      credentials: parsed?.credentials,
       exportedAt: typeof parsed?.exportedAt === 'string' ? parsed.exportedAt : undefined,
       summary: {
         users: candidate.users.length,

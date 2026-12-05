@@ -4,12 +4,15 @@ import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
+import { CloudSnapshotService } from './server/cloudSnapshot.ts';
 import {
   hydrateInstitutionFromFirestore,
   loadPersistedStore,
+  normalizePersistedPayload,
   savePersistedStore,
   verifyFirebaseIdToken,
   type PasswordHashRecord,
+  type PersistedStorePayload,
 } from './server/store.ts';
 import {
   buildSyntheticAuthEmails,
@@ -128,9 +131,6 @@ const IS_PROD =
   (process.env.NODE_ENV !== 'development' &&
     fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
 
-// Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
-const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TOKEN_SECRET = process.env.SESSION_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'susenlatu971@gmail.com';
 const FIREBASE_CONFIG_META = (() => {
   let projectId = process.env.FIREBASE_PROJECT_ID || '';
@@ -191,8 +191,33 @@ function verifyPassword(password: string, record: PasswordHashRecord): boolean {
   return derived.length === stored.length && crypto.timingSafeEqual(derived, stored);
 }
 
-// Hydrate durable server state from disk if available (falls back to synthetic demo seed on first boot)
-const initialPersisted = loadPersistedStore();
+// Hydrate durable server state. Sumber: berkas lokal dan salinan permanen di Cloud Firestore;
+// yang paling baru dipakai. Data demo hanya dibuat bila keduanya kosong (pemakaian pertama).
+const cloudStore = new CloudSnapshotService({
+  target: { projectId: FIREBASE_PROJECT_ID, databaseId: FIREBASE_DATABASE_ID },
+});
+const localPersisted = loadPersistedStore();
+const cloudPersisted = await cloudStore.loadAtBoot<PersistedStorePayload>();
+const cloudPayload = cloudPersisted ? normalizePersistedPayload({ ...cloudPersisted.payload, savedAt: cloudPersisted.savedAt }) : null;
+const bootFromCloud =
+  Boolean(cloudPayload) &&
+  (!localPersisted || Date.parse(cloudPayload!.savedAt) >= Date.parse(localPersisted.savedAt || '1970-01-01'));
+const initialPersisted = bootFromCloud ? cloudPayload : localPersisted;
+console.log(
+  `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : 'lokal saja'}.`
+);
+
+// Kunci penandatangan (tidak pernah ditulis di kode): dari env, atau dari data tersimpan agar
+// sesi login dan QR presensi tetap berlaku setelah deploy ulang; dibuat acak pada pemakaian pertama.
+const isHexSecret = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+const QR_TOKEN_SECRET =
+  process.env.QR_TOKEN_SECRET ||
+  (isHexSecret(initialPersisted?.serverSecrets?.qrToken) ? initialPersisted!.serverSecrets!.qrToken : crypto.randomBytes(32).toString('hex'));
+const SESSION_TOKEN_SECRET =
+  process.env.SESSION_TOKEN_SECRET ||
+  (isHexSecret(initialPersisted?.serverSecrets?.sessionToken)
+    ? initialPersisted!.serverSecrets!.sessionToken
+    : crypto.randomBytes(32).toString('hex'));
 
 // First-run Super Admin bootstrap state (zero hardcoded passwords)
 let adminPasscodeRecord: PasswordHashRecord | null =
@@ -302,13 +327,38 @@ let dataset: SimahadDataset = enforceCoreProtectionInvariants(
   BOOTSTRAP_SUPER_ADMIN_EMAIL
 );
 
-function persistAllState(): void {
-  enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
-  savePersistedStore({
+function buildPersistPayload() {
+  return {
     dataset,
     adminPasscodeRecord,
     userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
     pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
+    serverSecrets: { qrToken: QR_TOKEN_SECRET, sessionToken: SESSION_TOKEN_SECRET },
+  };
+}
+
+function persistAllState(): void {
+  enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+  savePersistedStore(buildPersistPayload());
+  cloudStore.schedule();
+}
+
+// Salinan cloud: savedAt diambil dari dokumen penunjuk, sehingga isi yang tidak berubah tidak ditulis ulang.
+cloudStore.attach(() => ({ version: 2, ...buildPersistPayload() }));
+if (cloudStore.enabled && !bootFromCloud) {
+  // Pemakaian pertama, atau berkas lokal lebih baru dari salinan cloud.
+  cloudStore.schedule();
+}
+
+// Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    const done = () => process.exit(0);
+    const guard = setTimeout(done, 8000);
+    void cloudStore.flush().finally(() => {
+      clearTimeout(guard);
+      done();
+    });
   });
 }
 
@@ -580,7 +630,10 @@ function buildScopedState(user: UserAccount): SimahadDataset {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '8mb' }));
+  // Pemulihan cadangan lengkap (berisi gambar) boleh lebih besar dari permintaan biasa.
+  const jsonDefault = express.json({ limit: '8mb' });
+  const jsonLarge = express.json({ limit: '64mb' });
+  app.use((req, res, next) => (req.path === '/api/admin/restore-backup' ? jsonLarge : jsonDefault)(req, res, next));
 
   // Basic security headers compatible with AI Studio iframe
   app.use((_req, res, next) => {
@@ -4729,6 +4782,26 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, dataProtection: dataset.dataProtection });
   });
 
+  /** Pulihkan hash kata sandi dari berkas cadangan; hanya entri yang valid. */
+  function restoreCredentialMaps(raw: unknown): number {
+    const creds = raw as { userPasswordRecords?: unknown; pendingRegistrationPasswords?: unknown } | undefined;
+    const valid = (v: unknown): v is PasswordHashRecord =>
+      Boolean(v) && typeof (v as PasswordHashRecord).salt === 'string' && /^[0-9a-f]{16,256}$/.test((v as PasswordHashRecord).hash ?? '');
+    let count = 0;
+    const apply = (source: unknown, target: Map<string, PasswordHashRecord>) => {
+      if (!source || typeof source !== 'object') return;
+      for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
+        if (key.length <= 200 && valid(value)) {
+          target.set(key, { salt: value.salt, hash: value.hash });
+          count++;
+        }
+      }
+    };
+    apply(creds?.userPasswordRecords, userPasswordRecords);
+    apply(creds?.pendingRegistrationPasswords, pendingRegistrationPasswords);
+    return count;
+  }
+
   app.get('/api/admin/export-backup', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
     const exportedAt = new Date().toISOString();
     const isSilentAuto = String(req.query?.silent || '') === '1';
@@ -4752,7 +4825,31 @@ export function createApiApp(): express.Express {
         journals: dataset.coachingJournals.length,
       },
       dataset,
+      // Hash kata sandi (scrypt), agar akun berkata sandi tetap bisa masuk setelah dipulihkan.
+      credentials: {
+        userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
+        pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
+      },
     });
+  });
+
+  app.get('/api/admin/storage-status', requireAuth, requireRoles('SUPER_ADMIN'), (_req: AuthenticatedRequest, res) => {
+    res.json({ storage: cloudStore.status });
+  });
+
+  app.post('/api/admin/storage-status/save', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
+    if (!cloudStore.enabled) {
+      res.status(409).json({ error: cloudStore.status.reason || 'Penyimpanan permanen cloud belum aktif di server ini.', storage: cloudStore.status });
+      return;
+    }
+    appendAudit(req.currentUser!, 'CLOUD_STORE_SAVE', 'SYSTEM', 'Super Admin menyimpan salinan lengkap data ke Cloud Firestore secara manual.');
+    savePersistedStore(buildPersistPayload());
+    const ok = await cloudStore.saveNow();
+    if (!ok) {
+      res.status(502).json({ error: cloudStore.status.lastError || 'Gagal menyimpan ke cloud.', storage: cloudStore.status });
+      return;
+    }
+    res.json({ ok: true, storage: cloudStore.status });
   });
 
   app.post('/api/admin/restore-backup', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -4774,6 +4871,7 @@ export function createApiApp(): express.Express {
       dataProtection: buildDefaultDataProtection(),
     };
     dataset = enforceCoreProtectionInvariants(restored, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    const restoredCredentials = restoreCredentialMaps(req.body?.credentials);
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
       runCloudSyncBg(() =>
@@ -4793,7 +4891,7 @@ export function createApiApp(): express.Express {
       'SYSTEM',
       `Super Admin memulihkan cadangan data (${dataset.users.length} akun, ${dataset.students.length} mahasantri) dengan proteksi data tetap terkunci.`
     );
-    res.json({ ok: true, usersCount: dataset.users.length, studentsCount: dataset.students.length });
+    res.json({ ok: true, usersCount: dataset.users.length, studentsCount: dataset.students.length, restoredCredentials });
   });
 
   app.post('/api/admin/cloud-push-all', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
