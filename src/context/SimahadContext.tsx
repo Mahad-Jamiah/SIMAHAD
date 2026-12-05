@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
+import { signInWithEmailAndPassword, signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import type { InstitutionSettings, SimahadDataset, UserAccount } from '../types/simahad';
@@ -108,6 +108,16 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     if (tokenRef.current) {
       headers.set('Authorization', `Bearer ${tokenRef.current}`);
     }
+    if (auth.currentUser && !headers.has('X-Firebase-Id-Token')) {
+      try {
+        const fbToken = await auth.currentUser.getIdToken();
+        if (fbToken) {
+          headers.set('X-Firebase-Id-Token', fbToken);
+        }
+      } catch {
+        // Non-fatal if Firebase session needs refresh
+      }
+    }
     const res = await fetch(url, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -159,16 +169,25 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrapSuperAdmin = useCallback(
     async (fullName: string, password: string): Promise<UserAccount> => {
-      const data = await apiFetch<{ token: string; user: UserAccount; authMode: 'BOOTSTRAP_DEV' }>(
-        '/api/auth/bootstrap',
-        {
-          method: 'POST',
-          body: JSON.stringify({ fullName, password }),
-        }
-      );
+      const data = await apiFetch<{
+        token: string;
+        user: UserAccount;
+        authMode: 'BOOTSTRAP_DEV';
+        firebaseAuthEmail?: string;
+      }>('/api/auth/bootstrap', {
+        method: 'POST',
+        body: JSON.stringify({ fullName, password }),
+      });
       tokenRef.current = data.token;
       setUser(data.user);
       setAuthMode(data.authMode);
+      if (data.firebaseAuthEmail && !auth.currentUser) {
+        try {
+          await signInWithEmailAndPassword(auth, data.firebaseAuthEmail, password);
+        } catch {
+          // Non-fatal background Firebase session sync
+        }
+      }
       await refreshState();
       await refreshPublicOverview();
       pushToast('success', 'Inisialisasi Super Admin berhasil. Selamat datang di SIMA’HAD.');
@@ -179,16 +198,25 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithCredentials = useCallback(
     async (identifier: string, password: string): Promise<UserAccount> => {
-      const data = await apiFetch<{ token: string; user: UserAccount; authMode: 'BOOTSTRAP_DEV' }>(
-        '/api/auth/login',
-        {
-          method: 'POST',
-          body: JSON.stringify({ identifier, password }),
-        }
-      );
+      const data = await apiFetch<{
+        token: string;
+        user: UserAccount;
+        authMode: 'BOOTSTRAP_DEV';
+        firebaseAuthEmail?: string;
+      }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password }),
+      });
       tokenRef.current = data.token;
       setUser(data.user);
       setAuthMode(data.authMode);
+      if (data.firebaseAuthEmail && !auth.currentUser) {
+        try {
+          await signInWithEmailAndPassword(auth, data.firebaseAuthEmail, password);
+        } catch {
+          // Non-fatal background Firebase session sync
+        }
+      }
       await refreshState();
       pushToast('success', `Berhasil masuk sebagai ${data.user.fullName} (${data.user.roleLabel}).`);
       return data.user;

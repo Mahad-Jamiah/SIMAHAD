@@ -1,18 +1,44 @@
 {
   "entities": {
+    "SystemMeta": {
+      "title": "SystemMeta",
+      "description": "Metadata sistem permanen (status proteksi data, status demo, dan hash inisialisasi Super Admin).",
+      "type": "object",
+      "properties": {
+        "demoSeeded": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "protectPrimarySuperAdmin": { "type": "boolean" },
+        "protectRegisteredUsers": { "type": "boolean" },
+        "protectCoachingData": { "type": "boolean" },
+        "protectWebsiteMedia": { "type": "boolean" },
+        "lockedBy": { "type": "string", "maxLength": 150 },
+        "lockedAt": { "type": "string", "maxLength": 40 },
+        "adminPasscodeSalt": { "type": "string", "maxLength": 128 },
+        "adminPasscodeHash": { "type": "string", "maxLength": 256 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["demoSeeded", "locked", "updatedAt"]
+    },
     "UserAccount": {
       "title": "UserAccount",
       "description": "Akun pengguna SIMA’HAD dengan peran RBAC dan cakupan wilayah penugasan.",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "gender": { "type": "string", "enum": ["PUTRA", "PUTRI"] },
         "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN_OPERATOR", "PIMPINAN", "PENGASUH", "MUDABBIR", "MAHASANTRI"] },
         "roleLabel": { "type": "string", "maxLength": 80 },
+        "staffCategory": { "type": "string", "maxLength": 40 },
+        "employmentStatus": { "type": "string", "maxLength": 20 },
+        "positionUnit": { "type": "string", "maxLength": 150 },
         "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "SUSPENDED"] },
         "scopeDormitoryId": { "type": "string", "maxLength": 128 },
         "scopeFloorId": { "type": "string", "maxLength": 128 },
         "studentId": { "type": "string", "maxLength": 128 },
+        "requiresProfileOnboarding": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -20,13 +46,21 @@
     },
     "UserPrivateInfo": {
       "title": "UserPrivateInfo",
-      "description": "Informasi PII terisolasi milik pengguna (email, telepon, NIM).",
+      "description": "Informasi PII terisolasi milik pengguna (email, telepon, NIM, NIP, nomor identitas, foto profil, dan hash sandi scrypt).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "phone": { "type": "string", "maxLength": 30 },
         "nim": { "type": "string", "maxLength": 40 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "identityNumber": { "type": "string", "maxLength": 50 },
+        "identityType": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "bioNote": { "type": "string", "maxLength": 300 },
+        "photoDataUrl": { "type": "string", "maxLength": 460000 },
+        "passwordSalt": { "type": "string", "maxLength": 128 },
+        "passwordHash": { "type": "string", "maxLength": 256 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "updatedAt"]
@@ -43,12 +77,16 @@
         "tagline": { "type": "string", "maxLength": 200 },
         "leaderName": { "type": "string", "maxLength": 150 },
         "leaderTitle": { "type": "string", "maxLength": 120 },
+        "leaderNip": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 300 },
         "phone": { "type": "string", "maxLength": 40 },
         "email": { "type": "string", "maxLength": 150 },
-        "logoDataUrl": { "type": "string", "maxLength": 300000 },
+        "website": { "type": "string", "maxLength": 200 },
+        "logoDataUrl": { "type": "string", "maxLength": 350000 },
+        "heroBannerDataUrl": { "type": "string", "maxLength": 750000 },
         "activeCoachingYear": { "type": "string", "maxLength": 40 },
         "activePeriod": { "type": "string", "maxLength": 60 },
+        "lateThresholdMinutes": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["appName", "fullName", "unitName", "parentInstitution", "updatedAt"]
@@ -73,6 +111,20 @@
         "roomId": { "type": "string", "maxLength": 128 },
         "mentorId": { "type": "string", "maxLength": 128 },
         "floorLeaderId": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 200 },
+        "nik": { "type": "string", "maxLength": 30 },
+        "birthPlaceDate": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 100 },
+        "province": { "type": "string", "maxLength": 100 },
+        "fatherName": { "type": "string", "maxLength": 120 },
+        "motherName": { "type": "string", "maxLength": 120 },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "guardianPhone": { "type": "string", "maxLength": 30 },
+        "guardianContact": { "type": "string", "maxLength": 160 },
+        "emergencyContact": { "type": "string", "maxLength": 140 },
+        "profileCompleted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -88,6 +140,7 @@
         "code": { "type": "string", "maxLength": 20 },
         "category": { "type": "string", "enum": ["PUTRA", "PUTRI"] },
         "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "imageUrl": { "type": "string", "maxLength": 750000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -105,9 +158,30 @@
         "capacity": { "type": "integer" },
         "occupiedCount": { "type": "integer" },
         "status": { "type": "string", "enum": ["AKTIF", "PERBAIKAN", "NONAKTIF"] },
+        "inventorySummary": { "type": "string", "maxLength": 300 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "dormitoryId", "floorId", "roomNumber", "capacity", "occupiedCount", "status", "updatedAt"]
+    },
+    "FacilityReport": {
+      "title": "FacilityReport",
+      "description": "Laporan kerusakan fasilitas kamar asrama beserta bukti foto opsional.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomNumber": { "type": "string", "maxLength": 30 },
+        "dormitoryName": { "type": "string", "maxLength": 120 },
+        "reportedBy": { "type": "string", "maxLength": 150 },
+        "issue": { "type": "string", "maxLength": 500 },
+        "priority": { "type": "string", "enum": ["RENDAH", "SEDANG", "TINGGI"] },
+        "status": { "type": "string", "enum": ["DILAPORKAN", "DIPROSES", "SELESAI"] },
+        "evidenceImageDataUrl": { "type": "string", "maxLength": 750000 },
+        "evidenceImageName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "roomNumber", "dormitoryName", "reportedBy", "issue", "priority", "status", "createdAt", "updatedAt"]
     },
     "Activity": {
       "title": "Activity",
@@ -117,10 +191,13 @@
         "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 180 },
         "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 120 },
         "date": { "type": "string", "maxLength": 20 },
         "startTime": { "type": "string", "maxLength": 10 },
         "endTime": { "type": "string", "maxLength": 10 },
         "location": { "type": "string", "maxLength": 150 },
+        "picName": { "type": "string", "maxLength": 150 },
+        "targetAudience": { "type": "string", "maxLength": 60 },
         "mandatory": { "type": "boolean" },
         "status": { "type": "string", "enum": ["TERJADWAL", "BERLANGSUNG", "SELESAI", "DIBATALKAN"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -168,12 +245,17 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
         "studentId": { "type": "string", "maxLength": 128 },
         "userId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "nim": { "type": "string", "maxLength": 40 },
+        "dormitoryId": { "type": "string", "maxLength": 128 },
         "floorId": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "maxLength": 80 },
         "reason": { "type": "string", "minLength": 5, "maxLength": 600 },
         "destination": { "type": "string", "maxLength": 200 },
+        "contactDuringLeave": { "type": "string", "maxLength": 40 },
         "startTime": { "type": "string", "maxLength": 40 },
         "endTime": { "type": "string", "maxLength": 40 },
         "status": { "type": "string", "enum": ["DRAFT", "DIAJUKAN", "MENUNGGU_VERIFIKASI", "MENUNGGU_PERSETUJUAN", "PERLU_REVISI", "DISETUJUI", "DITOLAK", "DIBATALKAN", "SELESAI"] },
@@ -191,13 +273,75 @@
         "studentId": { "type": "string", "maxLength": 128 },
         "userId": { "type": "string", "maxLength": 128 },
         "periodId": { "type": "string", "maxLength": 128 },
+        "periodName": { "type": "string", "maxLength": 100 },
         "status": { "type": "string", "enum": ["DRAFT", "TERVERIFIKASI", "FINAL", "DIPUBLIKASIKAN", "ARSIP"] },
         "finalScore": { "type": "number" },
+        "predicate": { "type": "string", "maxLength": 60 },
         "publicNote": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "studentId", "userId", "periodId", "status", "createdAt", "updatedAt"]
+    },
+    "CoachingJournal": {
+      "title": "CoachingJournal",
+      "description": "Catatan jurnal pembinaan mahasantri oleh Pengasuh/Mudabbir.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "dormitoryId": { "type": "string", "maxLength": 128 },
+        "floorId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "topic": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 1200 },
+        "followUpPlan": { "type": "string", "maxLength": 600 },
+        "mentorId": { "type": "string", "maxLength": 128 },
+        "mentorName": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "date", "topic", "summary", "mentorId", "createdAt", "updatedAt"]
+    },
+    "LetterRecord": {
+      "title": "LetterRecord",
+      "description": "Arsip surat keterangan dan dokumen resmi Ma’had.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "letterNumber": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "maxLength": 100 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "nim": { "type": "string", "maxLength": 40 },
+        "purpose": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "maxLength": 40 },
+        "verificationCode": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "letterNumber", "type", "purpose", "status", "createdAt", "updatedAt"]
+    },
+    "RegistrationRequest": {
+      "title": "RegistrationRequest",
+      "description": "Antrean permohonan pendaftaran akun baru yang menunggu verifikasi Administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ticketCode": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "maxLength": 150 },
+        "email": { "type": "string", "maxLength": 200 },
+        "nim": { "type": "string", "maxLength": 40 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "gender": { "type": "string", "enum": ["PUTRA", "PUTRI"] },
+        "requestedRole": { "type": "string", "enum": ["MAHASANTRI", "MUDABBIR", "PENGASUH"] },
+        "status": { "type": "string", "enum": ["MENUNGGU_VERIFIKASI", "DISETUJUI", "DITOLAK"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticketCode", "fullName", "email", "gender", "requestedRole", "status", "createdAt", "updatedAt"]
     },
     "Announcement": {
       "title": "Announcement",
@@ -233,13 +377,17 @@
     }
   },
   "firestore": {
+    "/systemMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/SystemMeta" },
+      "description": "Status proteksi data permanen dan metadata sistem khusus Super Admin."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Profil peran RBAC dan wilayah penugasan pengguna."
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
-      "description": "Data PII pengguna yang terisolasi khusus pemilik atau admin."
+      "description": "Data PII pengguna, foto profil, dan hash sandi yang terisolasi khusus pemilik atau admin."
     },
     "/institutionSettings/{settingId}": {
       "schema": { "$ref": "#/entities/InstitutionSetting" },
@@ -256,6 +404,10 @@
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
       "description": "Data kamar asrama dan okupansi."
+    },
+    "/facilityReports/{reportId}": {
+      "schema": { "$ref": "#/entities/FacilityReport" },
+      "description": "Laporan kerusakan fasilitas kamar beserta bukti foto."
     },
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/Activity" },
@@ -276,6 +428,18 @@
     "/evaluationRecords/{evaluationId}": {
       "schema": { "$ref": "#/entities/EvaluationRecord" },
       "description": "Catatan evaluasi pembinaan mahasantri (LHPM)."
+    },
+    "/coachingJournals/{journalId}": {
+      "schema": { "$ref": "#/entities/CoachingJournal" },
+      "description": "Jurnal pembinaan mahasantri."
+    },
+    "/letters/{letterId}": {
+      "schema": { "$ref": "#/entities/LetterRecord" },
+      "description": "Arsip surat resmi Ma’had."
+    },
+    "/registrationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/RegistrationRequest" },
+      "description": "Antrean verifikasi pendaftaran akun baru."
     },
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },

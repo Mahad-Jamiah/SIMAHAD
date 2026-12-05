@@ -314,7 +314,17 @@ export default function LoginPage() {
       await loginWithFirebaseGoogle();
       navigate('/app', { replace: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal autentikasi Google Firebase.';
+      const raw = err instanceof Error ? err.message : '';
+      let msg = raw || 'Gagal autentikasi Google Firebase.';
+      if (raw.includes('auth/unauthorized-domain')) {
+        msg =
+          'Domain ini belum terdaftar di Firebase Auth untuk Login Google. Anda tetap dapat masuk secara manual menggunakan NIP / NIM / Email dan kata sandi.';
+      } else if (raw.includes('auth/popup-blocked')) {
+        msg =
+          'Jendela popup Login Google diblokir oleh browser. Izinkan popup atau masuk secara manual menggunakan NIP / NIM / Email dan kata sandi.';
+      } else if (raw.includes('auth/popup-closed-by-user')) {
+        msg = 'Login Google dibatalkan sebelum selesai. Silakan coba lagi atau masuk secara manual.';
+      }
       setError(msg);
       pushToast('error', msg);
     } finally {

@@ -489,7 +489,7 @@ export default function AppShell() {
               </div>
               <p className="hidden sm:block text-[11px] text-[#64748B] truncate">
                 {inst?.activePeriod || 'Semester Ganjil 2025/2026'} ·{' '}
-                {authMode === 'FIREBASE_GOOGLE' ? 'Firebase Live' : 'Mode Pengembangan'}
+                {authMode === 'FIREBASE_GOOGLE' ? 'Firebase Google' : 'Autentikasi SIMA’HAD'}
               </p>
             </div>
           </div>

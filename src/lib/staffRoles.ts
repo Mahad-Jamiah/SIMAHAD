@@ -178,6 +178,7 @@ export function matchesLoginIdentifier(
 
   const normalizedInput = normalizeIdentityCode(rawIdentifier);
   if (!normalizedInput) return false;
+  if (user.nim && normalizeIdentityCode(user.nim) === normalizedInput) return true;
   if (user.nip && normalizeIdentityCode(user.nip) === normalizedInput) return true;
   if (user.identityNumber && normalizeIdentityCode(user.identityNumber) === normalizedInput) return true;
   return false;

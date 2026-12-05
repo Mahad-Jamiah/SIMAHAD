@@ -12,6 +12,28 @@ import {
   type PasswordHashRecord,
 } from './server/store.ts';
 import {
+  buildSyntheticAuthEmails,
+  hydrateFullStateFromCloud,
+  hydrateSingleUserFromCloud,
+  provisionFirebaseManualCredentials,
+  pushAllCoreRecordsToCloud,
+  signInFirebaseManualIdentifier,
+  syncActivityToCloud,
+  syncAnnouncementToCloud,
+  syncDormitoryToCloud,
+  syncEvaluationToCloud,
+  syncFacilityReportToCloud,
+  syncInstitutionSettingsToCloud,
+  syncJournalToCloud,
+  syncLetterToCloud,
+  syncPermissionToCloud,
+  syncRegistrationToCloud,
+  syncStudentToCloud,
+  syncSystemMetaToCloud,
+  syncUserAccountToCloud,
+  type FirebaseRuntimeConfig,
+} from './server/firestoreCloud.ts';
+import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
   canOpenQrSessionForFloor,
@@ -72,15 +94,18 @@ const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'susenlatu971@gmail.com';
 const FIREBASE_CONFIG_META = (() => {
   let projectId = process.env.FIREBASE_PROJECT_ID || '';
   let databaseId = process.env.FIREBASE_DATABASE_ID || '';
+  let apiKey = process.env.FIREBASE_API_KEY || '';
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
         projectId?: string;
         firestoreDatabaseId?: string;
+        apiKey?: string;
       };
       if (!projectId && cfg.projectId) projectId = cfg.projectId;
       if (!databaseId && cfg.firestoreDatabaseId) databaseId = cfg.firestoreDatabaseId;
+      if (!apiKey && cfg.apiKey) apiKey = cfg.apiKey;
     }
   } catch {
     // fallback below
@@ -88,10 +113,30 @@ const FIREBASE_CONFIG_META = (() => {
   return {
     projectId: projectId || 'spherical-aquifer-0c9s2',
     databaseId: databaseId || '(default)',
+    apiKey,
   };
 })();
 const FIREBASE_PROJECT_ID = FIREBASE_CONFIG_META.projectId;
 const FIREBASE_DATABASE_ID = FIREBASE_CONFIG_META.databaseId;
+const FIREBASE_RUNTIME_CONFIG: FirebaseRuntimeConfig = {
+  projectId: FIREBASE_PROJECT_ID,
+  firestoreDatabaseId: FIREBASE_DATABASE_ID,
+  apiKey: FIREBASE_CONFIG_META.apiKey,
+};
+
+let fullCloudHydrated = false;
+
+function extractFirebaseIdToken(req: Request): string | null {
+  const raw = req.headers['x-firebase-id-token'];
+  const token = Array.isArray(raw) ? raw[0] : raw;
+  return typeof token === 'string' && token.trim().length > 20 ? token.trim() : null;
+}
+
+function runCloudSyncBg(task: () => Promise<unknown>): void {
+  void task().catch(() => {
+    // Non-fatal background sync guard
+  });
+}
 
 function hashPassword(password: string): PasswordHashRecord {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -644,7 +689,7 @@ export function createApiApp(): express.Express {
   });
 
   // One-time atomic bootstrap: Super Admin defines the initial secure password (no hardcoded default!)
-  app.post('/api/auth/bootstrap', rateLimit('bootstrap', 10, 15 * 60 * 1000), (req, res) => {
+  app.post('/api/auth/bootstrap', rateLimit('bootstrap', 10, 15 * 60 * 1000), async (req, res) => {
     if (adminPasscodeRecord !== null) {
       res.status(409).json({ error: 'Inisialisasi Super Admin sudah selesai dan terkunci.' });
       return;
@@ -661,16 +706,39 @@ export function createApiApp(): express.Express {
       superAdmin.fullName = fullName || superAdmin.fullName;
       superAdmin.lastLoginAt = new Date().toISOString();
       userPasswordRecords.set(superAdmin.id, adminPasscodeRecord);
+
+      const provisioned = await provisionFirebaseManualCredentials(
+        FIREBASE_RUNTIME_CONFIG,
+        superAdmin,
+        password
+      ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+      const fbToken = extractFirebaseIdToken(req);
+      if (fbToken) {
+        await syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset, adminPasscodeRecord).catch(() => false);
+        await syncUserAccountToCloud(
+          FIREBASE_RUNTIME_CONFIG,
+          fbToken,
+          superAdmin,
+          adminPasscodeRecord,
+          provisioned.uids
+        ).catch(() => false);
+      }
+
       const token = issueSessionToken(superAdmin.id, 'BOOTSTRAP_DEV');
       appendAudit(superAdmin, 'SUPER_ADMIN_BOOTSTRAP', 'AUTH', 'Inisialisasi aman akun Super Admin pertama selesai.');
-      res.json({ token, user: superAdmin, authMode: 'BOOTSTRAP_DEV' });
+      res.json({
+        token,
+        user: superAdmin,
+        authMode: 'BOOTSTRAP_DEV',
+        firebaseAuthEmail: buildSyntheticAuthEmails(superAdmin)[0],
+      });
       return;
     }
     res.status(500).json({ error: 'Entitas Super Admin tidak ditemukan.' });
   });
 
   // Unified Login (NIP, Nomor Identitas, NIM, or Email + Password). Portal selection NEVER alters user role.
-  app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), (req, res) => {
+  app.post('/api/auth/login', rateLimit('login', 20, 15 * 60 * 1000), async (req, res) => {
     const rawIdentifier = String(req.body?.identifier ?? '').trim();
     const identifier = rawIdentifier.toLowerCase();
     const normalizedId = normalizeIdentityCode(rawIdentifier);
@@ -680,7 +748,104 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const user = dataset.users.find((u) => matchesLoginIdentifier(u, rawIdentifier));
+    let user = dataset.users.find((u) => matchesLoginIdentifier(u, rawIdentifier));
+    let localPasswordValid = false;
+    if (user && user.status === 'ACTIVE') {
+      const customRecord = userPasswordRecords.get(user.id);
+      if (customRecord) {
+        localPasswordValid = verifyPassword(password, customRecord);
+      } else if (adminPasscodeRecord !== null && (user.role === 'SUPER_ADMIN' || dataset.demoSeeded)) {
+        localPasswordValid = verifyPassword(password, adminPasscodeRecord);
+      }
+    }
+
+    // Cold-start Cloud Recovery: if local container restarted (user missing OR password not yet hydrated),
+    // verify directly against Firebase Auth and restore account/data from Cloud Firestore automatically.
+    if (!user || (!localPasswordValid && !fullCloudHydrated)) {
+      const fbSignIn = await signInFirebaseManualIdentifier(FIREBASE_RUNTIME_CONFIG, rawIdentifier, password);
+      if (fbSignIn) {
+        if (fbSignIn.emailVerified && fbSignIn.email === BOOTSTRAP_SUPER_ADMIN_EMAIL) {
+          const hydrated = await hydrateFullStateFromCloud(
+            FIREBASE_RUNTIME_CONFIG,
+            fbSignIn.idToken,
+            dataset,
+            userPasswordRecords,
+            adminPasscodeRecord
+          );
+          if (hydrated.adminPasscodeRecord) {
+            adminPasscodeRecord = hydrated.adminPasscodeRecord;
+          }
+          fullCloudHydrated = true;
+          const recoveredAdmin =
+            dataset.users.find((u) => matchesLoginIdentifier(u, rawIdentifier)) ||
+            dataset.users.find((u) => u.role === 'SUPER_ADMIN');
+          if (recoveredAdmin && recoveredAdmin.status === 'ACTIVE') {
+            recoveredAdmin.uid = fbSignIn.uid;
+            const freshHash = hashPassword(password);
+            userPasswordRecords.set(recoveredAdmin.id, freshHash);
+            if (!adminPasscodeRecord) adminPasscodeRecord = freshHash;
+            recoveredAdmin.lastLoginAt = new Date().toISOString();
+            persistAllState();
+            const token = issueSessionToken(recoveredAdmin.id, 'BOOTSTRAP_DEV');
+            appendAudit(
+              recoveredAdmin,
+              'LOGIN_SUCCESS',
+              'AUTH',
+              `Login manual & pemulihan cloud berhasil sebagai ${recoveredAdmin.roleLabel} (${recoveredAdmin.role}).`,
+              true
+            );
+            res.json({
+              token,
+              user: recoveredAdmin,
+              authMode: 'BOOTSTRAP_DEV',
+              firebaseAuthEmail: fbSignIn.email,
+            });
+            return;
+          }
+        } else {
+          const restored = await hydrateSingleUserFromCloud(FIREBASE_RUNTIME_CONFIG, fbSignIn.idToken, fbSignIn.uid);
+          if (restored && restored.user.status === 'ACTIVE') {
+            const idx = dataset.users.findIndex(
+              (u) =>
+                u.id === restored.user.id ||
+                u.uid === restored.user.uid ||
+                u.email.toLowerCase() === restored.user.email.toLowerCase()
+            );
+            if (idx >= 0) {
+              dataset.users[idx] = {
+                ...dataset.users[idx],
+                ...restored.user,
+                id: dataset.users[idx].id,
+                photoDataUrl: restored.user.photoDataUrl || dataset.users[idx].photoDataUrl || null,
+              };
+              user = dataset.users[idx];
+            } else {
+              dataset.users.push(restored.user);
+              user = restored.user;
+            }
+            userPasswordRecords.set(user.id, restored.passwordRecord ?? hashPassword(password));
+            user.lastLoginAt = new Date().toISOString();
+            persistAllState();
+            const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+            appendAudit(
+              user,
+              'LOGIN_SUCCESS',
+              'AUTH',
+              `Login manual & pemulihan profil cloud berhasil sebagai ${user.roleLabel} (${user.role}).`,
+              true
+            );
+            res.json({
+              token,
+              user,
+              authMode: 'BOOTSTRAP_DEV',
+              firebaseAuthEmail: fbSignIn.email,
+            });
+            return;
+          }
+        }
+      }
+    }
+
     if (!user) {
       const pendingReg = dataset.registrationRequests.find(
         (r) =>
@@ -695,9 +860,9 @@ export function createApiApp(): express.Express {
         });
         return;
       }
-      if (adminPasscodeRecord === null) {
+      if (adminPasscodeRecord === null && userPasswordRecords.size === 0) {
         res.status(412).json({
-          error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau gunakan akun simulasi.',
+          error: 'Akun atau kata sandi manual belum diinisialisasi pada sesi server ini. Silakan klik "Atur Sandi Awal" untuk Super Admin atau masuk dengan Google.',
         });
         return;
       }
@@ -715,13 +880,17 @@ export function createApiApp(): express.Express {
     const customRecord = userPasswordRecords.get(user.id);
     if (!customRecord && adminPasscodeRecord === null) {
       res.status(412).json({
-        error: 'Sistem belum diinisialisasi. Silakan tetapkan kata sandi Super Admin terlebih dahulu atau masuk menggunakan akun Google.',
+        error: 'Kata sandi manual untuk akun ini belum ditetapkan. Klik "Atur Sandi Awal" di bawah formulir untuk menetapkan kata sandi manual.',
       });
       return;
     }
-    const valid = customRecord
-      ? verifyPassword(password, customRecord)
-      : verifyPassword(password, adminPasscodeRecord!);
+    if (!customRecord && user.role !== 'SUPER_ADMIN' && !dataset.demoSeeded) {
+      res.status(401).json({
+        error: 'Kata sandi akun belum ditetapkan. Gunakan menu Lupa Sandi atau hubungi Administrator UPT. Ma’had.',
+      });
+      return;
+    }
+    const valid = localPasswordValid;
 
     if (!valid) {
       appendAudit(user, 'LOGIN_FAILED', 'AUTH', `Percobaan kata sandi salah untuk ${user.nip || user.identityNumber || user.email}.`, false);
@@ -734,7 +903,12 @@ export function createApiApp(): express.Express {
     user.lastLoginAt = new Date().toISOString();
     const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
     appendAudit(user, 'LOGIN_SUCCESS', 'AUTH', `Login berhasil sebagai ${user.roleLabel} (${user.role}).`, true);
-    res.json({ token, user, authMode: 'BOOTSTRAP_DEV' });
+    res.json({
+      token,
+      user,
+      authMode: 'BOOTSTRAP_DEV',
+      firebaseAuthEmail: buildSyntheticAuthEmails(user)[0],
+    });
   });
 
   // Public Account Registration (Routes automatically to Admin verification queue; never activates immediately)
@@ -912,8 +1086,9 @@ export function createApiApp(): express.Express {
   });
 
   // Admin: Verify & Approve/Reject Pending Account Registration
-  app.post('/api/admin/registrations/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/admin/registrations/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    const fbToken = extractFirebaseIdToken(req);
     const reg = dataset.registrationRequests.find((r) => r.id === req.params.id);
     if (!reg || reg.status !== 'MENUNGGU_VERIFIKASI') {
       res.status(404).json({ error: 'Permohonan pendaftaran tidak ditemukan atau sudah diproses.' });
@@ -930,6 +1105,9 @@ export function createApiApp(): express.Express {
       reg.reviewNote = reviewNote || 'Ditolak oleh Administrator UPT. Ma’had.';
       reg.reviewedAt = nowIso;
       pendingRegistrationPasswords.delete(reg.id);
+      if (fbToken) {
+        runCloudSyncBg(() => syncRegistrationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, reg));
+      }
       appendAudit(actor, 'REGISTRATION_REJECTED', 'REGISTRATION', `Menolak pendaftaran ${reg.ticketCode} (${reg.fullName}): ${reg.reviewNote}`, true);
       res.json({ ok: true, registration: reg });
       return;
@@ -958,6 +1136,7 @@ export function createApiApp(): express.Express {
     let scopeDormitoryId: string | undefined = reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri';
     let scopeFloorId: string | undefined;
     let studentId: string | undefined;
+    let createdStudent: Student | null = null;
     const requiresProfileOnboarding = reg.requestedRole === 'MAHASANTRI';
 
     if (reg.requestedRole === 'MUDABBIR') {
@@ -1001,6 +1180,7 @@ export function createApiApp(): express.Express {
         updatedAt: nowIso,
       };
       dataset.students.unshift(newStudent);
+      createdStudent = newStudent;
     }
 
     const newUser: UserAccount = {
@@ -1035,6 +1215,14 @@ export function createApiApp(): express.Express {
     reg.reviewNote = reviewNote || 'Diverifikasi dan diaktifkan oleh Administrator.';
     reg.reviewedAt = nowIso;
 
+    if (fbToken) {
+      await syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, newUser, hashedPwd || null).catch(() => false);
+      if (createdStudent) {
+        await syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, createdStudent).catch(() => false);
+      }
+      runCloudSyncBg(() => syncRegistrationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, reg));
+    }
+
     if (reg.requestedRole === 'MAHASANTRI') {
       dataset.notifications.unshift({
         id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
@@ -1052,8 +1240,9 @@ export function createApiApp(): express.Express {
   });
 
   // Admin: Resolve Forgot Password Request with Secure Temporary Password Hash
-  app.post('/api/admin/password-resets/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/admin/password-resets/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    const fbToken = extractFirebaseIdToken(req);
     const resetReq = dataset.passwordResetRequests.find((r) => r.id === req.params.id);
     if (!resetReq || resetReq.status !== 'MENUNGGU_VERIFIKASI') {
       res.status(404).json({ error: 'Permohonan reset sandi tidak ditemukan atau sudah diproses.' });
@@ -1090,7 +1279,23 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    userPasswordRecords.set(targetUser.id, hashPassword(temporaryPassword));
+    const hashedTemp = hashPassword(temporaryPassword);
+    userPasswordRecords.set(targetUser.id, hashedTemp);
+    const provisioned = await provisionFirebaseManualCredentials(
+      FIREBASE_RUNTIME_CONFIG,
+      targetUser,
+      temporaryPassword
+    ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+    if (fbToken) {
+      await syncUserAccountToCloud(
+        FIREBASE_RUNTIME_CONFIG,
+        fbToken,
+        targetUser,
+        hashedTemp,
+        provisioned.uids
+      ).catch(() => false);
+    }
+
     resetReq.status = 'SELESAI';
     resetReq.resolvedBy = actor.fullName;
     resetReq.resolutionNote = resolutionNote || 'Kata sandi baru telah ditetapkan oleh Administrator. Segera ubah sandi setelah login.';
@@ -1131,7 +1336,42 @@ export function createApiApp(): express.Express {
     const email = verified.email;
     const displayName = sanitizePlainText(verified.displayName ?? '', 150);
 
-    const user = dataset.users.find((u) => u.email.toLowerCase() === email);
+    // Cold-start Cloud Hydration: automatically restore all saved users, profile photos, passwords & coaching data
+    if (email === BOOTSTRAP_SUPER_ADMIN_EMAIL && !fullCloudHydrated) {
+      try {
+        const hydrated = await hydrateFullStateFromCloud(
+          FIREBASE_RUNTIME_CONFIG,
+          idToken,
+          dataset,
+          userPasswordRecords,
+          adminPasscodeRecord
+        );
+        if (hydrated.adminPasscodeRecord) {
+          adminPasscodeRecord = hydrated.adminPasscodeRecord;
+        }
+        fullCloudHydrated = true;
+        persistAllState();
+        console.log(
+          `[SIMA’HAD Cloud] Pemulihan cloud selesai (${hydrated.hydratedUsers} akun, ${hydrated.hydratedStudents} mahasantri, ${hydrated.hydratedReports} laporan fasilitas).`
+        );
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    let user = dataset.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) {
+      const restored = await hydrateSingleUserFromCloud(FIREBASE_RUNTIME_CONFIG, idToken, verified.uid);
+      if (restored && restored.user.email.toLowerCase() === email) {
+        dataset.users.push(restored.user);
+        if (restored.passwordRecord) {
+          userPasswordRecords.set(restored.user.id, restored.passwordRecord);
+        }
+        persistAllState();
+        user = restored.user;
+      }
+    }
+
     if (!user) {
       // No open self-registration that grants internal data access!
       res.status(403).json({
@@ -1149,19 +1389,52 @@ export function createApiApp(): express.Express {
       user.fullName = displayName;
     }
     user.lastLoginAt = new Date().toISOString();
+
+    // Ensure Super Admin / verified user profile doc & system metadata stay synced in Firestore
+    runCloudSyncBg(async () => {
+      await syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, idToken, user!, userPasswordRecords.get(user!.id) || null);
+      if (user!.role === 'SUPER_ADMIN') {
+        await syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, idToken, dataset, adminPasscodeRecord);
+      }
+    });
+
     const token = issueSessionToken(user.id, 'FIREBASE_GOOGLE');
     appendAudit(user, 'FIREBASE_GOOGLE_LOGIN', 'AUTH', `Autentikasi Firebase Google terverifikasi untuk ${user.email} (${user.role}).`, true);
     res.json({ token, user, authMode: 'FIREBASE_GOOGLE' });
   });
 
-  app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/auth/change-password', requireAuth, async (req: AuthenticatedRequest, res) => {
     const newPassword = String(req.body?.newPassword ?? '');
     if (newPassword.length < 8) {
       res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
       return;
     }
     const user = req.currentUser!;
-    userPasswordRecords.set(user.id, hashPassword(newPassword));
+    const fbToken = extractFirebaseIdToken(req);
+    const hashed = hashPassword(newPassword);
+    userPasswordRecords.set(user.id, hashed);
+    if (user.role === 'SUPER_ADMIN') {
+      adminPasscodeRecord = hashed;
+    }
+
+    const provisioned = await provisionFirebaseManualCredentials(
+      FIREBASE_RUNTIME_CONFIG,
+      user,
+      newPassword
+    ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+    if (fbToken) {
+      await syncUserAccountToCloud(
+        FIREBASE_RUNTIME_CONFIG,
+        fbToken,
+        user,
+        hashed,
+        provisioned.uids
+      ).catch(() => false);
+      if (user.role === 'SUPER_ADMIN') {
+        await syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset, adminPasscodeRecord).catch(() => false);
+      }
+    }
+
     appendAudit(user, 'PASSWORD_CHANGED', 'AUTH', 'Pengguna memperbarui kata sandi akun.', true);
     res.json({ ok: true, message: 'Kata sandi berhasil diperbarui.' });
   });
@@ -1261,8 +1534,9 @@ export function createApiApp(): express.Express {
     });
   });
 
-  app.put('/api/profile/me', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.put('/api/profile/me', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.currentUser!;
+    const fbToken = extractFirebaseIdToken(req);
     const body = req.body ?? {};
 
     if (body.photoDataUrl !== undefined && body.photoDataUrl !== null && body.photoDataUrl !== '') {
@@ -1359,6 +1633,21 @@ export function createApiApp(): express.Express {
         }
 
         stu.updatedAt = user.updatedAt;
+      }
+    }
+
+    if (fbToken) {
+      await syncUserAccountToCloud(
+        FIREBASE_RUNTIME_CONFIG,
+        fbToken,
+        user,
+        userPasswordRecords.get(user.id) || null
+      ).catch(() => false);
+      if (user.studentId) {
+        const linkedStu = dataset.students.find((s) => s.id === user.studentId);
+        if (linkedStu) {
+          runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, linkedStu));
+        }
       }
     }
 
@@ -1564,6 +1853,14 @@ export function createApiApp(): express.Express {
       });
     }
 
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(async () => {
+        await syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, user, userPasswordRecords.get(user.id) || null);
+        await syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu);
+      });
+    }
+
     appendAudit(
       user,
       'MAHASANTRI_ONBOARDING_COMPLETED',
@@ -1625,6 +1922,10 @@ export function createApiApp(): express.Express {
       dataset.institution.lateThresholdMinutes = Math.round(body.lateThresholdMinutes);
     }
     dataset.institution.updatedAt = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncInstitutionSettingsToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset.institution));
+    }
     appendAudit(req.currentUser!, 'UPDATE_INSTITUTION_SETTINGS', 'INSTITUTION', 'Memperbarui identitas kelembagaan / logo resmi.');
     res.json({ institution: dataset.institution });
   });
@@ -1666,6 +1967,10 @@ export function createApiApp(): express.Express {
     if (target === 'LOGO') {
       dataset.institution.logoDataUrl = isReset ? null : String(imageDataUrl);
       dataset.institution.updatedAt = new Date().toISOString();
+      const fbToken = extractFirebaseIdToken(req);
+      if (fbToken) {
+        runCloudSyncBg(() => syncInstitutionSettingsToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset.institution));
+      }
       appendAudit(
         req.currentUser!,
         'UPDATE_WEBSITE_MEDIA',
@@ -1679,6 +1984,10 @@ export function createApiApp(): express.Express {
     if (target === 'HERO_BANNER') {
       dataset.institution.heroBannerDataUrl = isReset ? null : String(imageDataUrl);
       dataset.institution.updatedAt = new Date().toISOString();
+      const fbToken = extractFirebaseIdToken(req);
+      if (fbToken) {
+        runCloudSyncBg(() => syncInstitutionSettingsToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset.institution));
+      }
       appendAudit(
         req.currentUser!,
         'UPDATE_WEBSITE_MEDIA',
@@ -1701,6 +2010,10 @@ export function createApiApp(): express.Express {
         ? '/assets/images/dorm_putri_exterior_1796254994268.jpg'
         : '/assets/images/dorm_putra_exterior_1796254993036.jpg');
     dorm.imageUrl = isReset ? fallbackUrl : String(imageDataUrl);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncDormitoryToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dorm));
+    }
     appendAudit(
       req.currentUser!,
       'UPDATE_WEBSITE_MEDIA',
@@ -1715,8 +2028,9 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // USER & PENGURUS ACCOUNT MANAGEMENT (SUPER ADMIN / ADMIN OPERATOR)
   // =========================================================================
-  app.post('/api/users', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/users', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    const fbToken = extractFirebaseIdToken(req);
     const body = req.body ?? {};
     const password = String(body.password ?? '');
 
@@ -1801,8 +2115,26 @@ export function createApiApp(): express.Express {
       updatedAt: nowIso,
     };
 
-    userPasswordRecords.set(id, hashPassword(password));
+    const pwdRecord = hashPassword(password);
+    userPasswordRecords.set(id, pwdRecord);
+    const provisioned = await provisionFirebaseManualCredentials(
+      FIREBASE_RUNTIME_CONFIG,
+      newUser,
+      password
+    ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+    if (provisioned.primaryUid) {
+      newUser.uid = provisioned.primaryUid;
+    }
     dataset.users.unshift(newUser);
+    if (fbToken) {
+      await syncUserAccountToCloud(
+        FIREBASE_RUNTIME_CONFIG,
+        fbToken,
+        newUser,
+        pwdRecord,
+        provisioned.uids
+      ).catch(() => false);
+    }
 
     const loginIdSummary = resolved.nip
       ? `NIP ${resolved.nip}`
@@ -1818,8 +2150,9 @@ export function createApiApp(): express.Express {
     res.status(201).json({ user: newUser });
   });
 
-  app.put('/api/users/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+  app.put('/api/users/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    const fbToken = extractFirebaseIdToken(req);
     const target = dataset.users.find((u) => u.id === req.params.id);
     if (!target) {
       res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
@@ -1930,11 +2263,33 @@ export function createApiApp(): express.Express {
     target.scopeFloorId = resolved.scopeFloorId;
     target.updatedAt = new Date().toISOString();
 
+    let extraUids: string[] = [];
     if (newPassword.length >= 8) {
+      const hashedNew = hashPassword(newPassword);
       if (isProtectedPrimarySuperAdmin(target)) {
-        adminPasscodeRecord = hashPassword(newPassword);
+        adminPasscodeRecord = hashedNew;
+        userPasswordRecords.set(target.id, hashedNew);
       } else {
-        userPasswordRecords.set(target.id, hashPassword(newPassword));
+        userPasswordRecords.set(target.id, hashedNew);
+      }
+      const provisioned = await provisionFirebaseManualCredentials(
+        FIREBASE_RUNTIME_CONFIG,
+        target,
+        newPassword
+      ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+      extraUids = provisioned.uids;
+    }
+
+    if (fbToken) {
+      await syncUserAccountToCloud(
+        FIREBASE_RUNTIME_CONFIG,
+        fbToken,
+        target,
+        userPasswordRecords.get(target.id) || null,
+        extraUids
+      ).catch(() => false);
+      if (isProtectedPrimarySuperAdmin(target) && newPassword.length >= 8) {
+        runCloudSyncBg(() => syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset, adminPasscodeRecord));
       }
     }
 
@@ -1973,6 +2328,12 @@ export function createApiApp(): express.Express {
     }
     target.status = status;
     target.updatedAt = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() =>
+        syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, target, userPasswordRecords.get(target.id) || null)
+      );
+    }
     appendAudit(actor, 'UPDATE_USER_STATUS', 'USER', `Mengubah status ${target.email} menjadi ${status}.`);
     res.json({ user: target });
   });
@@ -1999,6 +2360,12 @@ export function createApiApp(): express.Express {
     if (req.body?.scopeDormitoryId !== undefined) target.scopeDormitoryId = sanitizePlainText(req.body.scopeDormitoryId, 60) || undefined;
     if (req.body?.scopeFloorId !== undefined) target.scopeFloorId = sanitizePlainText(req.body.scopeFloorId, 60) || undefined;
     target.updatedAt = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() =>
+        syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, target, userPasswordRecords.get(target.id) || null)
+      );
+    }
     appendAudit(actor, 'CHANGE_USER_ROLE', 'USER', `Mengubah peran ${target.email} dari ${prev} ke ${role}.`);
     res.json({ user: target });
   });
@@ -2070,7 +2437,7 @@ export function createApiApp(): express.Express {
 
     targetRoom.occupiedCount += 1;
     dataset.students.unshift(newStudent);
-    dataset.users.push({
+    const newStuUser: UserAccount = {
       id: userId,
       uid: userId,
       email,
@@ -2086,7 +2453,15 @@ export function createApiApp(): express.Express {
       studentId,
       createdAt: nowIso,
       updatedAt: nowIso,
-    });
+    };
+    dataset.users.push(newStuUser);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(async () => {
+        await syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, newStudent);
+        await syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, newStuUser, null);
+      });
+    }
 
     appendAudit(req.currentUser!, 'CREATE_STUDENT', 'STUDENT', `Menambahkan mahasantri ${fullName} (${nim}) di kamar ${targetRoom.roomNumber}.`);
     res.status(201).json({ student: newStudent });
@@ -2109,6 +2484,10 @@ export function createApiApp(): express.Express {
       stu.kipStatus = b.kipStatus;
     }
     stu.updatedAt = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+    }
     appendAudit(req.currentUser!, 'UPDATE_STUDENT', 'STUDENT', `Memperbarui data mahasantri ${stu.fullName} (${stu.nim}) — status ${stu.coachingStatus}.`);
     res.json({ student: stu });
   });
@@ -2320,6 +2699,10 @@ export function createApiApp(): express.Express {
       createdAt: new Date().toISOString(),
     };
     dataset.facilityReports.unshift(report);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncFacilityReportToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, report));
+    }
     appendAudit(
       req.currentUser!,
       'FACILITY_REPORT_CREATE',
@@ -2341,6 +2724,10 @@ export function createApiApp(): express.Express {
       return;
     }
     report.status = nextStatus as 'DILAPORKAN' | 'DIPROSES' | 'SELESAI';
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncFacilityReportToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, report));
+    }
     appendAudit(req.currentUser!, 'FACILITY_REPORT_UPDATE', 'DORMITORY', `Laporan ${report.itemName} (Kamar ${report.roomNumber}) → ${nextStatus}.`);
     res.json({ report });
   });
@@ -2394,6 +2781,10 @@ export function createApiApp(): express.Express {
       createdAt: new Date().toISOString(),
     };
     dataset.activities.unshift(act);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncActivityToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, act));
+    }
     appendAudit(req.currentUser!, 'CREATE_ACTIVITY', 'ACTIVITY', `Menjadwalkan kegiatan: ${title} (${date}).`);
     res.status(201).json({ activity: act });
   });
@@ -2410,6 +2801,10 @@ export function createApiApp(): express.Express {
       return;
     }
     act.status = nextStatus as Activity['status'];
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncActivityToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, act));
+    }
     appendAudit(req.currentUser!, 'UPDATE_ACTIVITY_STATUS', 'ACTIVITY', `Status kegiatan "${act.title}" → ${nextStatus}.`);
     res.json({ activity: act });
   });
@@ -2871,6 +3266,10 @@ export function createApiApp(): express.Express {
     };
 
     dataset.permissionRequests.unshift(perm);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
+    }
     appendAudit(actor, 'PERMISSION_SUBMIT', 'PERMISSION_REQUEST', `Pengajuan ${perm.code} (${type}) oleh ${student.fullName}.`);
     res.status(201).json({ permission: perm });
   });
@@ -2939,6 +3338,10 @@ export function createApiApp(): express.Express {
       createdAt: nowIso,
     });
 
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncPermissionToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, perm));
+    }
     appendAudit(actor, `PERMISSION_${decision}`, 'PERMISSION_REQUEST', `Perizinan ${perm.code} (${perm.studentName}) → ${perm.status}.`);
     res.json({ permission: perm });
   });
@@ -3061,6 +3464,10 @@ export function createApiApp(): express.Express {
       createdAt: new Date().toISOString(),
     };
     dataset.coachingJournals.unshift(jrn);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncJournalToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, jrn));
+    }
     appendAudit(actor, 'JOURNAL_CREATED', 'COACHING_JOURNAL', `Menulis ${journalType} (${topic}).`);
     res.status(201).json({ journal: jrn });
   });
@@ -3073,6 +3480,10 @@ export function createApiApp(): express.Express {
     }
     jrn.verifiedBy = req.currentUser!.fullName;
     jrn.verifiedAt = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncJournalToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, jrn));
+    }
     appendAudit(req.currentUser!, 'JOURNAL_VERIFIED', 'COACHING_JOURNAL', `Memverifikasi jurnal ${jrn.topic}.`);
     res.json({ journal: jrn });
   });
@@ -3168,6 +3579,10 @@ export function createApiApp(): express.Express {
       record.updatedAt = new Date().toISOString();
     }
 
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncEvaluationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, record!));
+    }
     appendAudit(actor, 'EVALUATION_SAVED', 'EVALUATION', `Menyimpan evaluasi ${student.fullName} (Nilai: ${calc.finalScore ?? 'Belum Dinilai'}).`);
     res.json({ evaluation: record });
   });
@@ -3220,6 +3635,10 @@ export function createApiApp(): express.Express {
       });
     }
 
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncEvaluationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, ev));
+    }
     appendAudit(actor, `EVALUATION_${nextStatus}`, 'EVALUATION', `Status LHPM ${ev.studentName} diubah menjadi ${nextStatus}.`);
     res.json({ evaluation: ev });
   });
@@ -3254,6 +3673,10 @@ export function createApiApp(): express.Express {
       createdAt: new Date().toISOString(),
     };
     dataset.letters.unshift(letter);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncLetterToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, letter));
+    }
     appendAudit(actor, 'LETTER_CREATED', 'LETTER', `Mengajukan/mencatat ${type}: ${subject}.`);
     res.status(201).json({ letter });
   });
@@ -3286,6 +3709,10 @@ export function createApiApp(): express.Express {
         letter.letterNumber = `B-${String(dataset.letters.length + 100)}/Un.23/UPT.MA/PP.00.9/${month}/${year}`;
       }
       letter.issuedAt = new Date().toISOString();
+    }
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncLetterToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, letter));
     }
     appendAudit(actor, `LETTER_${status}`, 'LETTER', `Surat ${letter.letterNumber} → ${status}.`);
     res.json({ letter });
@@ -3328,6 +3755,10 @@ export function createApiApp(): express.Express {
       read: false,
       createdAt: new Date().toISOString(),
     });
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncAnnouncementToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, ann, actor.uid || actor.id));
+    }
     appendAudit(actor, 'ANNOUNCEMENT_PUBLISHED', 'ANNOUNCEMENT', `Menerbitkan pengumuman "${title}" (Target: ${ann.targetAudience}).`);
     res.status(201).json({ announcement: ann });
   });
@@ -3363,6 +3794,10 @@ export function createApiApp(): express.Express {
         ? 'Akun Super Admin, seluruh akun terdaftar, data pembinaan, serta logo dan gambar website dikunci aman.'
         : 'Kunci proteksi dibuka sementara oleh Super Admin.',
     };
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset, adminPasscodeRecord));
+    }
     appendAudit(
       req.currentUser!,
       locked ? 'LOCK_DATA_PROTECTION' : 'UNLOCK_DATA_PROTECTION',
@@ -3416,6 +3851,19 @@ export function createApiApp(): express.Express {
       dataProtection: buildDefaultDataProtection(),
     };
     dataset = enforceCoreProtectionInvariants(restored, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() =>
+        pushAllCoreRecordsToCloud(
+          FIREBASE_RUNTIME_CONFIG,
+          fbToken,
+          req.currentUser!.uid || req.currentUser!.id,
+          dataset,
+          userPasswordRecords,
+          adminPasscodeRecord
+        )
+      );
+    }
     appendAudit(
       req.currentUser!,
       'RESTORE_BACKUP',
@@ -3423,6 +3871,31 @@ export function createApiApp(): express.Express {
       `Super Admin memulihkan cadangan data (${dataset.users.length} akun, ${dataset.students.length} mahasantri) dengan proteksi data tetap terkunci.`
     );
     res.json({ ok: true, usersCount: dataset.users.length, studentsCount: dataset.students.length });
+  });
+
+  app.post('/api/admin/cloud-push-all', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const fbToken = extractFirebaseIdToken(req);
+    if (!fbToken) {
+      res.status(400).json({
+        error: 'Sesi Firebase Cloud diperlukan untuk sinkronisasi penuh. Silakan masuk menggunakan akun Google Super Admin terlebih dahulu.',
+      });
+      return;
+    }
+    const result = await pushAllCoreRecordsToCloud(
+      FIREBASE_RUNTIME_CONFIG,
+      fbToken,
+      req.currentUser!.uid || req.currentUser!.id,
+      dataset,
+      userPasswordRecords,
+      adminPasscodeRecord
+    );
+    appendAudit(
+      req.currentUser!,
+      'CLOUD_SYNC_ALL',
+      'SYSTEM',
+      `Sinkronisasi penuh ke Firebase Cloud selesai (${result.syncedUsers} akun, ${result.syncedStudents} mahasantri, ${result.syncedReports} laporan fasilitas).`
+    );
+    res.json({ ok: true, ...result });
   });
 
   app.post('/api/admin/seed-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {

@@ -74,34 +74,128 @@ service cloud.firestore {
     // =========================================================================
     // VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
     // =========================================================================
+    function isValidSystemMeta(data) {
+      return data.keys().hasAll(['demoSeeded', 'locked', 'updatedAt'])
+        && data.keys().hasOnly([
+          'demoSeeded',
+          'locked',
+          'protectPrimarySuperAdmin',
+          'protectRegisteredUsers',
+          'protectCoachingData',
+          'protectWebsiteMedia',
+          'lockedBy',
+          'lockedAt',
+          'adminPasscodeSalt',
+          'adminPasscodeHash',
+          'updatedAt'
+        ])
+        && data.demoSeeded is bool
+        && data.locked is bool
+        && (!('protectPrimarySuperAdmin' in data) || data.protectPrimarySuperAdmin is bool)
+        && (!('protectRegisteredUsers' in data) || data.protectRegisteredUsers is bool)
+        && (!('protectCoachingData' in data) || data.protectCoachingData is bool)
+        && (!('protectWebsiteMedia' in data) || data.protectWebsiteMedia is bool)
+        && (!('lockedBy' in data) || isValidStr(data.lockedBy, 0, 150))
+        && (!('lockedAt' in data) || isValidStr(data.lockedAt, 0, 40))
+        && (!('adminPasscodeSalt' in data) || isValidStr(data.adminPasscodeSalt, 0, 128))
+        && (!('adminPasscodeHash' in data) || isValidStr(data.adminPasscodeHash, 0, 256))
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['uid', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'fullName', 'role', 'roleLabel', 'status', 'scopeDormitoryId', 'scopeFloorId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'fullName',
+          'gender',
+          'role',
+          'roleLabel',
+          'staffCategory',
+          'employmentStatus',
+          'positionUnit',
+          'status',
+          'scopeDormitoryId',
+          'scopeFloorId',
+          'studentId',
+          'requiresProfileOnboarding',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
         && isValidId(data.uid)
+        && (!('id' in data) || isValidId(data.id))
         && isValidStr(data.fullName, 2, 150)
+        && (!('gender' in data) || data.gender in ['PUTRA', 'PUTRI'])
         && data.role in ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']
         && data.status in ['ACTIVE', 'INACTIVE', 'SUSPENDED']
         && (!('roleLabel' in data) || isValidStr(data.roleLabel, 0, 80))
+        && (!('staffCategory' in data) || isValidStr(data.staffCategory, 0, 40))
+        && (!('employmentStatus' in data) || isValidStr(data.employmentStatus, 0, 20))
+        && (!('positionUnit' in data) || isValidStr(data.positionUnit, 0, 150))
         && (!('scopeDormitoryId' in data) || isValidStr(data.scopeDormitoryId, 0, 128))
         && (!('scopeFloorId' in data) || isValidStr(data.scopeFloorId, 0, 128))
         && (!('studentId' in data) || isValidStr(data.studentId, 0, 128))
+        && (!('requiresProfileOnboarding' in data) || data.requiresProfileOnboarding is bool)
+        && (!('lastLoginAt' in data) || isValidStr(data.lastLoginAt, 0, 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidUserPrivateInfo(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'phone', 'nim', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'phone',
+          'nim',
+          'nip',
+          'identityNumber',
+          'identityType',
+          'address',
+          'bioNote',
+          'photoDataUrl',
+          'passwordSalt',
+          'passwordHash',
+          'updatedAt'
+        ])
         && data.uid == userId
         && isValidStr(data.email, 3, 200)
         && (!('phone' in data) || isValidStr(data.phone, 0, 30))
         && (!('nim' in data) || isValidStr(data.nim, 0, 40))
+        && (!('nip' in data) || isValidStr(data.nip, 0, 40))
+        && (!('identityNumber' in data) || isValidStr(data.identityNumber, 0, 50))
+        && (!('identityType' in data) || isValidStr(data.identityType, 0, 30))
+        && (!('address' in data) || isValidStr(data.address, 0, 300))
+        && (!('bioNote' in data) || isValidStr(data.bioNote, 0, 300))
+        && (!('photoDataUrl' in data) || isValidStr(data.photoDataUrl, 0, 460000))
+        && (!('passwordSalt' in data) || isValidStr(data.passwordSalt, 0, 128))
+        && (!('passwordHash' in data) || isValidStr(data.passwordHash, 0, 256))
         && data.updatedAt is timestamp;
     }
 
     function isValidInstitutionSetting(data) {
       return data.keys().hasAll(['appName', 'fullName', 'unitName', 'parentInstitution', 'updatedAt'])
-        && data.keys().hasOnly(['appName', 'fullName', 'unitName', 'parentInstitution', 'tagline', 'leaderName', 'leaderTitle', 'address', 'phone', 'email', 'logoDataUrl', 'heroBannerDataUrl', 'activeCoachingYear', 'activePeriod', 'updatedAt'])
+        && data.keys().hasOnly([
+          'appName',
+          'fullName',
+          'unitName',
+          'parentInstitution',
+          'tagline',
+          'leaderName',
+          'leaderTitle',
+          'leaderNip',
+          'address',
+          'phone',
+          'email',
+          'website',
+          'logoDataUrl',
+          'heroBannerDataUrl',
+          'activeCoachingYear',
+          'activePeriod',
+          'lateThresholdMinutes',
+          'updatedAt'
+        ])
         && isValidStr(data.appName, 2, 60)
         && isValidStr(data.fullName, 2, 200)
         && isValidStr(data.unitName, 2, 150)
@@ -109,19 +203,54 @@ service cloud.firestore {
         && (!('tagline' in data) || isValidStr(data.tagline, 0, 200))
         && (!('leaderName' in data) || isValidStr(data.leaderName, 0, 150))
         && (!('leaderTitle' in data) || isValidStr(data.leaderTitle, 0, 120))
+        && (!('leaderNip' in data) || isValidStr(data.leaderNip, 0, 40))
         && (!('address' in data) || isValidStr(data.address, 0, 300))
         && (!('phone' in data) || isValidStr(data.phone, 0, 40))
         && (!('email' in data) || isValidStr(data.email, 0, 150))
-        && (!('logoDataUrl' in data) || isValidStr(data.logoDataUrl, 0, 300000))
+        && (!('website' in data) || isValidStr(data.website, 0, 200))
+        && (!('logoDataUrl' in data) || isValidStr(data.logoDataUrl, 0, 350000))
         && (!('heroBannerDataUrl' in data) || isValidStr(data.heroBannerDataUrl, 0, 750000))
         && (!('activeCoachingYear' in data) || isValidStr(data.activeCoachingYear, 0, 40))
         && (!('activePeriod' in data) || isValidStr(data.activePeriod, 0, 60))
+        && (!('lateThresholdMinutes' in data) || (data.lateThresholdMinutes is int && data.lateThresholdMinutes >= 5 && data.lateThresholdMinutes <= 60))
         && data.updatedAt is timestamp;
     }
 
     function isValidStudent(data) {
       return data.keys().hasAll(['id', 'nim', 'fullName', 'gender', 'facultyId', 'studyProgramId', 'coachingStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'nim', 'fullName', 'gender', 'facultyId', 'studyProgramId', 'cohort', 'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId', 'mentorId', 'floorLeaderId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'nim',
+          'fullName',
+          'gender',
+          'facultyId',
+          'studyProgramId',
+          'cohort',
+          'kipStatus',
+          'coachingStatus',
+          'dormitoryId',
+          'floorId',
+          'roomId',
+          'mentorId',
+          'floorLeaderId',
+          'phone',
+          'email',
+          'nik',
+          'birthPlaceDate',
+          'address',
+          'city',
+          'province',
+          'fatherName',
+          'motherName',
+          'guardianName',
+          'guardianPhone',
+          'guardianContact',
+          'emergencyContact',
+          'profileCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
         && isValidId(data.id)
         && isValidStr(data.nim, 5, 30)
         && data.nim.matches('^[0-9A-Za-z\\-]+$')
@@ -138,6 +267,20 @@ service cloud.firestore {
         && (!('roomId' in data) || isValidStr(data.roomId, 0, 128))
         && (!('mentorId' in data) || isValidStr(data.mentorId, 0, 128))
         && (!('floorLeaderId' in data) || isValidStr(data.floorLeaderId, 0, 128))
+        && (!('phone' in data) || isValidStr(data.phone, 0, 30))
+        && (!('email' in data) || isValidStr(data.email, 0, 200))
+        && (!('nik' in data) || isValidStr(data.nik, 0, 30))
+        && (!('birthPlaceDate' in data) || isValidStr(data.birthPlaceDate, 0, 120))
+        && (!('address' in data) || isValidStr(data.address, 0, 300))
+        && (!('city' in data) || isValidStr(data.city, 0, 100))
+        && (!('province' in data) || isValidStr(data.province, 0, 100))
+        && (!('fatherName' in data) || isValidStr(data.fatherName, 0, 120))
+        && (!('motherName' in data) || isValidStr(data.motherName, 0, 120))
+        && (!('guardianName' in data) || isValidStr(data.guardianName, 0, 120))
+        && (!('guardianPhone' in data) || isValidStr(data.guardianPhone, 0, 30))
+        && (!('guardianContact' in data) || isValidStr(data.guardianContact, 0, 160))
+        && (!('emergencyContact' in data) || isValidStr(data.emergencyContact, 0, 140))
+        && (!('profileCompleted' in data) || data.profileCompleted is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -157,7 +300,7 @@ service cloud.firestore {
 
     function isValidRoom(data) {
       return data.keys().hasAll(['id', 'dormitoryId', 'floorId', 'roomNumber', 'capacity', 'occupiedCount', 'status', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'dormitoryId', 'floorId', 'roomNumber', 'capacity', 'occupiedCount', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'dormitoryId', 'floorId', 'roomNumber', 'capacity', 'occupiedCount', 'status', 'inventorySummary', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.dormitoryId)
         && isValidId(data.floorId)
@@ -165,19 +308,53 @@ service cloud.firestore {
         && data.capacity is int && data.capacity >= 1 && data.capacity <= 20
         && data.occupiedCount is int && data.occupiedCount >= 0 && data.occupiedCount <= data.capacity
         && data.status in ['AKTIF', 'PERBAIKAN', 'NONAKTIF']
+        && (!('inventorySummary' in data) || isValidStr(data.inventorySummary, 0, 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFacilityReport(data) {
+      return data.keys().hasAll(['id', 'roomId', 'roomNumber', 'dormitoryName', 'reportedBy', 'issue', 'priority', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'roomId',
+          'roomNumber',
+          'dormitoryName',
+          'reportedBy',
+          'issue',
+          'priority',
+          'status',
+          'evidenceImageDataUrl',
+          'evidenceImageName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.roomId)
+        && isValidStr(data.roomNumber, 1, 30)
+        && isValidStr(data.dormitoryName, 1, 120)
+        && isValidStr(data.reportedBy, 1, 150)
+        && isValidStr(data.issue, 3, 500)
+        && data.priority in ['RENDAH', 'SEDANG', 'TINGGI']
+        && data.status in ['DILAPORKAN', 'DIPROSES', 'SELESAI']
+        && (!('evidenceImageDataUrl' in data) || isValidStr(data.evidenceImageDataUrl, 0, 750000))
+        && (!('evidenceImageName' in data) || isValidStr(data.evidenceImageName, 0, 160))
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidActivity(data) {
       return data.keys().hasAll(['id', 'title', 'categoryId', 'date', 'startTime', 'endTime', 'mandatory', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'categoryId', 'date', 'startTime', 'endTime', 'location', 'mandatory', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'categoryId', 'categoryName', 'date', 'startTime', 'endTime', 'location', 'picName', 'targetAudience', 'mandatory', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidStr(data.title, 3, 180)
         && isValidStr(data.categoryId, 1, 128)
+        && (!('categoryName' in data) || isValidStr(data.categoryName, 0, 120))
         && isValidStr(data.date, 8, 20)
         && isValidStr(data.startTime, 4, 10)
         && isValidStr(data.endTime, 4, 10)
         && (!('location' in data) || isValidStr(data.location, 0, 150))
+        && (!('picName' in data) || isValidStr(data.picName, 0, 150))
+        && (!('targetAudience' in data) || isValidStr(data.targetAudience, 0, 60))
         && data.mandatory is bool
         && data.status in ['TERJADWAL', 'BERLANGSUNG', 'SELESAI', 'DIBATALKAN']
         && data.createdAt is timestamp
@@ -214,14 +391,19 @@ service cloud.firestore {
 
     function isValidPermissionRequest(data) {
       return data.keys().hasAll(['id', 'studentId', 'userId', 'type', 'reason', 'startTime', 'endTime', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'userId', 'floorId', 'type', 'reason', 'destination', 'startTime', 'endTime', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'studentId', 'userId', 'studentName', 'nim', 'dormitoryId', 'floorId', 'type', 'reason', 'destination', 'contactDuringLeave', 'startTime', 'endTime', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
+        && (!('code' in data) || isValidStr(data.code, 0, 40))
         && isValidId(data.studentId)
         && isValidId(data.userId)
+        && (!('studentName' in data) || isValidStr(data.studentName, 0, 150))
+        && (!('nim' in data) || isValidStr(data.nim, 0, 40))
+        && (!('dormitoryId' in data) || isValidStr(data.dormitoryId, 0, 128))
         && (!('floorId' in data) || isValidStr(data.floorId, 0, 128))
         && isValidStr(data.type, 2, 80)
         && isValidStr(data.reason, 5, 600)
         && (!('destination' in data) || isValidStr(data.destination, 0, 200))
+        && (!('contactDuringLeave' in data) || isValidStr(data.contactDuringLeave, 0, 40))
         && isValidStr(data.startTime, 8, 40)
         && isValidStr(data.endTime, 8, 40)
         && data.status in ['DRAFT', 'DIAJUKAN', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PERSETUJUAN', 'PERLU_REVISI', 'DISETUJUI', 'DITOLAK', 'DIBATALKAN', 'SELESAI']
@@ -231,14 +413,67 @@ service cloud.firestore {
 
     function isValidEvaluationRecord(data) {
       return data.keys().hasAll(['id', 'studentId', 'userId', 'periodId', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studentId', 'userId', 'periodId', 'status', 'finalScore', 'publicNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'userId', 'periodId', 'periodName', 'status', 'finalScore', 'predicate', 'publicNote', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.studentId)
         && isValidId(data.userId)
         && isValidId(data.periodId)
+        && (!('periodName' in data) || isValidStr(data.periodName, 0, 100))
         && data.status in ['DRAFT', 'TERVERIFIKASI', 'FINAL', 'DIPUBLIKASIKAN', 'ARSIP']
         && (!('finalScore' in data) || (data.finalScore is number && data.finalScore >= 0 && data.finalScore <= 100))
+        && (!('predicate' in data) || isValidStr(data.predicate, 0, 60))
         && (!('publicNote' in data) || isValidStr(data.publicNote, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingJournal(data) {
+      return data.keys().hasAll(['id', 'studentId', 'date', 'topic', 'summary', 'mentorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'studentName', 'dormitoryId', 'floorId', 'date', 'topic', 'summary', 'followUpPlan', 'mentorId', 'mentorName', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && (!('studentName' in data) || isValidStr(data.studentName, 0, 150))
+        && (!('dormitoryId' in data) || isValidStr(data.dormitoryId, 0, 128))
+        && (!('floorId' in data) || isValidStr(data.floorId, 0, 128))
+        && isValidStr(data.date, 8, 20)
+        && isValidStr(data.topic, 2, 180)
+        && isValidStr(data.summary, 2, 1200)
+        && (!('followUpPlan' in data) || isValidStr(data.followUpPlan, 0, 600))
+        && isValidId(data.mentorId)
+        && (!('mentorName' in data) || isValidStr(data.mentorName, 0, 150))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLetterRecord(data) {
+      return data.keys().hasAll(['id', 'letterNumber', 'type', 'purpose', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'letterNumber', 'type', 'studentId', 'studentName', 'nim', 'purpose', 'status', 'verificationCode', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.letterNumber, 2, 80)
+        && isValidStr(data.type, 2, 100)
+        && (!('studentId' in data) || isValidStr(data.studentId, 0, 128))
+        && (!('studentName' in data) || isValidStr(data.studentName, 0, 150))
+        && (!('nim' in data) || isValidStr(data.nim, 0, 40))
+        && isValidStr(data.purpose, 2, 400)
+        && isValidStr(data.status, 2, 40)
+        && (!('verificationCode' in data) || isValidStr(data.verificationCode, 0, 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll(['id', 'ticketCode', 'fullName', 'email', 'gender', 'requestedRole', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ticketCode', 'fullName', 'email', 'nim', 'nip', 'phone', 'gender', 'requestedRole', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidStr(data.ticketCode, 3, 40)
+        && isValidStr(data.fullName, 2, 150)
+        && isValidStr(data.email, 3, 200)
+        && (!('nim' in data) || isValidStr(data.nim, 0, 40))
+        && (!('nip' in data) || isValidStr(data.nip, 0, 40))
+        && (!('phone' in data) || isValidStr(data.phone, 0, 30))
+        && data.gender in ['PUTRA', 'PUTRI']
+        && data.requestedRole in ['MAHASANTRI', 'MUDABBIR', 'PENGASUH']
+        && data.status in ['MENUNGGU_VERIFIKASI', 'DISETUJUI', 'DITOLAK']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -278,6 +513,21 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // SYSTEM METADATA (STRICTLY SUPER ADMIN ONLY)
+    // =========================================================================
+    match /systemMeta/{metaId} {
+      allow get: if isSuperAdmin() && isValidId(metaId) && metaId == 'state';
+      allow list: if false;
+      allow create, update: if isEmailVerified()
+        && isValidId(metaId)
+        && metaId == 'state'
+        && isValidSystemMeta(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // =========================================================================
     // USERS & ISOLATED PRIVATE PII
     // =========================================================================
     match /users/{userId} {
@@ -301,8 +551,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isSuperAdmin() ||
-          (isAdmin() && incoming().role != 'SUPER_ADMIN' && existing().role != 'SUPER_ADMIN' && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'roleLabel', 'status', 'scopeDormitoryId', 'scopeFloorId', 'updatedAt'])) ||
-          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt']))
+          (isAdmin() && incoming().role != 'SUPER_ADMIN' && existing().role != 'SUPER_ADMIN' && incoming().diff(existing()).affectedKeys().hasOnly(['id', 'fullName', 'gender', 'role', 'roleLabel', 'staffCategory', 'employmentStatus', 'positionUnit', 'status', 'scopeDormitoryId', 'scopeFloorId', 'studentId', 'requiresProfileOnboarding', 'lastLoginAt', 'updatedAt'])) ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'positionUnit', 'lastLoginAt', 'updatedAt']))
         );
       allow delete: if isSuperAdmin() && isValidId(userId) && userId != request.auth.uid;
 
@@ -358,13 +608,20 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nim', 'gender', 'facultyId', 'studyProgramId', 'cohort', 'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId', 'mentorId', 'floorLeaderId', 'userId', 'updatedAt'])
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'nim', 'gender', 'facultyId', 'studyProgramId', 'cohort',
+            'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId',
+            'mentorId', 'floorLeaderId', 'userId', 'phone', 'email', 'nik',
+            'birthPlaceDate', 'address', 'city', 'province', 'fatherName',
+            'motherName', 'guardianName', 'guardianPhone', 'guardianContact',
+            'emergencyContact', 'profileCompleted', 'updatedAt'
+          ])
         );
       allow delete: if false;
     }
 
     // =========================================================================
-    // DORMITORIES & ROOMS
+    // DORMITORIES, ROOMS & FACILITY DAMAGE REPORTS
     // =========================================================================
     match /dormitories/{dormitoryId} {
       allow get: if isSignedIn() && isValidId(dormitoryId);
@@ -404,7 +661,29 @@ service cloud.firestore {
         && incoming().dormitoryId == existing().dormitoryId
         && incoming().updatedAt == request.time
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['roomNumber', 'capacity', 'occupiedCount', 'status', 'floorId', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['roomNumber', 'capacity', 'occupiedCount', 'status', 'floorId', 'inventorySummary', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /facilityReports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && isStaff();
+      allow list: if isSignedIn() && isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(reportId)
+        && isValidFacilityReport(incoming())
+        && incoming().id == reportId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isEmailVerified()
+        && isValidId(reportId)
+        && isValidFacilityReport(incoming())
+        && incoming().id == existing().id
+        && incoming().roomId == existing().roomId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'issue', 'evidenceImageDataUrl', 'evidenceImageName', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -428,7 +707,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isStaff()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'date', 'startTime', 'endTime', 'location', 'mandatory', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'categoryName', 'date', 'startTime', 'endTime', 'location', 'picName', 'targetAudience', 'mandatory', 'status', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -439,8 +718,7 @@ service cloud.firestore {
         && isValidId(sessionId)
         && isValidAttendanceSession(incoming())
         && incoming().id == sessionId
-        && incoming().openedBy == request.auth.uid
-        && incoming().status == 'OPEN'
+        && (incoming().openedBy == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isStaff()
@@ -497,8 +775,7 @@ service cloud.firestore {
         && isValidId(permissionId)
         && isValidPermissionRequest(incoming())
         && incoming().id == permissionId
-        && incoming().userId == request.auth.uid
-        && incoming().status in ['DRAFT', 'DIAJUKAN']
+        && (incoming().userId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isEmailVerified()
@@ -510,7 +787,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'destination', 'startTime', 'endTime', 'updatedAt'])) ||
           (existing().userId == request.auth.uid
             && existing().status in ['DRAFT', 'DIAJUKAN', 'PERLU_REVISI']
             && incoming().status in ['DIAJUKAN', 'DIBATALKAN']
@@ -523,7 +800,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COACHING EVALUATIONS (LHPM) - TERMINAL LOCKING + PUBLISH VISIBILITY
+    // COACHING EVALUATIONS (LHPM), JOURNALS, LETTERS & REGISTRATIONS
     // =========================================================================
     match /evaluationRecords/{evaluationId} {
       allow get: if isSignedIn() && isValidId(evaluationId) && (
@@ -538,7 +815,6 @@ service cloud.firestore {
         && isValidId(evaluationId)
         && isValidEvaluationRecord(incoming())
         && incoming().id == evaluationId
-        && incoming().status == 'DRAFT'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isPimpinanOrPengasuh();
@@ -552,11 +828,75 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'publicNote', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'predicate', 'publicNote', 'periodName', 'updatedAt'])) ||
           (isPimpinanOrPengasuh()
             && !(existing().status in ['FINAL', 'DIPUBLIKASIKAN', 'ARSIP'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'publicNote', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finalScore', 'predicate', 'publicNote', 'updatedAt']))
         );
+      allow delete: if false;
+    }
+
+    match /coachingJournals/{journalId} {
+      allow get: if isSignedIn() && isValidId(journalId) && isStaff();
+      allow list: if isSignedIn() && isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(journalId)
+        && isValidCoachingJournal(incoming())
+        && incoming().id == journalId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isEmailVerified()
+        && isValidId(journalId)
+        && isValidCoachingJournal(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'summary', 'followUpPlan', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /letters/{letterId} {
+      allow get: if isSignedIn() && isValidId(letterId) && isStaff();
+      allow list: if isSignedIn() && isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(letterId)
+        && isValidLetterRecord(incoming())
+        && incoming().id == letterId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(letterId)
+        && isValidLetterRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['letterNumber', 'purpose', 'status', 'verificationCode', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /registrationRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && isAdmin();
+      allow list: if isSignedIn() && isBootstrappedSuperAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(requestId)
+        && isValidRegistrationRequest(incoming())
+        && incoming().id == requestId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(requestId)
+        && isValidRegistrationRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if false;
     }
 

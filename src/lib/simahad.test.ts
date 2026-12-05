@@ -36,6 +36,12 @@ import {
 } from './dataProtection';
 import { createEmptyDataset } from '../../server/demoSeed';
 import {
+  buildCandidateAuthEmailsForIdentifier,
+  buildSyntheticAuthEmails,
+  mapUserPrivateDoc,
+  mapUserPublicDoc,
+} from '../../server/firestoreCloud';
+import {
   buildAccountApprovalWaUrl,
   buildFirestoreActivityPayload,
   buildFirestoreAnnouncementPayload,
@@ -885,6 +891,72 @@ test('Facility damage evidence image validation allows PNG/JPG/WEBP and rejects 
   assert.equal(validateFacilityEvidenceImage(huge, 'oversize.jpg').ok, false);
 });
 
+test('Manual login identifier matches Email, NIM, NIP, and NIK with whitespace/hyphen normalization', () => {
+  const sampleAccount = {
+    email: 'mahasantri.test@uinkendari.ac.id',
+    nim: '20250101001',
+    nip: '19800101 200501 1 001',
+    identityNumber: '7471-0101-0190-0001',
+  };
 
+  assert.equal(matchesLoginIdentifier(sampleAccount, 'MAHASANTRI.TEST@UINKENDARI.AC.ID'), true);
+  assert.equal(matchesLoginIdentifier(sampleAccount, '2025 0101 001'), true);
+  assert.equal(matchesLoginIdentifier(sampleAccount, '2025-0101-001'), true);
+  assert.equal(matchesLoginIdentifier(sampleAccount, '198001012005011001'), true);
+  assert.equal(matchesLoginIdentifier(sampleAccount, '7471010101900001'), true);
+  assert.equal(matchesLoginIdentifier(sampleAccount, '99999999'), false);
+});
 
+test('Cloud persistence synthetic auth aliases and public/private user document PII isolation', () => {
+  const emails = buildSyntheticAuthEmails({
+    email: 'Pengurus.Test@uinkendari.ac.id',
+    nip: '19800101 200501 1 001',
+    nim: '2025-0101-001',
+    identityNumber: '7471-0101-0190-0001',
+  });
+  assert.ok(emails.includes('pengurus.test@uinkendari.ac.id'));
+  assert.ok(emails.includes('nip.198001012005011001@pengurus.simahad.internal'));
+  assert.ok(emails.includes('nim.20250101001@mahasantri.simahad.internal'));
+  assert.ok(emails.includes('id.7471010101900001@pengurus.simahad.internal'));
 
+  const candidatesForNim = buildCandidateAuthEmailsForIdentifier('2025 0101 001');
+  assert.ok(candidatesForNim.includes('nim.20250101001@mahasantri.simahad.internal'));
+  assert.deepEqual(buildCandidateAuthEmailsForIdentifier('SUSENLATU971@GMAIL.COM'), ['susenlatu971@gmail.com']);
+
+  const account: UserAccount = {
+    id: 'usr_cloud_test',
+    uid: 'fb_uid_123',
+    email: 'pengurus.test@uinkendari.ac.id',
+    nip: '198001012005011001',
+    fullName: 'Ust. Pengurus Cloud',
+    gender: 'PUTRA',
+    phone: '085241000999',
+    photoDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+    role: 'PENGASUH',
+    roleLabel: 'Musyrif',
+    status: 'ACTIVE',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const pubDoc = mapUserPublicDoc(account, 'fb_uid_123');
+  const privDoc = mapUserPrivateDoc(account, 'fb_uid_123', {
+    salt: '0123456789abcdef0123456789abcdef',
+    hash: 'a'.repeat(128),
+  });
+
+  // Public doc MUST NOT contain PII, photoDataUrl, or password hashes
+  assert.equal('email' in pubDoc, false);
+  assert.equal('phone' in pubDoc, false);
+  assert.equal('photoDataUrl' in pubDoc, false);
+  assert.equal('passwordHash' in pubDoc, false);
+  assert.equal(pubDoc.uid, 'fb_uid_123');
+  assert.equal(pubDoc.role, 'PENGASUH');
+
+  // Private doc MUST preserve email, NIP, profile photo, and scrypt hash
+  assert.equal(privDoc.email, 'pengurus.test@uinkendari.ac.id');
+  assert.equal(privDoc.nip, '198001012005011001');
+  assert.equal(privDoc.photoDataUrl, account.photoDataUrl);
+  assert.equal(privDoc.passwordSalt, '0123456789abcdef0123456789abcdef');
+  assert.equal(privDoc.passwordHash, 'a'.repeat(128));
+});
