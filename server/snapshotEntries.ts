@@ -29,7 +29,9 @@ export interface FlattenResult {
 }
 
 export function hashValue(value: unknown): string {
-  return crypto.createHash('sha1').update(JSON.stringify(value) ?? 'undefined').digest('base64');
+  const text = JSON.stringify(value) ?? 'undefined';
+  // crypto.hash (Node ≥ 21.7) jauh lebih cepat; createHash sebagai cadangan.
+  return typeof crypto.hash === 'function' ? crypto.hash('sha1', text, 'base64') : crypto.createHash('sha1').update(text).digest('base64');
 }
 
 function blobId(data: string): string {
@@ -40,8 +42,22 @@ export function blobParts(data: string): number {
   return Math.max(1, Math.ceil(data.length / BLOB_PART_CHARS));
 }
 
-/** Salin nilai, ganti string data:… yang besar dengan penanda blob. */
+function hasBlob(value: unknown): boolean {
+  if (typeof value === 'string') return value.length >= BLOB_MIN_CHARS && value.startsWith('data:');
+  if (Array.isArray(value)) return value.some(hasBlob);
+  if (value && typeof value === 'object') {
+    for (const k in value) if (hasBlob((value as Record<string, unknown>)[k])) return true;
+  }
+  return false;
+}
+
+/** Salin nilai, ganti string data:… yang besar dengan penanda blob (tanpa salinan bila tidak ada gambar). */
 function extractBlobs(value: unknown, blobs: Map<string, string>): unknown {
+  if (value && typeof value === 'object' && !hasBlob(value)) return value;
+  return copyWithBlobs(value, blobs);
+}
+
+function copyWithBlobs(value: unknown, blobs: Map<string, string>): unknown {
   if (typeof value === 'string') {
     if (value.length >= BLOB_MIN_CHARS && value.startsWith('data:')) {
       const id = blobId(value);
@@ -50,10 +66,10 @@ function extractBlobs(value: unknown, blobs: Map<string, string>): unknown {
     }
     return value;
   }
-  if (Array.isArray(value)) return value.map((v) => extractBlobs(v, blobs));
+  if (Array.isArray(value)) return value.map((v) => copyWithBlobs(v, blobs));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = extractBlobs(v, blobs);
+    for (const [k, v] of Object.entries(value)) out[k] = copyWithBlobs(v, blobs);
     return out;
   }
   return value;
@@ -209,4 +225,41 @@ export function unflattenEntries(entries: Map<string, unknown>): { payload: Reco
   }
   payload.dataset = dataset;
   return { payload, seqs };
+}
+
+/**
+ * Koleksi yang bertambah setiap hari: dipartisi per tanggal agar data hari-hari lama
+ * tidak pernah ditulis ulang. Koleksi lain yang bertanggal dipartisi per bulan.
+ */
+const DAILY_COLLECTIONS = new Set([
+  'attendances',
+  'attendanceSessions',
+  'notifications',
+  'auditLogs',
+  'mutabaahEntries',
+  'halaqahMeetings',
+  'tahfidzRecords',
+  'languageRecords',
+]);
+/** Kolom tanggal yang tidak berubah setelah rekaman dibuat (urutan prioritas). */
+const DATE_FIELDS = ['recordedAt', 'createdAt', 'submittedAt', 'openedAt', 'date'];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}/;
+
+/** Nama partisi penyimpanan untuk sebuah entri. */
+export function partitionOf(key: string, value: unknown): string {
+  const kind = key.slice(0, 2);
+  if (kind === 'E:' || kind === 'M:') return `map:${key.slice(2).split(SEP)[0]}`;
+  if (kind !== 'R:' && kind !== 'D:') return 'core';
+  const coll = key.slice(2).split(SEP)[0];
+  if (kind === 'D:') return `c:${coll}`;
+  const rec = (value as { v?: Record<string, unknown> })?.v;
+  if (rec && typeof rec === 'object') {
+    for (const f of DATE_FIELDS) {
+      const d = rec[f];
+      if (typeof d === 'string' && DAY_RE.test(d)) {
+        return DAILY_COLLECTIONS.has(coll) ? `c:${coll}@${d.slice(0, 10)}` : `c:${coll}@${d.slice(0, 7)}`;
+      }
+    }
+  }
+  return `c:${coll}`;
 }

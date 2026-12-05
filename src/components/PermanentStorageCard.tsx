@@ -19,6 +19,21 @@ interface StorageStatus {
   usage: { since: string; readUnits: number; writeUnits: number; resetsAt: string };
 }
 
+interface NightlyBackupStatus {
+  configured: boolean;
+  hourWita: number;
+  keep: number;
+  targets: { copyDir: string | null; drive: 'OAUTH' | 'SERVICE_ACCOUNT' | null };
+  configProblems: string[];
+  running: boolean;
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  lastFileName: string | null;
+  lastBytes: number | null;
+  lastResults: Array<{ target: 'COPY_DIR' | 'GOOGLE_DRIVE'; ok: boolean; message: string }>;
+  nextRunAt: string | null;
+}
+
 const SOURCE_LABELS: Record<NonNullable<StorageStatus['credentialSource']>, string> = {
   CLOUD_RUN: 'akun layanan Cloud Run (otomatis)',
   SERVICE_ACCOUNT: 'kunci akun layanan (Secret)',
@@ -34,12 +49,14 @@ function formatSize(bytes: number | null): string {
 export function PermanentStorageCard() {
   const { apiFetch, pushToast } = useSimahad();
   const [status, setStatus] = useState<StorageStatus | null>(null);
+  const [nightly, setNightly] = useState<NightlyBackupStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch<{ storage: StorageStatus }>('/api/admin/storage-status');
+      const res = await apiFetch<{ storage: StorageStatus; nightlyBackup?: NightlyBackupStatus }>('/api/admin/storage-status');
       setStatus(res.storage);
+      setNightly(res.nightlyBackup ?? null);
     } catch {
       setStatus(null);
     }
@@ -74,6 +91,20 @@ export function PermanentStorageCard() {
       void load();
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function runNightly() {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ nightlyBackup: NightlyBackupStatus }>('/api/admin/nightly-backup/run', { method: 'POST' });
+      setNightly(res.nightlyBackup);
+      pushToast('success', 'Cadangan otomatis berhasil dibuat.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Cadangan otomatis gagal.');
+    } finally {
+      setBusy(false);
+      void load();
     }
   }
 
@@ -199,6 +230,76 @@ export function PermanentStorageCard() {
         <p className="text-[#B91C1C]">
           Kesalahan terakhir{status.lastErrorAt ? ` (${formatDateTimeWita(status.lastErrorAt)})` : ''}: {status.lastError}
         </p>
+      )}
+      {nightly && (
+        <div className="border-t border-slate-200 pt-3 space-y-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h3 className="font-bold text-[#093F69]">
+              Cadangan Otomatis Setiap Malam —{' '}
+              <span className={nightly.configured ? 'text-[#1A9343]' : 'text-[#64748B]'}>
+                {nightly.configured ? `AKTIF (pukul ${String(nightly.hourWita).padStart(2, '0')}.00 WITA)` : 'BELUM DIATUR'}
+              </span>
+            </h3>
+            {nightly.configured && (
+              <button
+                type="button"
+                disabled={busy || nightly.running}
+                onClick={() => void runNightly()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold border border-[#005F99]/40 text-[#005F99] rounded-lg hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                <CloudUpload className="w-3.5 h-3.5" /> {nightly.running ? 'Mencadangkan…' : 'Cadangkan Sekarang'}
+              </button>
+            )}
+          </div>
+          {nightly.configured ? (
+            <>
+              <p className="text-[#64748B]">
+                Server menyimpan salinan lengkap (data + kata sandi ter-hash) ke{' '}
+                {[
+                  nightly.targets.copyDir ? `folder cadangan ${nightly.targets.copyDir}` : null,
+                  nightly.targets.drive ? 'Google Drive Ma’had' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' dan ')}{' '}
+                tanpa perlu ada yang login. {nightly.keep} cadangan terbaru disimpan.
+              </p>
+              <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-[#475569]">
+                <div>
+                  <dt className="inline font-medium">Berhasil terakhir: </dt>
+                  <dd className="inline">{nightly.lastSuccessAt ? formatDateTimeWita(nightly.lastSuccessAt) : 'belum pernah'}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium">Berikutnya: </dt>
+                  <dd className="inline">{nightly.nextRunAt ? formatDateTimeWita(nightly.nextRunAt) : '-'}</dd>
+                </div>
+                {nightly.lastFileName && (
+                  <div className="sm:col-span-2">
+                    <dt className="inline font-medium">Berkas terakhir: </dt>
+                    <dd className="inline break-all">
+                      {nightly.lastFileName} ({formatSize(nightly.lastBytes)})
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {nightly.lastResults.map((r) => (
+                <p key={r.target} className={r.ok ? 'text-[#1A9343]' : 'text-[#B91C1C]'}>
+                  {r.target === 'GOOGLE_DRIVE' ? 'Google Drive' : 'Folder cadangan'}: {r.message}
+                </p>
+              ))}
+            </>
+          ) : (
+            <p className="text-[#64748B]">
+              Belum ada tujuan cadangan otomatis di server ini. Petugas TI dapat mengaturnya (folder cadangan kampus dan/atau
+              Google Drive) sesuai Panduan Pemasangan Server Kampus. Sementara itu, gunakan tombol Unduh Backup JSON Lengkap secara
+              berkala.
+            </p>
+          )}
+          {nightly.configProblems.map((p) => (
+            <p key={p} className="text-[#B45309]">
+              Pengaturan belum lengkap: {p}
+            </p>
+          ))}
+        </div>
       )}
     </div>
   );

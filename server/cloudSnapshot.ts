@@ -15,10 +15,14 @@
  * Bila tidak ada yang berhasil, server tetap berjalan dengan penyimpanan berkas lokal
  * dan Super Admin melihat peringatan di menu Pengaturan.
  *
- * Format: data dikompresi gzip, dikodekan base64, dibagi beberapa dokumen "chunk"
- * (batas dokumen Firestore 1 MiB), lalu dokumen "pointer" menunjuk generasi terbaru.
- * Pointer ditulis setelah semua chunk tersimpan, sehingga kegagalan di tengah jalan
- * tidak pernah merusak salinan sebelumnya.
+ * Format "part-v4" (hemat kuota): data dipecah menjadi entri kecil (satu per rekaman) lalu
+ * dikelompokkan ke partisi — presensi, notifikasi, mutaba'ah, dll. per HARI; data bertanggal
+ * lain per bulan; sisanya per koleksi. Setiap perubahan hanya menulis catatan perubahan kecil
+ * (d_*). Sesekali catatan itu dipadatkan dengan menulis ulang HANYA partisi yang berubah,
+ * sehingga data hari-hari lama tidak pernah ditulis ulang walau data terus bertambah.
+ * Gambar disimpan terpisah sekali saja (x_*). Dokumen "pointer" ditulis paling akhir, sehingga
+ * kegagalan di tengah jalan tidak pernah merusak salinan sebelumnya. Format lama (v2, v3)
+ * tetap dapat dibaca dan dimigrasikan otomatis.
  */
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -28,6 +32,7 @@ import {
   collectBlobRefs,
   flattenPayload,
   hashValue,
+  partitionOf,
   restoreBlobs,
   unflattenEntries,
   type SeqState,
@@ -69,13 +74,13 @@ interface CloudTarget {
 // ---------------------------------------------------------------------------
 // Kredensial
 // ---------------------------------------------------------------------------
-interface ServiceAccountKey {
+export interface ServiceAccountKey {
   client_email: string;
   private_key: string;
   token_uri?: string;
 }
 
-function parseServiceAccount(raw: string | undefined): ServiceAccountKey | null {
+export function parseServiceAccount(raw: string | undefined): ServiceAccountKey | null {
   if (!raw || !raw.trim()) return null;
   const text = raw.trim().startsWith('{') ? raw.trim() : Buffer.from(raw.trim(), 'base64').toString('utf-8');
   try {
@@ -93,7 +98,7 @@ function base64Url(input: Buffer | string): string {
   return Buffer.from(input).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -101,6 +106,29 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Token akses OAuth untuk akun layanan (JWT RS256) dengan cakupan tertentu. */
+export async function fetchServiceAccountToken(sa: ServiceAccountKey, scope: string): Promise<{ token: string; expiresAt: number }> {
+  const now = Math.floor(Date.now() / 1000);
+  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = base64Url(JSON.stringify({ iss: sa.client_email, scope, aud: tokenUri, iat: now, exp: now + 3600 }));
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(`${header}.${claims}`);
+  const assertion = `${header}.${claims}.${base64Url(signer.sign(sa.private_key))}`;
+  const res = await fetchWithTimeout(
+    tokenUri,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+    },
+    8000
+  );
+  if (!res.ok) throw new Error(`Token akun layanan ditolak Google (HTTP ${res.status}).`);
+  const json = (await res.json()) as { access_token: string; expires_in: number };
+  return { token: json.access_token, expiresAt: Date.now() + json.expires_in * 1000 };
 }
 
 class TokenProvider {
@@ -124,35 +152,9 @@ class TokenProvider {
     if (this.source === 'EMULATOR') return 'owner';
     if (this.cached && Date.now() < this.cached.expiresAt - 60_000) return this.cached.token;
     if (this.source === 'SERVICE_ACCOUNT' && this.serviceAccount) {
-      const sa = this.serviceAccount;
-      const now = Math.floor(Date.now() / 1000);
-      const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
-      const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-      const claims = base64Url(
-        JSON.stringify({
-          iss: sa.client_email,
-          scope: 'https://www.googleapis.com/auth/datastore',
-          aud: tokenUri,
-          iat: now,
-          exp: now + 3600,
-        })
-      );
-      const signer = crypto.createSign('RSA-SHA256');
-      signer.update(`${header}.${claims}`);
-      const assertion = `${header}.${claims}.${base64Url(signer.sign(sa.private_key))}`;
-      const res = await fetchWithTimeout(
-        tokenUri,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
-        },
-        8000
-      );
-      if (!res.ok) throw new Error(`Token akun layanan ditolak Google (HTTP ${res.status}).`);
-      const json = (await res.json()) as { access_token: string; expires_in: number };
-      this.cached = { token: json.access_token, expiresAt: Date.now() + json.expires_in * 1000 };
-      return json.access_token;
+      const t = await fetchServiceAccountToken(this.serviceAccount, 'https://www.googleapis.com/auth/datastore');
+      this.cached = { token: t.token, expiresAt: t.expiresAt };
+      return t.token;
     }
     if (this.source === 'CLOUD_RUN') {
       const res = await fetchWithTimeout(
@@ -254,7 +256,7 @@ export function encodeSnapshot(payload: unknown): { chunks: string[]; sha256: st
 export function decodeSnapshot<T>(chunks: string[], sha256: string): T {
   const packed = chunks.join('');
   const actual = crypto.createHash('sha256').update(packed).digest('hex');
-  if (actual !== sha256) throw new Error('Salinan data di cloud rusak (checksum tidak cocok).');
+  if (!sha256 || !actual.startsWith(sha256)) throw new Error('Salinan data di cloud rusak (checksum tidak cocok).');
   return JSON.parse(zlib.gunzipSync(Buffer.from(packed, 'base64')).toString('utf-8')) as T;
 }
 
@@ -271,20 +273,50 @@ export interface CloudSnapshotServiceOptions {
   now?: () => number;
 }
 
-interface PointerV3 {
-  format: 'delta-v3';
-  baseGen: string;
-  baseChunks: number;
-  baseSha: string;
-  baseBytes: number;
+/** Format v4: data dipecah per partisi (per hari/bulan/koleksi) + catatan perubahan kecil. */
+interface PointerV4 {
+  format: 'part-v4';
+  /** Generasi daftar partisi (manifest); juga awalan catatan perubahan. */
+  mGen: string;
+  mChunks: number;
+  mSha: string;
   deltaSeq: number;
   deltaBytes: number;
+  /** Ukuran data dasar terkompresi (seluruh partisi). */
+  baseBytes: number;
   savedAt: string;
+}
+
+/** Satu partisi di cloud: generasi dokumennya, jumlah bagian, checksum, ukuran. */
+interface PartInfo {
+  g: string;
+  c: number;
+  h: string;
+  b: number;
 }
 
 const MAX_DELTAS = 150;
 const MIN_COMPACT_BYTES = 200_000;
 const MAX_DELTA_BYTES = 300_000;
+const PARALLEL = 12;
+
+/** Jalankan fn untuk setiap item dengan paralel terbatas (urutan hasil dipertahankan). */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+function newGen(nowMs: number): string {
+  return `g${nowMs.toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+}
 
 function packJson(value: unknown): string {
   return zlib.gzipSync(Buffer.from(JSON.stringify(value), 'utf-8'), { level: 6 }).toString('base64');
@@ -315,9 +347,14 @@ export class CloudSnapshotService {
   private readonly debounceMs: number;
   private readonly log: (msg: string) => void;
   private readonly now: () => number;
-  private pointer: PointerV3 | null = null;
-  /** Salinan lama format v2 yang perlu dimigrasikan pada penyimpanan pertama. */
-  private legacy: { generation: string; chunkCount: number } | null = null;
+  private pointer: PointerV4 | null = null;
+  /** Dokumen format lama (v2/v3) yang dihapus setelah salinan v4 pertama tersimpan. */
+  private legacy: string[] | null = null;
+  /** Daftar partisi di cloud (sesuai pointer). */
+  private manifest = new Map<string, PartInfo>();
+  /** Isi data dasar (partisi) di cloud: hash dan partisi setiap entri. */
+  private baseHashes = new Map<string, string>();
+  private basePart = new Map<string, string>();
   private savedHashes = new Map<string, string>();
   private seqs: SeqState = new Map();
   /** id gambar di cloud → jumlah bagiannya. */
@@ -457,78 +494,112 @@ export class CloudSnapshotService {
     return 5 * 60_000;
   }
 
+  private async readChunks(prefix: string, count: number, label: string): Promise<string[]> {
+    const db = this.db!;
+    return mapLimit(Array.from({ length: count }, (_, i) => i), PARALLEL, async (i) => {
+      const chunk = await db.get(`${prefix}_${i}`);
+      if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} ${label} di cloud tidak ditemukan.`);
+      return chunk.data.stringValue;
+    });
+  }
+
   private async readAll<T>(): Promise<{ payload: T; savedAt: string } | null> {
     const db = this.db!;
     const fields = await db.get(POINTER_DOC);
     if (!fields) return null;
     const str = (k: string) => fields[k]?.stringValue ?? '';
     const int = (k: string) => Number(fields[k]?.integerValue ?? 0);
+    const format = str('format');
 
-    if (str('format') !== 'delta-v3') {
+    let entries: Map<string, unknown>;
+    let pointer: PointerV4 | null = null;
+    let manifest = new Map<string, PartInfo>();
+    let legacy: string[] | null = null;
+    let base = new Map<string, unknown>();
+    let savedAt = str('savedAt');
+
+    if (format === 'part-v4') {
+      pointer = {
+        format: 'part-v4',
+        mGen: str('mGen'),
+        mChunks: int('mChunks'),
+        mSha: str('mSha'),
+        deltaSeq: int('deltaSeq'),
+        deltaBytes: int('deltaBytes'),
+        baseBytes: int('baseBytes'),
+        savedAt,
+      };
+      const mParts = await this.readChunks(`m_${pointer.mGen}`, pointer.mChunks, 'daftar partisi');
+      manifest = new Map(Object.entries(decodeSnapshot<Record<string, PartInfo>>(mParts, pointer.mSha)));
+      const parts = await mapLimit([...manifest], PARALLEL, async ([pid, info]) => {
+        const chunks = await this.readChunks(`p_${info.g}`, info.c, `partisi ${pid}`);
+        return decodeSnapshot<Record<string, unknown>>(chunks, info.h);
+      });
+      for (const obj of parts) for (const [k, v] of Object.entries(obj)) base.set(k, v);
+      entries = new Map(base);
+      const deltas = await mapLimit(Array.from({ length: pointer.deltaSeq }, (_, i) => i + 1), PARALLEL, async (seq) => {
+        const doc = await db.get(`d_${pointer!.mGen}_${seq}`);
+        if (!doc?.data?.stringValue) throw new Error(`Catatan perubahan ke-${seq} di cloud tidak ditemukan.`);
+        return unpackJson<{ u: Record<string, unknown>; r: string[] }>(doc.data.stringValue);
+      });
+      for (const delta of deltas) {
+        for (const [k, v] of Object.entries(delta.u)) entries.set(k, v);
+        for (const k of delta.r) entries.delete(k);
+      }
+    } else if (format === 'delta-v3') {
+      // Format v3: satu data dasar utuh + catatan perubahan.
+      const baseGen = str('baseGen');
+      const baseChunks = int('baseChunks');
+      const deltaSeq = int('deltaSeq');
+      const chunks = await this.readChunks(`b_${baseGen}`, baseChunks, 'data dasar');
+      entries = new Map(Object.entries(decodeSnapshot<Record<string, unknown>>(chunks, str('baseSha'))));
+      for (let seq = 1; seq <= deltaSeq; seq++) {
+        const doc = await db.get(`d_${baseGen}_${seq}`);
+        if (!doc?.data?.stringValue) throw new Error(`Catatan perubahan ke-${seq} di cloud tidak ditemukan.`);
+        const delta = unpackJson<{ u: Record<string, unknown>; r: string[] }>(doc.data.stringValue);
+        for (const [k, v] of Object.entries(delta.u)) entries.set(k, v);
+        for (const k of delta.r) entries.delete(k);
+      }
+      legacy = [
+        ...Array.from({ length: baseChunks }, (_, i) => `b_${baseGen}_${i}`),
+        ...Array.from({ length: deltaSeq }, (_, i) => `d_${baseGen}_${i + 1}`),
+      ];
+    } else {
       // Format v2: satu salinan utuh terkompresi.
       const generation = str('generation');
       const chunkCount = int('chunkCount');
-      const chunks: string[] = [];
-      for (let i = 0; i < chunkCount; i++) {
-        const chunk = await db.get(`${generation}_${i}`);
-        if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} salinan data di cloud tidak ditemukan.`);
-        chunks.push(chunk.data.stringValue);
-      }
+      const chunks = await this.readChunks(generation, chunkCount, 'salinan data');
       const payload = decodeSnapshot<T>(chunks, str('sha256'));
-      this.legacy = { generation, chunkCount };
+      this.legacy = Array.from({ length: chunkCount }, (_, i) => `${generation}_${i}`);
       this.pointer = null;
+      this.manifest = new Map();
+      this.baseHashes = new Map();
+      this.basePart = new Map();
       this.savedHashes = new Map();
       this.seqs = new Map();
       this.knownBlobs = new Map();
-      return { payload, savedAt: str('savedAt') };
+      return { payload, savedAt };
     }
 
-    const pointer: PointerV3 = {
-      format: 'delta-v3',
-      baseGen: str('baseGen'),
-      baseChunks: int('baseChunks'),
-      baseSha: str('baseSha'),
-      baseBytes: int('baseBytes'),
-      deltaSeq: int('deltaSeq'),
-      deltaBytes: int('deltaBytes'),
-      savedAt: str('savedAt'),
-    };
-    const baseParts: string[] = [];
-    for (let i = 0; i < pointer.baseChunks; i++) {
-      const chunk = await db.get(`b_${pointer.baseGen}_${i}`);
-      if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} data dasar di cloud tidak ditemukan.`);
-      baseParts.push(chunk.data.stringValue);
-    }
-    const entryObj = decodeSnapshot<Record<string, unknown>>(baseParts, pointer.baseSha);
-    const entries = new Map(Object.entries(entryObj));
-    for (let seq = 1; seq <= pointer.deltaSeq; seq++) {
-      const doc = await db.get(`d_${pointer.baseGen}_${seq}`);
-      if (!doc?.data?.stringValue) throw new Error(`Catatan perubahan ke-${seq} di cloud tidak ditemukan.`);
-      const delta = unpackJson<{ u: Record<string, unknown>; r: string[] }>(doc.data.stringValue);
-      for (const [k, v] of Object.entries(delta.u)) entries.set(k, v);
-      for (const k of delta.r) entries.delete(k);
-    }
     const { payload: marked, seqs } = unflattenEntries(entries);
     const refs = collectBlobRefs(marked);
     const blobData = new Map<string, string>();
-    for (const [id, parts] of refs) {
-      let data = '';
-      for (let i = 0; i < parts; i++) {
-        const doc = await db.get(`x_${id}_${i}`);
-        if (!doc?.data?.stringValue) throw new Error(`Gambar ${id.slice(0, 8)} di cloud tidak lengkap.`);
-        data += doc.data.stringValue;
-      }
-      blobData.set(id, data);
-    }
+    await mapLimit([...refs], PARALLEL, async ([id, parts]) => {
+      const data = await this.readChunks(`x_${id}`, parts, `gambar ${id.slice(0, 8)}`);
+      blobData.set(id, data.join(''));
+    });
     const payload = restoreBlobs(marked, blobData) as T;
 
     this.pointer = pointer;
-    this.legacy = null;
+    this.manifest = manifest;
+    this.legacy = legacy;
+    this.baseHashes = new Map([...base].map(([k, v]) => [k, hashValue(v)]));
+    this.basePart = new Map([...base].map(([k, v]) => [k, partitionOf(k, v)]));
     this.savedHashes = new Map([...entries].map(([k, v]) => [k, hashValue(v)]));
     this.seqs = seqs;
     this.knownBlobs = new Map(refs);
-    this.status.lastSavedBytes = pointer.baseBytes + pointer.deltaBytes;
-    return { payload, savedAt: pointer.savedAt };
+    this.status.lastSavedBytes = pointer ? pointer.baseBytes + pointer.deltaBytes : null;
+    return { payload, savedAt };
   }
 
   /** Sumber data yang akan disimpan; dipanggil saat penyimpanan berjalan. */
@@ -608,6 +679,23 @@ export class CloudSnapshotService {
     return this.flush();
   }
 
+  /** Partisi yang isinya berbeda dari data dasar di cloud. */
+  private dirtyPartitions(entries: Map<string, unknown>, hashes: Map<string, string>): { dirty: Set<string>; partOf: Map<string, string> } {
+    const dirty = new Set<string>();
+    const partOf = new Map<string, string>();
+    for (const [k, v] of entries) {
+      const pid = partitionOf(k, v);
+      partOf.set(k, pid);
+      const oldPid = this.basePart.get(k);
+      if (oldPid !== pid || this.baseHashes.get(k) !== hashes.get(k)) {
+        dirty.add(pid);
+        if (oldPid) dirty.add(oldPid);
+      }
+    }
+    for (const [k, pid] of this.basePart) if (!entries.has(k)) dirty.add(pid);
+    return { dirty, partOf };
+  }
+
   private async writeChanges(payload: Record<string, unknown>): Promise<boolean> {
     const db = this.db!;
     try {
@@ -618,6 +706,8 @@ export class CloudSnapshotService {
       const removes = [...this.savedHashes.keys()].filter((k) => !hashes.has(k));
       const newBlobs = [...flat.blobs].filter(([id]) => !this.knownBlobs.has(id));
       if (!upserts.length && !removes.length && !newBlobs.length && !this.legacy && this.pointer) return true;
+      // Dikemas sebelum menunggu jaringan: rekaman bisa berubah di memori selama penyimpanan berjalan.
+      const delta = packJson({ u: Object.fromEntries(upserts.map((k) => [k, flat.entries.get(k)])), r: removes });
 
       // Deteksi server lain (beberapa instance Cloud Run) yang menulis salinan berbeda.
       const live = await db.get(POINTER_DOC);
@@ -630,49 +720,77 @@ export class CloudSnapshotService {
 
       for (const [id, data] of newBlobs) {
         const parts = blobParts(data);
-        for (let i = 0; i < parts; i++) {
-          await db.put(`x_${id}_${i}`, { data: data.slice(i * BLOB_PART_CHARS, (i + 1) * BLOB_PART_CHARS) });
-        }
+        await mapLimit(Array.from({ length: parts }, (_, i) => i), PARALLEL, (i) =>
+          db.put(`x_${id}_${i}`, { data: data.slice(i * BLOB_PART_CHARS, (i + 1) * BLOB_PART_CHARS) })
+        );
         this.knownBlobs.set(id, parts);
       }
 
       const savedAt = new Date(this.now()).toISOString();
-      const delta = packJson({ u: Object.fromEntries(upserts.map((k) => [k, flat.entries.get(k)])), r: removes });
       const p = this.pointer;
+      const { dirty, partOf } = this.dirtyPartitions(flat.entries, hashes);
+      // Biaya pemadatan = ukuran partisi yang berubah saja (partisi hari-hari lama tidak disentuh).
+      const dirtyBytes = [...dirty].reduce((n, pid) => n + (this.manifest.get(pid)?.b ?? 0), 0);
       const compact =
         !p ||
         Boolean(this.legacy) ||
         p.deltaSeq + 1 > MAX_DELTAS ||
         delta.length > MAX_DELTA_BYTES ||
-        p.deltaBytes + delta.length > Math.max(MIN_COMPACT_BYTES, p.baseBytes);
+        p.deltaBytes + delta.length > Math.max(MIN_COMPACT_BYTES, dirtyBytes);
 
       if (compact) {
-        const enc = encodeSnapshot(Object.fromEntries(flat.entries));
-        const gen = `g${this.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-        for (let i = 0; i < enc.chunks.length; i++) await db.put(`b_${gen}_${i}`, { data: enc.chunks[i] });
-        const baseBytes = enc.chunks.reduce((n, c) => n + c.length, 0);
-        const next: PointerV3 = { format: 'delta-v3', baseGen: gen, baseChunks: enc.chunks.length, baseSha: enc.sha256, baseBytes, deltaSeq: 0, deltaBytes: 0, savedAt };
+        // Tulis ulang hanya partisi yang berubah.
+        const groups = new Map<string, Record<string, unknown>>();
+        for (const [k, pid] of partOf) {
+          if (!dirty.has(pid)) continue;
+          if (!groups.has(pid)) groups.set(pid, {});
+          groups.get(pid)![k] = flat.entries.get(k);
+        }
+        const manifest = new Map(this.manifest);
+        const replaced: PartInfo[] = [];
+        for (const pid of dirty) {
+          const old = manifest.get(pid);
+          if (old) replaced.push(old);
+          manifest.delete(pid);
+        }
+        await mapLimit([...groups], PARALLEL, async ([pid, obj]) => {
+          const enc = encodeSnapshot(obj);
+          const g = newGen(this.now());
+          for (let i = 0; i < enc.chunks.length; i++) await db.put(`p_${g}_${i}`, { data: enc.chunks[i] });
+          manifest.set(pid, { g, c: enc.chunks.length, h: enc.sha256.slice(0, 16), b: enc.chunks.reduce((n, c) => n + c.length, 0) });
+        });
+        const mEnc = encodeSnapshot(Object.fromEntries([...manifest].sort(([a], [b]) => a.localeCompare(b))));
+        const mGen = newGen(this.now());
+        for (let i = 0; i < mEnc.chunks.length; i++) await db.put(`m_${mGen}_${i}`, { data: mEnc.chunks[i] });
+        const baseBytes = [...manifest.values()].reduce((n, x) => n + x.b, 0);
+        const next: PointerV4 = { format: 'part-v4', mGen, mChunks: mEnc.chunks.length, mSha: mEnc.sha256, deltaSeq: 0, deltaBytes: 0, baseBytes, savedAt };
         await db.put(POINTER_DOC, { ...next });
-        // Bersihkan salinan lama dan gambar yang tidak lagi dipakai.
+
+        // Bersihkan dokumen lama: partisi yang diganti, daftar partisi & catatan perubahan lama,
+        // format lama, dan gambar yang tidak lagi dipakai. Kegagalan di sini tidak merusak data.
+        const garbage: string[] = [];
+        for (const old of replaced) for (let i = 0; i < old.c; i++) garbage.push(`p_${old.g}_${i}`);
         if (p) {
-          for (let i = 0; i < p.baseChunks; i++) await db.remove(`b_${p.baseGen}_${i}`).catch(() => undefined);
-          for (let s = 1; s <= p.deltaSeq; s++) await db.remove(`d_${p.baseGen}_${s}`).catch(() => undefined);
+          for (let i = 0; i < p.mChunks; i++) garbage.push(`m_${p.mGen}_${i}`);
+          for (let s = 1; s <= p.deltaSeq; s++) garbage.push(`d_${p.mGen}_${s}`);
         }
-        if (this.legacy) {
-          for (let i = 0; i < this.legacy.chunkCount; i++) await db.remove(`${this.legacy.generation}_${i}`).catch(() => undefined);
-          this.legacy = null;
-        }
+        if (this.legacy) garbage.push(...this.legacy);
         for (const [id, parts] of [...this.knownBlobs]) {
           if (flat.blobs.has(id)) continue;
-          for (let i = 0; i < parts; i++) await db.remove(`x_${id}_${i}`).catch(() => undefined);
+          for (let i = 0; i < parts; i++) garbage.push(`x_${id}_${i}`);
           this.knownBlobs.delete(id);
         }
+        await mapLimit(garbage, PARALLEL, (id) => db.remove(id).catch(() => undefined));
+        this.legacy = null;
         this.pointer = next;
+        this.manifest = manifest;
+        this.baseHashes = hashes;
+        this.basePart = partOf;
         this.status.lastSavedBytes = baseBytes;
       } else {
         const seq = p!.deltaSeq + 1;
-        await db.put(`d_${p!.baseGen}_${seq}`, { data: delta });
-        const next: PointerV3 = { ...p!, deltaSeq: seq, deltaBytes: p!.deltaBytes + delta.length, savedAt };
+        await db.put(`d_${p!.mGen}_${seq}`, { data: delta });
+        const next: PointerV4 = { ...p!, deltaSeq: seq, deltaBytes: p!.deltaBytes + delta.length, savedAt };
         await db.put(POINTER_DOC, { ...next });
         this.pointer = next;
         this.status.lastSavedBytes = next.baseBytes + next.deltaBytes;

@@ -38,9 +38,11 @@ import {
 } from 'recharts';
 import { useSimahad } from '../context/SimahadContext';
 import { PermanentStorageCard } from '../components/PermanentStorageCard';
+import { AttendanceHistoryExport } from '../components/AttendanceHistoryExport';
 import { isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
+import { countAttendances, presentRate, sumCounts } from '../lib/attendanceStats';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
 import { isDataProtectionLocked, isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
 import {
@@ -60,6 +62,7 @@ import {
   type DriveBackupFileItem,
 } from '../lib/googleDriveBackup';
 import type {
+  AttendanceStatusCounts,
   EmploymentStatus,
   GenderType,
   SimahadDataset,
@@ -83,37 +86,38 @@ export function ReportsPage() {
       if (facultyFilter !== 'ALL' && s.facultyId !== facultyFilter) return false;
       return true;
     });
-    const stuIds = new Set(students.map((s) => s.id));
-    const atts = dataset.attendances.filter((a) => stuIds.has(a.studentId));
-    const hadir = atts.filter((a) => a.status === 'HADIR').length;
-    const terlambat = atts.filter((a) => a.status === 'TERLAMBAT').length;
-    const izin = atts.filter((a) => a.status === 'IZIN').length;
-    const sakit = atts.filter((a) => a.status === 'SAKIT').length;
-    const alpa = atts.filter((a) => a.status === 'ALPA').length;
-    const rate = atts.length > 0 ? Math.round(((hadir + terlambat) / atts.length) * 1000) / 10 : 0;
+    // Rekap per mahasantri untuk seluruh periode (server hanya mengirim daftar presensi periode aktif).
+    const byStudent: Record<string, AttendanceStatusCounts> = dataset.attendanceStats?.byStudent ?? {};
+    if (!dataset.attendanceStats) {
+      for (const s of students) byStudent[s.id] = countAttendances(dataset.attendances.filter((a) => a.studentId === s.id));
+    }
+    const totals = sumCounts(students.map((s) => byStudent[s.id]));
+    const { HADIR: hadir, TERLAMBAT: terlambat, IZIN: izin, SAKIT: sakit, ALPA: alpa } = totals;
+    const rate = presentRate(totals);
 
     const byFaculty = dataset.faculties.map((f) => ({
       name: f.code,
       Mahasantri: students.filter((s) => s.facultyId === f.id).length,
     }));
 
-    return { students, atts, hadir, terlambat, izin, sakit, alpa, rate, byFaculty };
+    return { students, totalRecords: totals.total, byStudent, hadir, terlambat, izin, sakit, alpa, rate, byFaculty };
   }, [dataset, dormFilter, facultyFilter]);
 
   if (loading || !dataset || !summary) return <LoadingSkeleton rows={6} />;
+  const summaryStudentIds = new Set(summary.students.map((s) => s.id));
 
   function exportReportExcel(format: 'xlsx' | 'csv') {
     const rows = summary!.students.map((s) => {
-      const sAtt = summary!.atts.filter((a) => a.studentId === s.id);
-      const h = sAtt.filter((a) => a.status === 'HADIR' || a.status === 'TERLAMBAT').length;
-      const pct = sAtt.length > 0 ? Math.round((h / sAtt.length) * 100) : 0;
+      const sAtt = summary!.byStudent[s.id] ?? { total: 0, HADIR: 0, TERLAMBAT: 0 };
+      const h = sAtt.HADIR + sAtt.TERLAMBAT;
+      const pct = sAtt.total > 0 ? Math.round((h / sAtt.total) * 100) : 0;
       return {
         NIM: s.nim,
         Nama: s.fullName,
         Gender: s.gender,
         Status: s.coachingStatus,
         KIP: s.kipStatus,
-        'Total Sesi': sAtt.length,
+        'Total Sesi': sAtt.total,
         'Kehadiran (%)': pct,
       };
     });
@@ -143,7 +147,7 @@ export function ReportsPage() {
       head: [['Metrik', 'Nilai Aktual']],
       body: [
         ['Total Mahasantri (Filter)', String(summary!.students.length)],
-        ['Total Rekaman Presensi', String(summary!.atts.length)],
+        ['Total Rekaman Presensi', String(summary!.totalRecords)],
         ['Persentase Kehadiran', `${summary!.rate}%`],
         ['Rincian Status', `Hadir: ${summary!.hadir}, Terlambat: ${summary!.terlambat}, Izin: ${summary!.izin}, Sakit: ${summary!.sakit}, Alpa: ${summary!.alpa}`],
       ],
@@ -225,6 +229,8 @@ export function ReportsPage() {
           ))}
         </select>
       </div>
+
+      <AttendanceHistoryExport studentFilter={(id) => summaryStudentIds.has(id)} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -995,7 +1001,10 @@ export function SettingsPage() {
     if (!file || !isSuperAdmin) return;
     setSubmitting(true);
     try {
-      const text = await file.text();
+      // Cadangan otomatis server berupa .json.gz (terkompresi); cadangan manual berupa .json.
+      const text = /\.gz$/i.test(file.name)
+        ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text()
+        : await file.text();
       const parsed = JSON.parse(text);
       const payloadDataset = parsed?.dataset ?? parsed;
       await apiFetch('/api/admin/restore-backup', {
@@ -1601,10 +1610,10 @@ export function SettingsPage() {
                 </button>
                 <label className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-[#1E293B] border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Pulihkan dari Backup JSON</span>
+                  <span>Pulihkan dari Backup (.json / .json.gz)</span>
                   <input
                     type="file"
-                    accept="application/json,.json"
+                    accept="application/json,.json,.gz,application/gzip"
                     disabled={submitting}
                     onChange={(e) => void handleRestoreBackupFile(e)}
                     className="hidden"

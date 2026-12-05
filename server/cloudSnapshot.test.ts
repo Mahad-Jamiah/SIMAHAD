@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CloudSnapshotService, decodeSnapshot, encodeSnapshot, nextQuotaResetMs } from './cloudSnapshot.ts';
-import { assignSeqs, flattenPayload, unflattenEntries } from './snapshotEntries.ts';
+import { assignSeqs, BLOB_PART_CHARS, flattenPayload, partitionOf, unflattenEntries } from './snapshotEntries.ts';
 
 /** Tiruan kecil Firestore REST: GET/PATCH/DELETE dokumen di memori, mencatat byte yang ditulis. */
 function startMockFirestore() {
@@ -171,6 +171,89 @@ test('reads the previous (v2) format and migrates it', async () => {
     assert.ok(![...mock.docs.keys()].some((k) => k.startsWith('gold_')), 'old chunks removed');
     const fresh = new CloudSnapshotService({ target, env, log: quiet });
     assert.deepEqual((await fresh.loadAtBoot<typeof payload>())?.payload, payload);
+  } finally {
+    mock.close();
+  }
+});
+
+test('reads the delta-v3 format and migrates it to partitions', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const payload = samplePayload();
+    const flat = flattenPayload(payload, new Map());
+    const enc = encodeSnapshot(Object.fromEntries(flat.entries));
+    const put = (id: string, fields: Record<string, unknown>) => mock.docs.set(id, { fields });
+    enc.chunks.forEach((c, i) => put(`b_old_${i}`, { data: { stringValue: c } }));
+    for (const [id, data] of flat.blobs) {
+      for (let i = 0; i * BLOB_PART_CHARS < data.length; i++) put(`x_${id}_${i}`, { data: { stringValue: data.slice(i * BLOB_PART_CHARS, (i + 1) * BLOB_PART_CHARS) } });
+    }
+    put('pointer', {
+      format: { stringValue: 'delta-v3' },
+      baseGen: { stringValue: 'old' },
+      baseChunks: { integerValue: String(enc.chunks.length) },
+      baseSha: { stringValue: enc.sha256 },
+      deltaSeq: { integerValue: '0' },
+      savedAt: { stringValue: '2026-12-06T01:00:00.000Z' },
+    });
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const svc = new CloudSnapshotService({ target, env, debounceMs: 10, log: quiet });
+    assert.deepEqual((await svc.loadAtBoot<typeof payload>())?.payload, payload);
+    svc.attach(() => payload);
+    await new Promise((r) => setTimeout(r, 200));
+    await svc.flush();
+    assert.ok(![...mock.docs.keys()].some((k) => k.startsWith('b_old_')), 'old base removed');
+    assert.ok([...mock.docs.keys()].some((k) => k.startsWith('p_')), 'partitions written');
+    const fresh = new CloudSnapshotService({ target, env, log: quiet });
+    assert.deepEqual((await fresh.loadAtBoot<typeof payload>())?.payload, payload);
+  } finally {
+    mock.close();
+  }
+});
+
+test('partitions: attendance of past days is never rewritten (350 mahasantri x 4 presensi/hari)', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const svc = new CloudSnapshotService({ target, env, log: quiet });
+    await svc.loadAtBoot();
+    const att = (day: number, i: number) => ({
+      id: `att_${day}_${i}`,
+      sessionId: `sess_${day}_${i % 4}`,
+      activityId: `act_${i % 4}`,
+      studentId: `stu_${i % 350}`,
+      userId: `usr_${i % 350}`,
+      studentName: `Mahasantri Nomor ${i % 350}`,
+      nim: `2026${String(i % 350).padStart(5, '0')}`,
+      floorId: `flr_${i % 6}`,
+      status: 'HADIR',
+      method: 'QR_DINAMIS',
+      recordedAt: new Date(Date.UTC(2026, 9, 1 + day, 1 + (i % 4) * 3, i % 60)).toISOString(),
+      recordedBy: 'usr_mudabbir',
+    });
+    const payload = samplePayload() as ReturnType<typeof samplePayload> & { dataset: { attendances: unknown[] } };
+    payload.dataset.attendances = [];
+    for (let d = 0; d < 30; d++) for (let i = 0; i < 1400; i++) payload.dataset.attendances.unshift(att(d, i));
+    svc.attach(() => payload);
+    assert.equal(await svc.saveNow(), true);
+    const firstBytes = mock.state.bytesWritten;
+
+    // Hari ke-31: 1.400 presensi dicatat bertahap (100 penyimpanan).
+    mock.state.bytesWritten = 0;
+    // Seperti server: data diubah langsung di memori.
+    for (let batch = 0; batch < 100; batch++) {
+      for (let i = 0; i < 14; i++) payload.dataset.attendances.unshift(att(30, batch * 14 + i));
+      assert.equal(await svc.saveNow(), true);
+    }
+    const dayBytes = mock.state.bytesWritten;
+    if (process.env.SHOW_BYTES) console.log({ firstBytes, dayBytes });
+    assert.ok(dayBytes < firstBytes / 4, `a day of attendance wrote ${dayBytes} bytes vs ${firstBytes} total`);
+    const oldDay = partitionOf('R:attendances\u0001att_0_0', { v: att(0, 0) });
+    assert.equal(oldDay, 'c:attendances@2026-10-01');
+
+    const fresh = new CloudSnapshotService({ target, env, log: quiet });
+    const restored = await fresh.loadAtBoot<typeof payload>();
+    assert.equal(restored?.payload.dataset.attendances.length, 31 * 1400);
+    assert.deepEqual(restored?.payload, payload);
   } finally {
     mock.close();
   }

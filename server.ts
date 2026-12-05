@@ -54,6 +54,9 @@ import {
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
+import { NightlyBackupService } from './server/nightlyBackup.ts';
+import { NOTIFICATION_RETENTION_DAYS, pruneOldNotifications } from './server/retention.ts';
+import { DEFAULT_ATTENDANCE_WINDOW_DAYS, splitAttendanceForState } from './src/lib/attendanceStats.ts';
 import {
   matchesLoginIdentifier,
   normalizeIdentityCode,
@@ -217,6 +220,9 @@ const DEMO_DATA_ENABLED = process.env.SIMAHAD_DEMO_DATA === '1';
 // Kunci penandatangan (tidak pernah ditulis di kode): dari env, atau dari data tersimpan agar
 // sesi login dan QR presensi tetap berlaku setelah deploy ulang; dibuat acak pada pemakaian pertama.
 const isHexSecret = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+/** Jumlah hari presensi terakhir yang dikirim lengkap ke browser (riwayat lama lewat /api/attendances). */
+const ATTENDANCE_STATE_DAYS = Math.max(7, Number(process.env.ATTENDANCE_STATE_DAYS) || DEFAULT_ATTENDANCE_WINDOW_DAYS);
+
 const QR_TOKEN_SECRET =
   process.env.QR_TOKEN_SECRET ||
   (isHexSecret(initialPersisted?.serverSecrets?.qrToken) ? initialPersisted!.serverSecrets!.qrToken : crypto.randomBytes(32).toString('hex'));
@@ -344,9 +350,27 @@ function buildPersistPayload() {
   };
 }
 
+/**
+ * Berkas lokal ditulis paling lambat ±2 detik setelah perubahan pertama: banyak perubahan
+ * berdekatan (mis. ratusan pindai QR saat presensi) digabung menjadi satu penulisan, sehingga
+ * server tetap cepat walau data sudah besar. Disimpan juga segera saat server dimatikan.
+ */
+const LOCAL_PERSIST_DELAY_MS = 2000;
+let localPersistTimer: NodeJS.Timeout | null = null;
+
+function writeLocalStoreNow(): void {
+  if (localPersistTimer) {
+    clearTimeout(localPersistTimer);
+    localPersistTimer = null;
+  }
+  savePersistedStore(buildPersistPayload());
+}
+
 function persistAllState(): void {
   enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
-  savePersistedStore(buildPersistPayload());
+  if (!localPersistTimer) {
+    localPersistTimer = setTimeout(writeLocalStoreNow, LOCAL_PERSIST_DELAY_MS);
+  }
   cloudStore.schedule();
 }
 
@@ -357,11 +381,60 @@ if (cloudStore.enabled && !bootFromCloud) {
   cloudStore.schedule();
 }
 
+/** Cadangan lengkap (format sama dengan "Unduh Backup JSON Lengkap"). */
+function buildFullBackup(exportedBy: string, exportedAt = new Date().toISOString()) {
+  return {
+    format: 'SIMAHAD_BACKUP_V2',
+    exportedAt,
+    exportedBy,
+    summary: {
+      users: dataset.users.length,
+      students: dataset.students.length,
+      attendances: dataset.attendances.length,
+      evaluations: dataset.evaluationRecords.length,
+      journals: dataset.coachingJournals.length,
+    },
+    dataset,
+    // Hash kata sandi (scrypt), agar akun berkata sandi tetap bisa masuk setelah dipulihkan.
+    credentials: {
+      userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
+      pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
+    },
+  };
+}
+
+// Cadangan otomatis setiap malam ke folder cadangan kampus dan/atau Google Drive.
+const nightlyBackup = new NightlyBackupService({
+  statusFile: path.resolve(process.cwd(), 'data', 'nightly-backup-status.json'),
+  buildBackup: () => buildFullBackup('Cadangan otomatis server'),
+  // Jangan pernah mencadangkan data kosong saat data cloud belum terbaca.
+  isDataReady: () => !cloudStore.blocksWrites,
+});
+nightlyBackup.start();
+
 /** Hapus akun & data demo beserta kata sandinya; data nyata tetap utuh. */
 function removeDemoData() {
   const result = purgeSyntheticDemoData(dataset, createSyntheticDemoDataset(QR_TOKEN_SECRET), createEmptyDataset());
   for (const id of result.removedUserIds) userPasswordRecords.delete(id);
   return result;
+}
+
+/** Pangkas notifikasi lebih dari 90 hari (data pembinaan tidak pernah dihapus otomatis). */
+function applyRetention(): number {
+  const { kept, removed } = pruneOldNotifications(dataset.notifications, Date.now());
+  if (removed) dataset.notifications = kept;
+  return removed;
+}
+{
+  const removed = applyRetention();
+  if (removed) {
+    console.log(`[SIMA’HAD Store] ${removed} notifikasi lebih dari ${NOTIFICATION_RETENTION_DAYS} hari dipangkas.`);
+    if (!cloudStore.blocksWrites) persistAllState();
+  }
+  setInterval(() => {
+    if (cloudStore.blocksWrites) return;
+    if (applyRetention()) persistAllState();
+  }, 6 * 3600 * 1000).unref();
 }
 
 if (!DEMO_DATA_ENABLED) {
@@ -409,6 +482,7 @@ scheduleCloudBootRetry();
 // Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
+    if (localPersistTimer) writeLocalStoreNow();
     const done = () => process.exit(0);
     const guard = setTimeout(done, 8000);
     void cloudStore.flush().finally(() => {
@@ -490,6 +564,14 @@ function buildScopedState(user: UserAccount): SimahadDataset {
   const visibleAttendances = isGlobalViewer
     ? dataset.attendances
     : dataset.attendances.filter((a) => visibleStudentIds.has(a.studentId));
+
+  // Hanya presensi periode aktif yang dikirim ke browser; seluruh riwayat diringkas di attendanceStats.
+  const attendanceSplit = splitAttendanceForState(
+    visibleAttendances,
+    Date.now(),
+    ATTENDANCE_STATE_DAYS,
+    new Set(dataset.attendanceSessions.filter((s) => s.status === 'OPEN').map((s) => s.id))
+  );
 
   const visiblePermissions = isGlobalViewer
     ? dataset.permissionRequests
@@ -651,7 +733,8 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     activityCategories: dataset.activityCategories,
     activities: dataset.activities,
     attendanceSessions: studentOpenSessionMeta,
-    attendances: visibleAttendances,
+    attendances: attendanceSplit.recent,
+    attendanceStats: attendanceSplit.stats,
     attendanceCorrections:
       user.role === 'MAHASANTRI'
         ? dataset.attendanceCorrections.filter((c) => visibleStudentIds.has(c.studentId))
@@ -2093,6 +2176,33 @@ export function createApiApp(): express.Express {
   // =========================================================================
   app.get('/api/state', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json(buildScopedState(req.currentUser!));
+  });
+
+  // Riwayat presensi per rentang tanggal (termasuk periode lama yang tidak ikut di /api/state).
+  app.get('/api/attendances', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.currentUser!;
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    const from = String(req.query.from ?? '');
+    const to = String(req.query.to ?? '');
+    if (!day.test(from) || !day.test(to) || from > to) {
+      res.status(400).json({ error: 'Rentang tanggal tidak valid (format YYYY-MM-DD).' });
+      return;
+    }
+    // Tanggal dibaca dalam WITA (UTC+8).
+    const fromIso = new Date(`${from}T00:00:00+08:00`).toISOString();
+    const toIso = new Date(Date.parse(`${to}T00:00:00+08:00`) + 24 * 3600 * 1000).toISOString();
+    const isGlobalViewer = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN';
+    const visibleStudentIds = isGlobalViewer
+      ? null
+      : new Set(dataset.students.filter((stu) => canUserAccessStudent(user, stu)).map((s) => s.id));
+    const records = dataset.attendances.filter(
+      (a) => a.recordedAt >= fromIso && a.recordedAt < toIso && (!visibleStudentIds || visibleStudentIds.has(a.studentId))
+    );
+    if (records.length > 200_000) {
+      res.status(400).json({ error: 'Rentang terlalu besar. Pilih rentang tanggal yang lebih pendek.' });
+      return;
+    }
+    res.json({ from, to, attendances: records });
   });
 
   // =========================================================================
@@ -4888,28 +4998,26 @@ export function createApiApp(): express.Express {
         `Super Admin mengunduh cadangan JSON penuh (${dataset.users.length} akun, ${dataset.students.length} mahasantri, ${dataset.attendances.length} presensi).`
       );
     }
-    res.json({
-      format: 'SIMAHAD_BACKUP_V2',
-      exportedAt,
-      exportedBy: req.currentUser!.fullName,
-      summary: {
-        users: dataset.users.length,
-        students: dataset.students.length,
-        attendances: dataset.attendances.length,
-        evaluations: dataset.evaluationRecords.length,
-        journals: dataset.coachingJournals.length,
-      },
-      dataset,
-      // Hash kata sandi (scrypt), agar akun berkata sandi tetap bisa masuk setelah dipulihkan.
-      credentials: {
-        userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
-        pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
-      },
-    });
+    res.json(buildFullBackup(req.currentUser!.fullName, exportedAt));
   });
 
   app.get('/api/admin/storage-status', requireAuth, requireRoles('SUPER_ADMIN'), (_req: AuthenticatedRequest, res) => {
-    res.json({ storage: cloudStore.status });
+    res.json({ storage: cloudStore.status, nightlyBackup: nightlyBackup.status });
+  });
+
+  app.post('/api/admin/nightly-backup/run', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
+    if (!nightlyBackup.status.configured) {
+      res.status(409).json({ error: 'Cadangan otomatis belum diatur di server ini.', nightlyBackup: nightlyBackup.status });
+      return;
+    }
+    const status = await nightlyBackup.runNow();
+    appendAudit(req.currentUser!, 'NIGHTLY_BACKUP_RUN', 'SYSTEM', 'Super Admin menjalankan cadangan otomatis secara manual.');
+    const failed = status.lastResults.filter((r) => !r.ok);
+    if (failed.length) {
+      res.status(502).json({ error: failed.map((r) => r.message).join(' '), nightlyBackup: status });
+      return;
+    }
+    res.json({ ok: true, nightlyBackup: status });
   });
 
   app.post('/api/admin/storage-status/retry', requireAuth, requireRoles('SUPER_ADMIN'), async (_req: AuthenticatedRequest, res) => {
@@ -4937,7 +5045,7 @@ export function createApiApp(): express.Express {
       return;
     }
     appendAudit(req.currentUser!, 'CLOUD_STORE_SAVE', 'SYSTEM', 'Super Admin menyimpan salinan lengkap data ke Cloud Firestore secara manual.');
-    savePersistedStore(buildPersistPayload());
+    writeLocalStoreNow();
     const ok = await cloudStore.saveNow();
     if (!ok) {
       const paused = cloudStore.status.quotaPausedUntil;

@@ -818,4 +818,30 @@ export interface SimahadDataset {
   dataProtection?: DataProtectionState;
   /** Pemberitahuan sistem untuk semua pengguna (mis. data sedang dipulihkan). Hanya di respons state. */
   systemNotice?: string | null;
+  /**
+   * Rekap seluruh presensi (semua periode) yang terlihat oleh pengguna. Daftar `attendances`
+   * di respons state hanya memuat periode aktif agar aplikasi tetap ringan; riwayat lama
+   * diambil lewat /api/attendances. Hanya di respons state.
+   */
+  attendanceStats?: AttendanceStats;
+}
+
+export interface AttendanceStatusCounts {
+  total: number;
+  HADIR: number;
+  TERLAMBAT: number;
+  IZIN: number;
+  SAKIT: number;
+  ALPA: number;
+}
+
+export interface AttendanceStats {
+  /** Jumlah hari presensi terakhir yang dikirim lengkap di `attendances`. */
+  windowDays: number;
+  windowStart: string;
+  /** Rekaman yang lebih lama dari periode aktif (tidak dikirim, tetap tersimpan). */
+  olderCount: number;
+  all: AttendanceStatusCounts;
+  byFloor: Record<string, AttendanceStatusCounts>;
+  byStudent: Record<string, AttendanceStatusCounts>;
 }

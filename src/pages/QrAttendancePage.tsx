@@ -321,7 +321,7 @@ export default function QrAttendancePage() {
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
         {([
           { id: 'LIVE', label: isMahasantri ? 'Pindai QR Presensi' : 'Sesi QR Aktif' },
-          { id: 'RIWAYAT', label: `Rekap Kehadiran (${dataset.attendances.length})` },
+          { id: 'RIWAYAT', label: `Rekap Kehadiran (${dataset.attendanceStats?.all.total ?? dataset.attendances.length})` },
           { id: 'KOREKSI', label: `Koreksi Presensi (${dataset.attendanceCorrections.length})` },
         ] as const).map((t) => (
           <button
