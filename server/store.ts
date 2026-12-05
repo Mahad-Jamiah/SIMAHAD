@@ -176,17 +176,23 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
   return dataset;
 }
 
+/** Validasi & migrasi payload dari sumber mana pun (berkas lokal atau salinan cloud). */
+export function normalizePersistedPayload(parsed: unknown): PersistedStorePayload | null {
+  const p = parsed as PersistedStorePayload | null;
+  if (!p || !p.dataset || !Array.isArray(p.dataset.users)) return null;
+  p.dataset = migrateAssetPaths(p.dataset);
+  p.userPasswordRecords = p.userPasswordRecords ?? {};
+  p.pendingRegistrationPasswords = p.pendingRegistrationPasswords ?? {};
+  p.adminPasscodeRecord = p.adminPasscodeRecord ?? null;
+  return p;
+}
+
 function tryReadStoreFile(filePath: string): PersistedStorePayload | null {
   try {
     if (!fs.existsSync(filePath)) return null;
     const raw = fs.readFileSync(filePath, 'utf-8');
     if (!raw.trim()) return null;
-    const parsed = JSON.parse(raw) as PersistedStorePayload;
-    if (!parsed || !parsed.dataset || !Array.isArray(parsed.dataset.users)) {
-      return null;
-    }
-    parsed.dataset = migrateAssetPaths(parsed.dataset);
-    return parsed;
+    return normalizePersistedPayload(JSON.parse(raw));
   } catch {
     return null;
   }
