@@ -21,6 +21,7 @@ import TahfidzPage from './pages/TahfidzPage';
 import HalaqahPage from './pages/HalaqahPage';
 import LanguageProgramPage from './pages/LanguageProgramPage';
 import MutabaahPage from './pages/MutabaahPage';
+import PembinaanKeagamaanPage, { ReligiousProgramIndex } from './pages/PembinaanKeagamaanPage';
 import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
 import AccountVerificationPage from './pages/AccountVerificationPage';
@@ -105,10 +106,18 @@ function SimahadRouter() {
             }
           />
           <Route path="evaluasi" element={<EvaluationsPage />} />
-          <Route path="tahfidz" element={<TahfidzPage />} />
-          <Route path="halaqah" element={<HalaqahPage />} />
-          <Route path="program-bahasa" element={<LanguageProgramPage />} />
-          <Route path="mutabaah" element={<MutabaahPage />} />
+          <Route path="pembinaan-keagamaan" element={<PembinaanKeagamaanPage />}>
+            <Route index element={<ReligiousProgramIndex />} />
+            <Route path="tahfidz" element={<TahfidzPage />} />
+            <Route path="halaqah" element={<HalaqahPage />} />
+            <Route path="program-bahasa" element={<LanguageProgramPage />} />
+            <Route path="mutabaah" element={<MutabaahPage />} />
+          </Route>
+          {/* Alamat lama (sebelum digabung ke satu menu) tetap diarahkan ke tab yang sesuai */}
+          <Route path="tahfidz" element={<Navigate to="/app/pembinaan-keagamaan/tahfidz" replace />} />
+          <Route path="halaqah" element={<Navigate to="/app/pembinaan-keagamaan/halaqah" replace />} />
+          <Route path="program-bahasa" element={<Navigate to="/app/pembinaan-keagamaan/program-bahasa" replace />} />
+          <Route path="mutabaah" element={<Navigate to="/app/pembinaan-keagamaan/mutabaah" replace />} />
           <Route
             path="persuratan"
             element={

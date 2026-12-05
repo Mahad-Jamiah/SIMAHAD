@@ -258,7 +258,7 @@ export default function DashboardPage() {
               <p className="text-xs text-[#64748B]">Catat salat wajib, tilawah, dan amalan sunnah Anda hari ini.</p>
             </div>
             <Link
-              to="/app/mutabaah"
+              to="/app/pembinaan-keagamaan/mutabaah"
               className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap text-center"
             >
               Isi Mutaba’ah

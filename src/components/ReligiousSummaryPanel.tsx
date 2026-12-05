@@ -29,7 +29,7 @@ export function ReligiousSummaryPanel({
         s.halaqah.meetings > 0
           ? `Hadir ${s.halaqah.attendanceRate}% · rata-rata nilai ${s.halaqah.averageScore ?? '—'}`
           : 'Belum ada pertemuan',
-      to: '/app/halaqah',
+      to: '/app/pembinaan-keagamaan/halaqah',
     },
     {
       label: 'Mutaba’ah 7 hari',
@@ -37,12 +37,12 @@ export function ReligiousSummaryPanel({
         s.mutabaah7d.daysFilled > 0
           ? `${s.mutabaah7d.daysFilled}/7 hari · skor ${s.mutabaah7d.averageScore}% · berjamaah ${s.mutabaah7d.jamaahRate ?? '—'}%`
           : 'Belum diisi',
-      to: '/app/mutabaah',
+      to: '/app/pembinaan-keagamaan/mutabaah',
     },
     {
       label: 'Mufradat pekan ini',
       value: `${s.mufradatThisWeek}/${s.mufradatWeeklyTarget} kosakata${s.languageViolations30d > 0 ? ` · ${s.languageViolations30d} pelanggaran zona (30 hari)` : ''}`,
-      to: '/app/program-bahasa',
+      to: '/app/pembinaan-keagamaan/program-bahasa',
     },
   ];
 
@@ -74,7 +74,7 @@ export function ReligiousSummaryPanel({
         <BookOpenCheck className="w-4 h-4 text-[#005F99]" />
         <h2 className="text-sm font-bold text-[#1E293B]">Capaian Pembinaan Keagamaan</h2>
       </div>
-      <Link to="/app/tahfidz" className="block space-y-1.5 group">
+      <Link to="/app/pembinaan-keagamaan/tahfidz" className="block space-y-1.5 group">
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
           <span className="text-[#64748B] group-hover:text-[#005F99]">Hafalan Al-Qur’an</span>
           <span className="font-semibold text-[#1E293B] tabular-nums">
