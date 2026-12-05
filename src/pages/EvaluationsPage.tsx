@@ -5,6 +5,7 @@ import { Archive, Download, FileText, Lock, Printer, Save, Search } from 'lucide
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { canEditEvaluationRecord, formatDateWita } from '../lib/domainLogic';
+import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
 import {
   extractDistinctEvaluationPeriods,
   filterEvaluationRecords,
@@ -398,6 +399,7 @@ export default function EvaluationsPage() {
         onClose={() => setEditModalEval(null)}
       >
         <form onSubmit={handleSaveScores} className="space-y-4 text-xs">
+          {editModalEval && <ReligiousSummaryPanel dataset={dataset} studentId={editModalEval.studentId} variant="compact" />}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {dataset.evaluationIndicators.map((ind) => (
               <div key={ind.id}>

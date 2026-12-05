@@ -502,7 +502,7 @@ export interface NotificationItem {
   userId: string; // or 'ALL'
   title: string;
   message: string;
-  type: 'JADWAL' | 'PRESENSI' | 'IZIN' | 'EVALUASI' | 'PENGUMUMAN' | 'TINDAK_LANJUT';
+  type: 'JADWAL' | 'PRESENSI' | 'IZIN' | 'EVALUASI' | 'PENGUMUMAN' | 'TINDAK_LANJUT' | 'PEMBINAAN';
   read: boolean;
   createdAt: string;
 }
@@ -555,6 +555,152 @@ export interface AuditLog {
   createdAt: string;
 }
 
+// ===========================================================================
+// PEMBINAAN KEAGAMAAN: TAHFIDZ, HALAQAH TAHSIN/KITAB, PROGRAM BAHASA, MUTABA'AH
+// ===========================================================================
+
+export type TahfidzDepositType = 'ZIYADAH' | 'MURAJAAH';
+
+/** Satu setoran hafalan Al-Qur'an yang disimak oleh musyrif/mudabbir. */
+export interface TahfidzRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  floorId: string;
+  date: string; // YYYY-MM-DD (WITA)
+  depositType: TahfidzDepositType;
+  surahNumber: number; // 1..114
+  ayahFrom: number;
+  ayahTo: number;
+  fluencyScore: number; // Kelancaran 0..100
+  tajwidScore: number; // Tajwid & makharijul huruf 0..100
+  finalScore: number;
+  grade: string; // Mumtaz, Jayyid Jiddan, Jayyid, Maqbul, Rasib
+  passed: boolean; // Hanya setoran ZIYADAH yang lulus dihitung sebagai hafalan baru
+  note: string;
+  examinerId: string;
+  examinerName: string;
+  createdAt: string;
+}
+
+export type HalaqahProgramType = 'TAHSIN' | 'KAJIAN_KITAB';
+export type HalaqahAttendance = 'HADIR' | 'IZIN' | 'SAKIT' | 'ALPA';
+
+export interface HalaqahMember {
+  studentId: string;
+  studentName: string;
+  nim: string;
+}
+
+/** Kelompok halaqah tahsin Al-Qur'an atau kajian kitab dengan satu pengampu. */
+export interface HalaqahGroup {
+  id: string;
+  name: string;
+  programType: HalaqahProgramType;
+  subject: string; // Nama kitab / jilid tahsin
+  teacherId: string;
+  teacherName: string;
+  dormitoryId: string;
+  schedule: string;
+  members: HalaqahMember[];
+  active: boolean;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HalaqahMeetingEntry {
+  studentId: string;
+  studentName: string;
+  attendance: HalaqahAttendance;
+  score: number | null; // null = tidak dinilai (misal tidak hadir)
+  note: string;
+}
+
+/** Catatan satu pertemuan halaqah: materi, kehadiran, dan nilai per anggota. */
+export interface HalaqahMeeting {
+  id: string;
+  groupId: string;
+  date: string;
+  meetingNumber: number;
+  material: string;
+  entries: HalaqahMeetingEntry[];
+  generalNote: string;
+  recordedById: string;
+  recordedByName: string;
+  createdAt: string;
+}
+
+export type LanguageCode = 'ARAB' | 'INGGRIS';
+export type LanguageLevel = 'MUBTADI' | 'MUTAWASSITH' | 'MUTAQADDIM';
+export type LanguageRecordType = 'SETORAN_MUFRADAT' | 'PELANGGARAN_ZONA';
+
+/** Setoran mufradat/vocabulary atau catatan pelanggaran zona wajib berbahasa. */
+export interface LanguageRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  floorId: string;
+  language: LanguageCode;
+  recordType: LanguageRecordType;
+  date: string;
+  wordCount: number; // Jumlah kosakata disetor (0 untuk pelanggaran)
+  vocabulary: string; // Daftar kosakata / uraian pelanggaran
+  score: number | null;
+  note: string;
+  recordedById: string;
+  recordedByName: string;
+  createdAt: string;
+}
+
+export interface LanguageLevelAssignment {
+  id: string;
+  studentId: string;
+  language: LanguageCode;
+  level: LanguageLevel;
+  note: string;
+  assessedById: string;
+  assessedByName: string;
+  assessedAt: string;
+}
+
+export type MutabaahPrayerStatus = 'JAMAAH' | 'MUNFARID' | 'TIDAK' | 'UDZUR';
+export type MutabaahPrayerKey = 'subuh' | 'dzuhur' | 'ashar' | 'maghrib' | 'isya';
+
+/** Lembar mutaba'ah yaumiyah: satu entri per mahasantri per hari, diisi mandiri. */
+export interface MutabaahEntry {
+  id: string;
+  studentId: string;
+  studentName: string;
+  floorId: string;
+  date: string;
+  prayers: Record<MutabaahPrayerKey, MutabaahPrayerStatus>;
+  tilawahPages: number;
+  qiyamulLail: boolean;
+  dhuha: boolean;
+  puasaSunnah: boolean;
+  dzikirPagi: boolean;
+  dzikirPetang: boolean;
+  note: string;
+  scorePercent: number;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReligiousProgramSettings {
+  tahfidzTargetJuz: number; // Target hafalan per periode pembinaan
+  tilawahTargetPages: number; // Target tilawah harian (halaman)
+  mufradatWeeklyTarget: number; // Target kosakata per pekan
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface DataProtectionState {
   locked: boolean;
   lockedAt: string;
@@ -591,6 +737,13 @@ export interface SimahadDataset {
   registrationRequests: AccountRegistrationRequest[];
   passwordResetRequests: PasswordResetRequest[];
   auditLogs: AuditLog[];
+  tahfidzRecords: TahfidzRecord[];
+  halaqahGroups: HalaqahGroup[];
+  halaqahMeetings: HalaqahMeeting[];
+  languageRecords: LanguageRecord[];
+  languageLevels: LanguageLevelAssignment[];
+  mutabaahEntries: MutabaahEntry[];
+  religiousSettings: ReligiousProgramSettings;
   demoSeeded: boolean;
   dataProtection?: DataProtectionState;
 }

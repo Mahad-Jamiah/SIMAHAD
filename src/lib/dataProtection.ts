@@ -1,4 +1,5 @@
 import type { DataProtectionState, SimahadDataset, UserAccount } from '../types/simahad.ts';
+import { ensureReligiousCollections } from './religiousCoaching.ts';
 
 export const PRIMARY_SUPER_ADMIN_ID = 'usr_super_admin';
 
@@ -92,6 +93,7 @@ export function enforceCoreProtectionInvariants(
   if (!dataset.dataProtection) {
     dataset.dataProtection = buildDefaultDataProtection(nowIso);
   }
+  ensureReligiousCollections(dataset, nowIso);
 
   const normalizedEmail = primarySuperAdminEmail.trim().toLowerCase();
   const primary = dataset.users.find((u) => u.id === PRIMARY_SUPER_ADMIN_ID);

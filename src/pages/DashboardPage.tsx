@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
+import { todayWitaDate } from '../lib/religiousCoaching';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -247,6 +249,24 @@ export default function DashboardPage() {
             </Link>
           </div>
         )}
+
+        {me && !dataset.mutabaahEntries.some((e) => e.studentId === me.id && e.date === todayWitaDate()) && (
+          <div className="bg-white border border-[#D97706]/40 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#D97706]">Pengingat Harian</p>
+              <p className="text-sm font-semibold text-[#1E293B]">Mutaba’ah yaumiyah hari ini belum diisi</p>
+              <p className="text-xs text-[#64748B]">Catat salat wajib, tilawah, dan amalan sunnah Anda hari ini.</p>
+            </div>
+            <Link
+              to="/app/pembinaan-keagamaan/mutabaah"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap text-center"
+            >
+              Isi Mutaba’ah
+            </Link>
+          </div>
+        )}
+
+        {me && <ReligiousSummaryPanel dataset={dataset} studentId={me.id} />}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Today's Schedule */}

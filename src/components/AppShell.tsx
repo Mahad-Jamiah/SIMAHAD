@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
+  BookOpenCheck,
   BarChart3,
   Bell,
   BookOpen,
@@ -97,6 +98,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'],
       },
       {
+        to: '/app/pembinaan-keagamaan',
+        label: 'Pembinaan Keagamaan',
+        icon: BookOpenCheck,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+      {
         to: '/app/evaluasi',
         label: 'Evaluasi & LHPM',
         icon: ClipboardCheck,
@@ -172,6 +179,10 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/presensi': 'Presensi QR Code Dinamis',
   '/app/jurnal': 'Jurnal Pembinaan & Pengasuhan',
   '/app/evaluasi': 'Evaluasi Pembinaan & LHPM',
+  '/app/pembinaan-keagamaan/tahfidz': 'Pembinaan Keagamaan · Tahfidz Al-Qur’an',
+  '/app/pembinaan-keagamaan/halaqah': 'Pembinaan Keagamaan · Halaqah Tahsin & Kitab',
+  '/app/pembinaan-keagamaan/program-bahasa': 'Pembinaan Keagamaan · Program Bahasa',
+  '/app/pembinaan-keagamaan/mutabaah': 'Pembinaan Keagamaan · Mutaba’ah Yaumiyah',
   '/app/perizinan': 'Perizinan Mahasantri',
   '/app/kedisiplinan': 'Kedisiplinan & Prestasi',
   '/app/persuratan': 'Administrasi & Persuratan',
