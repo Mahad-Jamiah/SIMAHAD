@@ -5,6 +5,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
 import { CloudSnapshotService } from './server/cloudSnapshot.ts';
+import { purgeSyntheticDemoData } from './server/demoPurge.ts';
 import {
   hydrateInstitutionFromFirestore,
   loadPersistedStore,
@@ -60,7 +61,6 @@ import {
 } from './src/lib/staffRoles.ts';
 import {
   buildDefaultDataProtection,
-  buildSafeResetDataset,
   enforceCoreProtectionInvariants,
   isDataProtectionLocked,
   isProtectedPrimarySuperAdmin,
@@ -207,6 +207,9 @@ console.log(
   `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : 'lokal saja'}.`
 );
 
+// Akun & data demonstrasi hanya dipakai bila diaktifkan sengaja (SIMAHAD_DEMO_DATA=1) untuk pengujian.
+const DEMO_DATA_ENABLED = process.env.SIMAHAD_DEMO_DATA === '1';
+
 // Kunci penandatangan (tidak pernah ditulis di kode): dari env, atau dari data tersimpan agar
 // sesi login dan QR presensi tetap berlaku setelah deploy ulang; dibuat acak pada pemakaian pertama.
 const isHexSecret = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
@@ -323,7 +326,7 @@ function rateLimit(keyPrefix: string, maxReq: number, windowMs: number) {
 
 // Server dataset hydrated from persistent store (or deterministic demo seed on first run)
 let dataset: SimahadDataset = enforceCoreProtectionInvariants(
-  initialPersisted?.dataset ?? createSyntheticDemoDataset(QR_TOKEN_SECRET),
+  initialPersisted?.dataset ?? (DEMO_DATA_ENABLED ? createSyntheticDemoDataset(QR_TOKEN_SECRET) : createEmptyDataset()),
   BOOTSTRAP_SUPER_ADMIN_EMAIL
 );
 
@@ -348,6 +351,23 @@ cloudStore.attach(() => ({ version: 2, ...buildPersistPayload() }));
 if (cloudStore.enabled && !bootFromCloud) {
   // Pemakaian pertama, atau berkas lokal lebih baru dari salinan cloud.
   cloudStore.schedule();
+}
+
+/** Hapus akun & data demo beserta kata sandinya; data nyata tetap utuh. */
+function removeDemoData() {
+  const result = purgeSyntheticDemoData(dataset, createSyntheticDemoDataset(QR_TOKEN_SECRET), createEmptyDataset());
+  for (const id of result.removedUserIds) userPasswordRecords.delete(id);
+  return result;
+}
+
+if (!DEMO_DATA_ENABLED) {
+  const purged = removeDemoData();
+  if (purged.removedUsers || purged.removedStudents || purged.removedRecords) {
+    console.log(
+      `[SIMA’HAD Store] Data demo dihapus: ${purged.removedUsers} akun, ${purged.removedStudents} mahasantri, ${purged.removedRecords} data terkait.`
+    );
+    persistAllState();
+  }
 }
 
 // Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
@@ -4920,6 +4940,10 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/admin/seed-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!DEMO_DATA_ENABLED) {
+      res.status(403).json({ error: 'Data demonstrasi dinonaktifkan di server ini.' });
+      return;
+    }
     if (isDataProtectionLocked(dataset)) {
       res.status(403).json({
         error:
@@ -4960,24 +4984,15 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/admin/reset-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
-    if (isDataProtectionLocked(dataset)) {
-      res.status(403).json({
-        error:
-          'Kunci Proteksi Data Produksi aktif. Akun Super Admin, akun pengurus terdaftar, data pembinaan, serta logo dan gambar website terkunci aman dan tidak dapat direset.',
-      });
-      return;
-    }
-    dataset = enforceCoreProtectionInvariants(
-      buildSafeResetDataset(dataset, createEmptyDataset()),
-      BOOTSTRAP_SUPER_ADMIN_EMAIL
-    );
+    // Hanya data demo yang dihapus (dikenali dari data contoh bawaan), jadi aman walau Kunci Proteksi aktif.
+    const result = removeDemoData();
     appendAudit(
       req.currentUser!,
       'RESET_DEMO_DATA',
       'SYSTEM',
-      'Data demonstrasi sintetis dibersihkan secara aman; akun pengurus terdaftar, identitas lembaga, logo, dan gambar website tetap dipertahankan.'
+      `Akun & data demo dihapus: ${result.removedUsers} akun, ${result.removedStudents} mahasantri, ${result.removedRecords} data terkait. Data nyata tetap utuh.`
     );
-    res.json({ ok: true, demoSeeded: false });
+    res.json({ ok: true, demoSeeded: false, ...result, removedUserIds: undefined });
   });
 
   // Audit log entry for sensitive report exports
