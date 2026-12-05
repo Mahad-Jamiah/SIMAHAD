@@ -87,6 +87,10 @@ export interface UserAccount {
   positionUnit?: string;
   bioNote?: string;
   photoDataUrl?: string | null;
+  /** Gambar tanda tangan asli (PNG/JPG) untuk surat elektronik. Hanya dikirim ke pemiliknya sendiri. */
+  signatureDataUrl?: string | null;
+  /** Penanda ringan (tanpa gambar) bahwa pengguna sudah mengunggah tanda tangan. */
+  hasSignature?: boolean;
   role: SystemRole;
   roleLabel: string; // e.g., "Mudir", "Sekretaris", "Pengasuh", "Musyrif", "Musyrifah", "Mudabbir"
   status: AccountStatus;
@@ -352,8 +356,60 @@ export interface PermissionRequest {
   attachmentDataUrl?: string | null;
   attachmentName?: string | null;
   history: ApprovalStepLog[];
+  /** Pengasuh/Musyrif(ah) yang dipilih mahasantri untuk mempertimbangkan izin > 24 jam. */
+  reviewerId?: string;
+  reviewerName?: string;
+  /** Rekomendasi pengasuh/musyrif kepada Mudir/Sekretaris. */
+  recommendation?: { byId: string; byName: string; note: string; at: string };
+  /** Surat izin elektronik yang terbit setelah disetujui. */
+  permitLetter?: PermitLetter;
   createdAt: string;
   updatedAt: string;
+}
+
+export type SignatureMode = 'QR' | 'TTD';
+
+export interface LetterSigner {
+  userId: string;
+  name: string;
+  title: string;
+  nip: string;
+  /** Salinan gambar tanda tangan saat surat diterbitkan (hanya bila mode TTD). */
+  signatureDataUrl?: string | null;
+}
+
+export interface PermitLetter {
+  number: string;
+  sequence: number;
+  issuedAt: string;
+  signer: LetterSigner;
+  signatureMode: SignatureMode;
+  verificationCode: string;
+}
+
+/** Pengaturan penomoran otomatis Surat Izin Ma'had. */
+export interface PermitNumberingSettings {
+  /** Format nomor, wajib memuat {NOMOR}. Penanda lain: {BULAN}, {BULAN_ROMAWI}, {TAHUN}. */
+  format: string;
+  /** Nomor urut yang akan dipakai surat izin berikutnya. */
+  nextNumber: number;
+  /** Jumlah digit nomor urut (contoh 3 → 001). */
+  padding: number;
+  /** Kembali ke nomor 1 setiap pergantian tahun. */
+  resetYearly: boolean;
+  /** Tahun berjalan dari nomor urut terakhir. */
+  currentYear: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface LetterRecipient {
+  /** Jabatan atau nama penerima, contoh: Wakil Rektor Bidang Kemahasiswaan. */
+  to: string;
+  /** Instansi/unit penerima. */
+  institution: string;
+  /** Tempat, ditulis setelah "di". */
+  place: string;
 }
 
 export interface DisciplineRule {
@@ -473,6 +529,19 @@ export interface LetterRecord {
   approvedBy?: string;
   issuedAt?: string;
   createdAt: string;
+  /** Tujuan surat (Kepada Yth.). */
+  recipient?: LetterRecipient;
+  /** Mahasantri yang menjadi pokok surat (Surat Peringatan, KIP, keterangan, dll.). */
+  studentId?: string;
+  studentName?: string;
+  studentNim?: string;
+  /** Isi surat. */
+  body?: string;
+  /** Keterangan lampiran, contoh "1 (satu) berkas". */
+  attachmentNote?: string;
+  signer?: LetterSigner;
+  signatureMode?: SignatureMode;
+  verificationCode?: string;
 }
 
 export interface Announcement {
@@ -502,7 +571,7 @@ export interface NotificationItem {
   userId: string; // or 'ALL'
   title: string;
   message: string;
-  type: 'JADWAL' | 'PRESENSI' | 'IZIN' | 'EVALUASI' | 'PENGUMUMAN' | 'TINDAK_LANJUT' | 'PEMBINAAN';
+  type: 'JADWAL' | 'PRESENSI' | 'IZIN' | 'EVALUASI' | 'PENGUMUMAN' | 'TINDAK_LANJUT' | 'PEMBINAAN' | 'SURAT';
   read: boolean;
   createdAt: string;
 }
@@ -732,6 +801,7 @@ export interface SimahadDataset {
   evaluationIndicators: EvaluationIndicator[];
   evaluationRecords: EvaluationRecord[];
   letters: LetterRecord[];
+  permitNumbering: PermitNumberingSettings;
   announcements: Announcement[];
   notifications: NotificationItem[];
   registrationRequests: AccountRegistrationRequest[];

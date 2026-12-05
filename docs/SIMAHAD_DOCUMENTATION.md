@@ -46,7 +46,10 @@ Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
 - `POST /api/students`, `PUT /api/students/:id`, `POST /api/students/import` — Manajemen dan impor massal Mahasantri dengan validasi duplikasi NIM.
 - `POST /api/dormitories/transfer` — Mutasi kamar dengan validasi kapasitas & kesesuaian kategori Putra/Putri serta pencatatan riwayat.
 - `POST /api/qr/sessions`, `POST /api/qr/rotate`, `POST /api/qr/validate`, `POST /api/qr/close`, `POST /api/qr/correction` — Siklus penuh presensi QR dinamis 20 menit.
-- `POST /api/permissions`, `POST /api/permissions/:id/action` — Pengajuan & persetujuan berjenjang perizinan (terintegrasi dengan presensi).
+- `POST /api/permissions`, `POST /api/permissions/:id/action` — Perizinan (terintegrasi dengan presensi). Izin > 24 jam/menginap/pulang wajib memilih Pengasuh/Musyrif(ah) sejenis kelamin (`reviewerId`); pengasuh tujuan dapat `DISETUJUI`, `DITOLAK` (alasan wajib), atau `REKOMENDASI` ke Mudir/Sekretaris; salah satu Pimpinan memutuskan. Persetujuan menerbitkan Surat Izin bernomor Ma’had dengan `signatureMode` `QR` atau `TTD`. Izin ≤ 24 jam diputuskan Pengasuh/Musyrif(ah) asrama tanpa surat. Mudabbir/Mudabbirah hanya menerima pemberitahuan dan mengonfirmasi kepulangan (`SELESAI`).
+- `PUT /api/permit-numbering` — Format nomor Surat Izin (`{NOMOR}` wajib, `{BULAN_ROMAWI}`, `{BULAN}`, `{TAHUN}`), nomor urut berikutnya, jumlah digit, dan reset tahunan (Super Admin, Admin, Pimpinan).
+- `PUT /api/profile/signature` — Unggah/hapus gambar tanda tangan PNG/JPG (Pimpinan & Pengasuh/Musyrif(ah)); gambar hanya dikirim ke pemiliknya.
+- `GET /api/public/verify-letter/:code` — Verifikasi publik keaslian surat dari QR Code (data minimal, NIM disamarkan); halaman `/verifikasi/:code`.
 - `POST /api/discipline/violations`, `POST /api/discipline/achievements` — Kedisiplinan edukatif & penghargaan.
 - `POST /api/journals` — Jurnal umum kegiatan & catatan pengasuhan individual.
 - `POST /api/evaluations/save`, `POST /api/evaluations/:id/transition` — Alur `DRAFT → TERVERIFIKASI → FINAL → DIPUBLIKASIKAN → ARSIP`.
@@ -55,7 +58,7 @@ Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
 - `POST /api/language/records`, `DELETE /api/language/records/:id`, `POST /api/language/levels` — Setoran mufradat/vocabulary, pelanggaran zona berbahasa, dan level Bahasa Arab/Inggris.
 - `PUT /api/mutabaah`, `POST /api/mutabaah/:id/review` — Mutaba’ah yaumiyah (diisi mandiri oleh mahasantri untuk hari ini s.d. 2 hari sebelumnya) dan paraf pembina.
 - `PUT /api/religious/settings` — Target hafalan per periode, tilawah harian, dan mufradat mingguan (Super Admin & Admin).
-- `POST /api/letters`, `POST /api/letters/:id/status` — Administrasi persuratan & penomoran otomatis.
+- `POST /api/letters`, `POST /api/letters/:id/status` — Surat resmi pembinaan (SP-1/2/3, permohonan evaluasi & tindak lanjut penerima KIP Kuliah, pemanggilan orang tua/wali, keterangan, dan lainnya) dengan tujuan surat (`recipient`). Nomor surat dari Kampus diisi manual dan wajib sebelum `DITERBITKAN`; penerbit (Pimpinan/Pengasuh) memilih tanda tangan `QR` atau `TTD`. Surat Peringatan tampil di akun mahasantri ybs. dan diberitahukan ke semua pengurus.
 - `POST /api/announcements` — Publikasi pengumuman bertarget & notifikasi internal.
 - `PUT /api/institution` — Pembaruan identitas lembaga & unggah logo resmi UIN Kendari.
 - `POST /api/admin/seed-demo` & `POST /api/admin/reset-demo` — Seed dan reset data demonstrasi sintetis (2 Gedung, 6 Lantai, 24 Kamar, 120 Mahasantri, 6 Mudabbir/ah, 4 Pengasuh, 2 Pimpinan, 1 Admin, 1 Super Admin).

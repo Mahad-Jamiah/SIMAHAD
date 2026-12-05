@@ -8,6 +8,7 @@ import {
   todayWitaDate,
 } from '../src/lib/religiousCoaching.ts';
 import { SURAHS } from '../src/lib/quranCatalog.ts';
+import { buildDefaultPermitNumbering } from '../src/lib/letterAdministration.ts';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
@@ -762,7 +763,7 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       startTime: `${todayYmd}T16:00:00.000Z`,
       endTime: `${todayYmd}T19:30:00.000Z`,
       affectedActivityIds: ['act_tahsin_today'],
-      status: 'MENUNGGU_PERSETUJUAN',
+      status: 'MENUNGGU_VERIFIKASI',
       requiresLeaderApproval: false,
       history: [
         {
@@ -773,15 +774,6 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
           decision: 'DIAJUKAN',
           note: 'Melampirkan jadwal praktikum resmi.',
           timestamp: new Date(nowMs - 3600000).toISOString(),
-        },
-        {
-          step: 'Verifikasi Mudabbir',
-          actorId: 'usr_mudabbir_1',
-          actorName: 'Muhammad Farhan Al-Azhar',
-          actorRole: 'MUDABBIR',
-          decision: 'VERIFIKASI',
-          note: 'Jadwal valid, diteruskan ke Musyrif.',
-          timestamp: new Date(nowMs - 1800000).toISOString(),
         },
       ],
       createdAt: new Date(nowMs - 3600000).toISOString(),
@@ -805,6 +797,8 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       affectedActivityIds: ['act_tahsin_today', 'act_arab_week'],
       status: 'MENUNGGU_VERIFIKASI',
       requiresLeaderApproval: true,
+      reviewerId: 'usr_pengasuh_3',
+      reviewerName: 'Ustzh. Nurhayati, M.Ag.',
       history: [
         {
           step: 'Pengajuan Mahasantri',
@@ -1109,6 +1103,9 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       subject: 'Permohonan Surat Keterangan Domisili Asrama untuk Administrasi KIP Kuliah',
       requesterId: students[0].userId,
       requesterName: students[0].fullName,
+      studentId: students[0].id,
+      studentName: students[0].fullName,
+      studentNim: students[0].nim,
       status: 'DITERBITKAN',
       approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
       issuedAt: new Date(nowMs - 86400000 * 3).toISOString(),
@@ -1117,11 +1114,14 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     {
       id: 'ltr_002',
       direction: 'PENGAJUAN_MAHASANTRI',
-      letterNumber: 'DRAFT-2026-042',
+      letterNumber: '',
       type: 'Surat Keterangan Aktif Pembinaan',
       subject: 'Pengajuan Surat Keterangan Aktif Pembinaan Ma’had',
       requesterId: students[60].userId,
       requesterName: students[60].fullName,
+      studentId: students[60].id,
+      studentName: students[60].fullName,
+      studentNim: students[60].nim,
       status: 'DIVERIFIKASI',
       dispositionNote: 'Berkas lengkap, menunggu persetujuan Kepala UPT.',
       createdAt: new Date(nowMs - 86400000).toISOString(),
@@ -1137,6 +1137,25 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       dispositionNote: 'Disposisi ke Sekretaris UPT dan Koordinator Pengasuh untuk menyiapkan rekap kehadiran.',
       approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
       createdAt: new Date(nowMs - 86400000 * 2).toISOString(),
+    },
+    {
+      id: 'ltr_004',
+      direction: 'KELUAR',
+      letterNumber: '',
+      type: 'Surat Peringatan Pertama (SP-1)',
+      subject: 'Peringatan Pertama atas Pelanggaran Tata Tertib Ma’had',
+      requesterId: 'usr_pengasuh_1',
+      requesterName: 'Ust. Abdul Karim, Lc., M.H.',
+      studentId: students[2].id,
+      studentName: students[2].fullName,
+      studentNim: students[2].nim,
+      recipient: { to: `Saudara ${students[2].fullName}`, institution: 'Mahasantri Ma’had Al-Jami’ah', place: 'Tempat' },
+      attachmentNote: '-',
+      body: `Berdasarkan hasil pemantauan dan catatan pembinaan, Saudara ${students[2].fullName} (NIM ${students[2].nim}) telah tiga kali tidak mengikuti kegiatan wajib tanpa keterangan. Oleh karena itu, dengan ini diberikan Surat Peringatan Pertama (SP-1) agar Saudara memperbaiki sikap dan tidak mengulangi pelanggaran tersebut.\n\nApabila pelanggaran kembali terjadi, Ma’had akan memberikan tindak lanjut pembinaan sesuai ketentuan yang berlaku.`,
+      status: 'DISETUJUI',
+      dispositionNote: 'Disetujui, menunggu nomor surat dari Bagian Umum Kampus.',
+      approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      createdAt: new Date(nowMs - 86400000).toISOString(),
     },
   ];
 
@@ -1333,6 +1352,7 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     passwordResetRequests: [],
     auditLogs,
     ...buildSyntheticReligiousCoaching(students, staffUsers, nowIso),
+    permitNumbering: buildDefaultPermitNumbering(nowIso),
     demoSeeded: true,
   };
 }
@@ -1603,6 +1623,7 @@ export function createEmptyDataset(): SimahadDataset {
     languageLevels: [],
     mutabaahEntries: [],
     religiousSettings: buildDefaultReligiousSettings(nowIso),
+    permitNumbering: buildDefaultPermitNumbering(nowIso),
     demoSeeded: false,
   };
 }

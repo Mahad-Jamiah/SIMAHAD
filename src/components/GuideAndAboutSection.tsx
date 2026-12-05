@@ -148,11 +148,12 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         number: '03.',
         title: 'Mengajukan Perizinan & Lampiran Bukti Pendukung',
         menuPath: 'Menu Perizinan',
-        summary: 'Ajukan izin secara digital disertai lampiran foto surat/bukti pendukung dan pantau status persetujuan berjenjang.',
+        summary: 'Ajukan izin secara digital, pilih Pengasuh/Musyrif(ah) tujuan untuk izin lebih dari 24 jam, dan terima Surat Izin elektronik bertanda tangan.',
         details: [
           'Klik tombol Ajukan Izin Digital, pilih jenis izin (Izin Keluar, Izin Menginap, Izin Pulang, Izin Sakit, atau Izin Kepentingan Akademik).',
           'Isi tujuan, alasan, kontak aktif, rentang waktu, serta unggah lampiran bukti pendukung (foto surat sakit/surat tugas/PDF, opsional maks. 1 MB).',
-          'Pantau progres verifikasi mulai dari Mudabbir/Mudabbirah lantai hingga persetujuan Pengasuh/Pimpinan.',
+          'Untuk izin lebih dari 24 jam atau menginap, pilih Pengasuh/Musyrif(ah) sesuai asrama Anda pada kolom Ditujukan kepada. Beliau dapat menyetujui, menolak, atau merekomendasikannya kepada Mudir/Sekretaris.',
+          'Setelah disetujui, Surat Izin elektronik bernomor Ma’had langsung muncul pada detail izin (tombol Lihat Surat Izin) dan dapat diunduh dalam format PDF.',
         ],
         note: 'Pengajuan izin wajib dikirim maksimal 3 jam sebelum waktu keberangkatan agar pembina sempat melakukan verifikasi.',
       },
@@ -162,7 +163,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         menuPath: 'Menu Administrasi Surat & Menu Evaluasi / LHPM',
         summary: 'Ajukan surat keterangan tinggal asrama dan unduh dokumen PDF resmi berkop UPT. Ma’had serta arsip nilai lintas semester.',
         details: [
-          'Pada menu Administrasi Surat, klik Ajukan Surat, pilih jenis surat yang dibutuhkan, dan isi keperluannya.',
+          'Pada menu Administrasi Surat, klik Ajukan Surat Keterangan, pilih jenis surat keterangan yang dibutuhkan, dan isi keperluannya. Surat peringatan yang ditujukan kepada Anda juga tampil di menu ini.',
           'Setelah surat berstatus Diterbitkan oleh Admin/Pimpinan, klik Pratinjau untuk melihat dokumen A4 resmi atau Unduh PDF untuk mencetak.',
           'Pada menu Evaluasi & LHPM, gunakan filter periode untuk melihat rincian skor pembinaan serta riwayat lintas semester yang telah dipublikasikan lembaga.',
         ],
@@ -206,11 +207,11 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '02.',
-        title: 'Verifikasi Tahap Awal Perizinan & Pengisian Jurnal Pengasuhan',
+        title: 'Pemantauan Perizinan & Pengisian Jurnal Pengasuhan',
         menuPath: 'Menu Perizinan & Menu Jurnal Pengasuhan',
-        summary: 'Berikan rekomendasi tahap pertama atas izin mahasantri binaan serta catat perkembangan harian.',
+        summary: 'Pantau izin mahasantri di lantai Anda, konfirmasi kepulangan, serta catat perkembangan harian.',
         details: [
-          'Buka menu Perizinan untuk meninjau daftar pengajuan izin dari mahasantri di lantai Anda, lalu berikan verifikasi rekomendasi atau catatan penolakan.',
+          'Izin tidak lagi diverifikasi Mudabbir/Mudabbirah. Anda menerima pemberitahuan setiap kali izin mahasantri di lantai Anda disetujui; setelah mahasantri kembali, buka menu Perizinan lalu klik Konfirmasi Sudah Kembali.',
           'Gunakan menu Jurnal Pengasuhan untuk mencatat agenda pembinaan, kehadiran halaqah, kondisi kamar, dan catatan khusus mahasantri.',
         ],
       },
@@ -260,13 +261,13 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '02.',
-        title: 'Persetujuan Akhir Perizinan, Disposisi Surat & Evaluasi LHPM',
+        title: 'Persetujuan Perizinan, Surat Resmi & Evaluasi LHPM',
         menuPath: 'Menu Perizinan · Administrasi Surat · Evaluasi & LHPM',
         summary: 'Berikan persetujuan final pada alur izin, terbitkan surat resmi, dan finalisasi penilaian pembinaan.',
         details: [
-          'Tinjau pengajuan izin yang telah diverifikasi Mudabbir/Mudabbirah lalu tetapkan keputusan Disetujui atau Ditolak.',
+          'Pengasuh/Musyrif(ah) yang dipilih mahasantri dapat menyetujui, menolak, atau merekomendasikan izin lebih dari 24 jam kepada Mudir/Sekretaris; cukup salah satu Pimpinan yang memutuskan. Saat menyetujui, pilih tanda tangan QR Code atau tanda tangan asli (unggah di menu Profil).',
           'Pada menu Evaluasi & LHPM, isi nilai berdasarkan rubrik indikator berbobot 100%, verifikasi hasilnya, kemudian publikasikan agar mahasantri dapat mengunduh LHPM.',
-          'Pada menu Administrasi Surat, setujui dan terbitkan surat berkop resmi UPT. Ma’had Al-Jami’ah UIN Kendari.',
+          'Pada menu Administrasi Surat, buat surat resmi pembinaan (SP-1/SP-2/SP-3, permohonan evaluasi KIP Kuliah, keterangan, dan lainnya) lengkap dengan tujuan surat. Isi nomor surat dari Kampus secara manual saat menerbitkan. Format nomor Surat Izin Ma’had diatur pada tab Surat Izin Ma’had.',
         ],
       },
       {
