@@ -41,6 +41,8 @@ export interface CloudSnapshotStatus {
   lastError: string | null;
   lastErrorAt: string | null;
   reason: string | null;
+  /** Terakhir kali terdeteksi server lain menulis salinan cloud (instance ganda). */
+  conflictDetectedAt: string | null;
 }
 
 interface PointerInfo {
@@ -276,6 +278,7 @@ export class CloudSnapshotService {
       pendingSave: false,
       lastError: this.tokens.configError,
       lastErrorAt: this.tokens.configError ? new Date().toISOString() : null,
+      conflictDetectedAt: null,
       reason: disabled
         ? 'Penyimpanan cloud dimatikan (CLOUD_SNAPSHOT_DISABLED=1).'
         : this.db
@@ -409,6 +412,13 @@ export class CloudSnapshotService {
     try {
       const { chunks, sha256, bytes } = encodeSnapshot(payload);
       if (this.pointer && this.pointer.sha256 === sha256) return true;
+      // Deteksi server lain (beberapa instance Cloud Run) yang menulis salinan berbeda.
+      const live = await db.get(POINTER_DOC);
+      const liveGeneration = live?.generation?.stringValue ?? null;
+      if (liveGeneration && liveGeneration !== (this.pointer?.generation ?? null)) {
+        this.status.conflictDetectedAt = new Date().toISOString();
+        this.log('Peringatan: salinan di cloud ditulis oleh server lain. Atur Cloud Run agar hanya berjalan 1 instance.');
+      }
       const savedAt = new Date().toISOString();
       const generation = `g${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
       for (let i = 0; i < chunks.length; i++) {

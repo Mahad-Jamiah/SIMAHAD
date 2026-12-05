@@ -24,6 +24,8 @@ export interface PersistedStorePayload {
   adminPasscodeRecord: PasswordHashRecord | null;
   userPasswordRecords: Record<string, PasswordHashRecord>;
   pendingRegistrationPasswords: Record<string, PasswordHashRecord>;
+  /** Kunci penandatangan sesi & QR yang dibuat server (bila tidak dipasang lewat env). */
+  serverSecrets?: { qrToken: string; sessionToken: string };
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');

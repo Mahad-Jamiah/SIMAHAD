@@ -14,6 +14,7 @@ interface StorageStatus {
   lastError: string | null;
   lastErrorAt: string | null;
   reason: string | null;
+  conflictDetectedAt: string | null;
 }
 
 const SOURCE_LABELS: Record<NonNullable<StorageStatus['credentialSource']>, string> = {
@@ -141,6 +142,12 @@ export function PermanentStorageCard() {
           <dd className="inline">{status.credentialSource ? SOURCE_LABELS[status.credentialSource] : 'tidak ada'}</dd>
         </div>
       </dl>
+      {status.conflictDetectedAt && (
+        <p className="text-[#B45309]">
+          Terdeteksi lebih dari satu server aktif ({formatDateTimeWita(status.conflictDetectedAt)}). Perubahan dari server lain bisa
+          tertimpa. Atur layanan Cloud Run agar maksimal 1 instance.
+        </p>
+      )}
       {status.lastError && (
         <p className="text-[#B91C1C]">
           Kesalahan terakhir{status.lastErrorAt ? ` (${formatDateTimeWita(status.lastErrorAt)})` : ''}: {status.lastError}

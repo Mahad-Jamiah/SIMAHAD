@@ -85,3 +85,8 @@ Bila cloud tidak dapat dibaca dengan pasti saat server menyala, penyimpanan ke c
 - `GET /api/admin/storage-status` — status penyimpanan permanen (Super Admin).
 - `POST /api/admin/storage-status/save` — simpan salinan lengkap sekarang (Super Admin).
 - `POST /api/admin/restore-backup` menerima berkas hingga 64 MB.
+
+Catatan:
+- Kunci penandatangan sesi dan QR (`SESSION_TOKEN_SECRET`, `QR_TOKEN_SECRET`) diambil dari env bila dipasang; bila tidak, kunci acak dibuat sekali lalu disimpan bersama data, sehingga login dan sesi presensi tetap berlaku setelah deploy ulang.
+- Data dipegang di memori server; jalankan Cloud Run dengan maksimal 1 instance. Bila server lain terdeteksi menulis salinan cloud, kartu Penyimpanan Permanen menampilkan peringatan.
+- Backup JSON (unduhan dan Google Drive) memuat hash kata sandi (`credentials`) dan dipulihkan bersama dataset.

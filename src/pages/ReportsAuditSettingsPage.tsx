@@ -960,7 +960,7 @@ export function SettingsPage() {
       }
       await apiFetch('/api/admin/restore-backup', {
         method: 'POST',
-        body: JSON.stringify({ dataset: parsed.dataset }),
+        body: JSON.stringify({ dataset: parsed.dataset, credentials: parsed.credentials }),
       });
       await refreshState();
       await refreshPublicOverview();

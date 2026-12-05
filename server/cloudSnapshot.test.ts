@@ -79,6 +79,14 @@ test('saves to cloud, restores after a "redeploy", skips unchanged data and clea
     const restored = await second.loadAtBoot<typeof state>();
     assert.deepEqual(restored?.payload, state);
     assert.equal(second.status.restoredFromCloud, true);
+
+    // Dua server menulis bergantian → peringatan instance ganda.
+    first.attach(() => ({ ...state, from: 'first' }));
+    second.attach(() => ({ ...state, from: 'second' }));
+    assert.equal(await second.saveNow(), true);
+    assert.equal(second.status.conflictDetectedAt, null);
+    assert.equal(await first.saveNow(), true);
+    assert.ok(first.status.conflictDetectedAt, 'first server notices the other writer');
   } finally {
     mock.close();
   }

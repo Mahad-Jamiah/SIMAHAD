@@ -131,9 +131,6 @@ const IS_PROD =
   (process.env.NODE_ENV !== 'development' &&
     fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
 
-// Cryptographic signing secrets (never hardcoded; read from process.env with secure randomBytes fallback)
-const QR_TOKEN_SECRET = process.env.QR_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TOKEN_SECRET = process.env.SESSION_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'susenlatu971@gmail.com';
 const FIREBASE_CONFIG_META = (() => {
   let projectId = process.env.FIREBASE_PROJECT_ID || '';
@@ -209,6 +206,18 @@ const initialPersisted = bootFromCloud ? cloudPayload : localPersisted;
 console.log(
   `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : 'lokal saja'}.`
 );
+
+// Kunci penandatangan (tidak pernah ditulis di kode): dari env, atau dari data tersimpan agar
+// sesi login dan QR presensi tetap berlaku setelah deploy ulang; dibuat acak pada pemakaian pertama.
+const isHexSecret = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+const QR_TOKEN_SECRET =
+  process.env.QR_TOKEN_SECRET ||
+  (isHexSecret(initialPersisted?.serverSecrets?.qrToken) ? initialPersisted!.serverSecrets!.qrToken : crypto.randomBytes(32).toString('hex'));
+const SESSION_TOKEN_SECRET =
+  process.env.SESSION_TOKEN_SECRET ||
+  (isHexSecret(initialPersisted?.serverSecrets?.sessionToken)
+    ? initialPersisted!.serverSecrets!.sessionToken
+    : crypto.randomBytes(32).toString('hex'));
 
 // First-run Super Admin bootstrap state (zero hardcoded passwords)
 let adminPasscodeRecord: PasswordHashRecord | null =
@@ -324,6 +333,7 @@ function buildPersistPayload() {
     adminPasscodeRecord,
     userPasswordRecords: Object.fromEntries(userPasswordRecords.entries()),
     pendingRegistrationPasswords: Object.fromEntries(pendingRegistrationPasswords.entries()),
+    serverSecrets: { qrToken: QR_TOKEN_SECRET, sessionToken: SESSION_TOKEN_SECRET },
   };
 }
 
