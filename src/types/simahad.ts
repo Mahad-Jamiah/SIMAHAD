@@ -816,4 +816,6 @@ export interface SimahadDataset {
   religiousSettings: ReligiousProgramSettings;
   demoSeeded: boolean;
   dataProtection?: DataProtectionState;
+  /** Pemberitahuan sistem untuk semua pengguna (mis. data sedang dipulihkan). Hanya di respons state. */
+  systemNotice?: string | null;
 }

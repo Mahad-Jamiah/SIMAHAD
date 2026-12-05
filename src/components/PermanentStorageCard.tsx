@@ -4,7 +4,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { formatDateTimeWita } from '../lib/domainLogic';
 
 interface StorageStatus {
-  mode: 'CLOUD' | 'LOCAL_ONLY';
+  mode: 'CLOUD' | 'LOCAL_ONLY' | 'UNAVAILABLE';
   credentialSource: 'EMULATOR' | 'SERVICE_ACCOUNT' | 'CLOUD_RUN' | null;
   restoredFromCloud: boolean;
   restoredSavedAt: string | null;
@@ -15,6 +15,8 @@ interface StorageStatus {
   lastErrorAt: string | null;
   reason: string | null;
   conflictDetectedAt: string | null;
+  quotaPausedUntil: string | null;
+  usage: { since: string; readUnits: number; writeUnits: number; resetsAt: string };
 }
 
 const SOURCE_LABELS: Record<NonNullable<StorageStatus['credentialSource']>, string> = {
@@ -47,6 +49,20 @@ export function PermanentStorageCard() {
     void load();
   }, [load]);
 
+  async function retryRead() {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ storage: StorageStatus }>('/api/admin/storage-status/retry', { method: 'POST' });
+      setStatus(res.storage);
+      pushToast('success', 'Data cloud berhasil dibaca. Silakan muat ulang halaman.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Data cloud belum bisa dibaca.');
+      void load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveNow() {
     setBusy(true);
     try {
@@ -63,6 +79,7 @@ export function PermanentStorageCard() {
 
   if (!status) return null;
   const safe = status.mode === 'CLOUD';
+  const unavailable = status.mode === 'UNAVAILABLE';
 
   return (
     <div className={`border rounded-xl p-6 space-y-3 ${safe ? 'bg-white border-slate-200' : 'bg-amber-50 border-amber-300'}`}>
@@ -78,13 +95,20 @@ export function PermanentStorageCard() {
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-[#093F69]">
               Penyimpanan Permanen —{' '}
-              <span className={safe ? 'text-[#1A9343]' : 'text-[#B45309]'}>{safe ? 'AKTIF (Cloud Firestore)' : 'BELUM AKTIF'}</span>
+              <span className={safe ? 'text-[#1A9343]' : 'text-[#B45309]'}>
+                {safe ? 'AKTIF (Cloud Firestore)' : unavailable ? 'DATA CLOUD BELUM TERBACA' : 'BELUM AKTIF'}
+              </span>
             </h2>
             {safe ? (
               <p className="text-[#64748B] leading-relaxed">
                 Seluruh data (akun, kata sandi, mahasantri, foto profil, logo, foto gedung, dan semua fitur) otomatis disalin
                 ke Cloud Firestore setiap ada perubahan, lalu dibaca kembali saat server menyala. Data tetap utuh setelah
                 deploy ulang atau pengembangan fitur.
+              </p>
+            ) : unavailable ? (
+              <p className="text-[#92400E] leading-relaxed">
+                {status.reason} Selama itu pengguna melihat pemberitahuan dan perubahan data ditolak, supaya data di cloud tidak
+                tertimpa data kosong.
               </p>
             ) : (
               <p className="text-[#92400E] leading-relaxed">
@@ -103,6 +127,16 @@ export function PermanentStorageCard() {
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
+          {unavailable && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void retryRead()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-white bg-[#B45309] rounded-lg hover:bg-[#92400E] disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> {busy ? 'Membaca…' : 'Coba Baca Ulang'}
+            </button>
+          )}
           {safe && (
             <button
               type="button"
@@ -138,10 +172,23 @@ export function PermanentStorageCard() {
           </dd>
         </div>
         <div>
+          <dt className="inline font-medium">Kuota dipakai penyimpanan sejak {formatDateTimeWita(status.usage.since)}: </dt>
+          <dd className="inline">
+            tulis {status.usage.writeUnits.toLocaleString('id-ID')} / 40.000 · baca {status.usage.readUnits.toLocaleString('id-ID')} / 50.000
+          </dd>
+        </div>
+        <div>
           <dt className="inline font-medium">Kredensial: </dt>
           <dd className="inline">{status.credentialSource ? SOURCE_LABELS[status.credentialSource] : 'tidak ada'}</dd>
         </div>
       </dl>
+      {status.quotaPausedUntil && (
+        <p className="text-[#B45309]">
+          Kuota harian Firestore habis. Perubahan tetap tersimpan di server dan akan dikirim ke cloud otomatis setelah kuota
+          pulih ({formatDateTimeWita(status.quotaPausedUntil)}). Hindari deploy ulang sampai waktu itu agar perubahan hari ini
+          tidak hilang.
+        </p>
+      )}
       {status.conflictDetectedAt && (
         <p className="text-[#B45309]">
           Terdeteksi lebih dari satu server aktif ({formatDateTimeWita(status.conflictDetectedAt)}). Perubahan dari server lain bisa

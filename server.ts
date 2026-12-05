@@ -174,6 +174,8 @@ function extractFirebaseIdToken(req: Request): string | null {
 }
 
 function runCloudSyncBg(task: () => Promise<unknown>): void {
+  // Sinkronisasi lama per-data tidak diperlukan bila Penyimpanan Permanen aktif (dan memakan kuota yang sama).
+  if (cloudStore.status.mode !== 'LOCAL_ONLY') return;
   void task().catch(() => {
     // Non-fatal background sync guard
   });
@@ -203,8 +205,10 @@ const bootFromCloud =
   Boolean(cloudPayload) &&
   (!localPersisted || Date.parse(cloudPayload!.savedAt) >= Date.parse(localPersisted.savedAt || '1970-01-01'));
 const initialPersisted = bootFromCloud ? cloudPayload : localPersisted;
+// Pemulihan lama per-data dari Firestore tidak dipakai bila Penyimpanan Permanen aktif.
+fullCloudHydrated = cloudStore.status.mode !== 'LOCAL_ONLY';
 console.log(
-  `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : 'lokal saja'}.`
+  `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : cloudStore.status.mode === 'UNAVAILABLE' ? 'cloud belum terbaca (perubahan ditolak sementara, dicoba ulang otomatis)' : 'lokal saja'}.`
 );
 
 // Akun & data demonstrasi hanya dipakai bila diaktifkan sengaja (SIMAHAD_DEMO_DATA=1) untuk pengujian.
@@ -369,6 +373,38 @@ if (!DEMO_DATA_ENABLED) {
     persistAllState();
   }
 }
+
+/** Ganti seluruh data di memori dengan payload yang dipulihkan (dipakai saat cloud baru terbaca). */
+function applyPersistedPayload(p: PersistedStorePayload): void {
+  dataset = enforceCoreProtectionInvariants(p.dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+  if (p.adminPasscodeRecord) adminPasscodeRecord = p.adminPasscodeRecord;
+  userPasswordRecords.clear();
+  for (const [k, v] of Object.entries(p.userPasswordRecords ?? {})) userPasswordRecords.set(k, v);
+  pendingRegistrationPasswords.clear();
+  for (const [k, v] of Object.entries(p.pendingRegistrationPasswords ?? {})) pendingRegistrationPasswords.set(k, v);
+  if (!DEMO_DATA_ENABLED) removeDemoData();
+}
+
+/** Saat data cloud belum terbaca (mis. kuota habis), coba lagi berkala; perubahan ditolak sampai berhasil. */
+function scheduleCloudBootRetry(): void {
+  if (!cloudStore.blocksWrites) return;
+  const timer = setTimeout(async () => {
+    const result = await cloudStore.retryBoot<PersistedStorePayload>();
+    if (result === 'FAILED') {
+      scheduleCloudBootRetry();
+      return;
+    }
+    if (result) {
+      const restored = normalizePersistedPayload({ ...result.payload, savedAt: result.savedAt });
+      if (restored) applyPersistedPayload(restored);
+    }
+    fullCloudHydrated = true;
+    persistAllState();
+    console.log('[SIMA’HAD Store] Data cloud berhasil dibaca; perubahan data kembali diterima.');
+  }, cloudStore.retryDelayMs());
+  timer.unref();
+}
+scheduleCloudBootRetry();
 
 // Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -629,6 +665,9 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     evaluationRecords: visibleEvaluations,
     letters: visibleLetters,
     permitNumbering: dataset.permitNumbering,
+    systemNotice: cloudStore.blocksWrites
+      ? 'Data SIMA’HAD sedang dipulihkan dari penyimpanan cloud. Untuk sementara data belum tampil lengkap dan perubahan belum dapat disimpan. Silakan coba lagi beberapa saat lagi.'
+      : null,
     announcements: visibleAnnouncements,
     notifications: visibleNotifications,
     registrationRequests:
@@ -659,6 +698,22 @@ export function createApiApp(): express.Express {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Data cloud belum terbaca: tolak perubahan agar data di cloud tidak tertimpa data kosong.
+  app.use('/api', (req, res, next) => {
+    if (
+      cloudStore.blocksWrites &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+      !req.path.startsWith('/auth/') &&
+      req.path !== '/admin/storage-status/retry'
+    ) {
+      res.status(503).json({
+        error: 'Data SIMA’HAD sedang dipulihkan dari penyimpanan cloud, sehingga perubahan belum dapat disimpan. Silakan coba lagi beberapa saat lagi.',
+      });
+      return;
+    }
     next();
   });
 
@@ -4857,6 +4912,25 @@ export function createApiApp(): express.Express {
     res.json({ storage: cloudStore.status });
   });
 
+  app.post('/api/admin/storage-status/retry', requireAuth, requireRoles('SUPER_ADMIN'), async (_req: AuthenticatedRequest, res) => {
+    if (!cloudStore.blocksWrites) {
+      res.json({ ok: true, storage: cloudStore.status });
+      return;
+    }
+    const result = await cloudStore.retryBoot<PersistedStorePayload>(true);
+    if (result === 'FAILED') {
+      res.status(503).json({ error: cloudStore.status.lastError || 'Data cloud belum bisa dibaca.', storage: cloudStore.status });
+      return;
+    }
+    if (result) {
+      const restored = normalizePersistedPayload({ ...result.payload, savedAt: result.savedAt });
+      if (restored) applyPersistedPayload(restored);
+    }
+    fullCloudHydrated = true;
+    persistAllState();
+    res.json({ ok: true, storage: cloudStore.status });
+  });
+
   app.post('/api/admin/storage-status/save', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
     if (!cloudStore.enabled) {
       res.status(409).json({ error: cloudStore.status.reason || 'Penyimpanan permanen cloud belum aktif di server ini.', storage: cloudStore.status });
@@ -4866,7 +4940,13 @@ export function createApiApp(): express.Express {
     savePersistedStore(buildPersistPayload());
     const ok = await cloudStore.saveNow();
     if (!ok) {
-      res.status(502).json({ error: cloudStore.status.lastError || 'Gagal menyimpan ke cloud.', storage: cloudStore.status });
+      const paused = cloudStore.status.quotaPausedUntil;
+      res.status(502).json({
+        error: paused
+          ? `Kuota harian Firestore habis. Penyimpanan otomatis dilanjutkan setelah kuota pulih (${formatDateTimeWita(paused)}).`
+          : cloudStore.status.lastError || 'Gagal menyimpan ke cloud.',
+        storage: cloudStore.status,
+      });
       return;
     }
     res.json({ ok: true, storage: cloudStore.status });

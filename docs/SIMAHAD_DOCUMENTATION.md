@@ -73,7 +73,9 @@ Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
 
 ## Penyimpanan Permanen (Cloud Firestore)
 
-Server menyimpan salinan lengkap data (dataset, hash kata sandi, gambar) ke koleksi Firestore `simahadServerStore` (gzip + base64, dipecah per 800 KB; dokumen `pointer` menunjuk generasi terbaru dan ditulis terakhir). Saat menyala, server membaca salinan cloud dan berkas lokal `data/simahad-store.json`, lalu memakai yang paling baru; data demo hanya dibuat bila keduanya kosong. Perubahan disimpan otomatis beberapa detik setelah setiap permintaan yang mengubah data, dan sekali lagi saat server menerima SIGTERM.
+Server menyimpan seluruh data (dataset, hash kata sandi, gambar) ke koleksi Firestore `simahadServerStore` dengan hemat kuota. Data dipecah per rekaman (`server/snapshotEntries.ts`); setiap penyimpanan hanya menulis catatan perubahan kecil (`d_*`, biasanya ±1 KB per tindakan) dan memperbarui dokumen `pointer`. Gambar disimpan sekali sebagai blob (`x_*`) dan tidak ditulis ulang. Setelah ±150 catatan perubahan, data dipadatkan menjadi data dasar baru (`b_*`) dan potongan lama dihapus. Format lama (satu salinan utuh) dibaca dan dimigrasikan otomatis. Saat menyala, server membaca salinan cloud dan berkas lokal `data/simahad-store.json`, lalu memakai yang paling baru. Perubahan disimpan ±8 detik setelah permintaan yang mengubah data, dan sekali lagi saat server menerima SIGTERM.
+
+Kuota: database Firestore buatan AI Studio berbagi kuota harian (sekitar 40.000 unit tulis dan 50.000 unit baca, reset tengah malam waktu Pasifik). Bila kuota habis (HTTP 429), penyimpanan otomatis menunggu sampai reset (tombol "Simpan ke Cloud Sekarang" tetap dapat mencoba). Bila data cloud tidak dapat dibaca saat server menyala, server masuk mode `UNAVAILABLE`: semua pengguna melihat pemberitahuan, perubahan data ditolak (503) agar cloud tidak tertimpa data kosong, dan pembacaan dicoba ulang otomatis (atau lewat `POST /api/admin/storage-status/retry`). Sinkronisasi lama per-data ke Firestore dimatikan selama Penyimpanan Permanen aktif.
 
 Kredensial server (dicoba berurutan):
 1. `FIRESTORE_EMULATOR_HOST` — pengujian.

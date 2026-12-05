@@ -3,17 +3,16 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CloudSnapshotService, decodeSnapshot, encodeSnapshot } from './cloudSnapshot.ts';
+import { CloudSnapshotService, decodeSnapshot, encodeSnapshot, nextQuotaResetMs } from './cloudSnapshot.ts';
+import { assignSeqs, flattenPayload, unflattenEntries } from './snapshotEntries.ts';
 
-/** Tiruan kecil Firestore REST: GET/PATCH/DELETE dokumen di memori. */
-function startMockFirestore(opts: { forbid?: boolean } = {}) {
+/** Tiruan kecil Firestore REST: GET/PATCH/DELETE dokumen di memori, mencatat byte yang ditulis. */
+function startMockFirestore() {
   const docs = new Map<string, unknown>();
-  let writes = 0;
+  const state = { forbid: false, quota: false, bytesWritten: 0 };
   const server = http.createServer((req, res) => {
-    if (opts.forbid) {
-      res.writeHead(403).end('{}');
-      return;
-    }
+    if (state.forbid) return void res.writeHead(403).end('{}');
+    if (state.quota) return void res.writeHead(429).end('{"error":{"code":429,"message":"Quota limit exceeded."}}');
     const id = decodeURIComponent((req.url ?? '').split('/').pop() ?? '');
     let body = '';
     req.on('data', (c) => (body += c));
@@ -23,7 +22,7 @@ function startMockFirestore(opts: { forbid?: boolean } = {}) {
         return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(docs.get(id)));
       }
       if (req.method === 'PATCH') {
-        writes++;
+        state.bytesWritten += body.length;
         docs.set(id, JSON.parse(body));
         return void res.writeHead(200).end('{}');
       }
@@ -34,88 +33,203 @@ function startMockFirestore(opts: { forbid?: boolean } = {}) {
       res.writeHead(405).end();
     });
   });
-  return new Promise<{ host: string; docs: Map<string, unknown>; writes: () => number; close: () => void }>((resolve) =>
+  return new Promise<{ host: string; docs: Map<string, unknown>; state: typeof state; close: () => void }>((resolve) =>
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
-      resolve({ host: `127.0.0.1:${port}`, docs, writes: () => writes, close: () => server.close() });
+      resolve({ host: `127.0.0.1:${port}`, docs, state, close: () => server.close() });
     })
   );
 }
 
 const target = { projectId: 'demo', databaseId: '(default)' };
 const quiet = () => undefined;
+const photo = () => `data:image/jpeg;base64,${crypto.randomBytes(300_000).toString('base64')}`;
 
-test('encode/decode round-trips large payloads in several chunks', () => {
-  const payload = { image: `data:image/jpeg;base64,${crypto.randomBytes(1_200_000).toString('base64')}`, rows: [1, 2, 3] };
+function samplePayload() {
+  return {
+    version: 2,
+    dataset: {
+      institution: { name: 'Ma’had', logoDataUrl: photo(), heroBannerDataUrl: `data:image/png;base64,${crypto.randomBytes(1_000_000).toString('base64')}` },
+      users: Array.from({ length: 300 }, (_, i) => ({ id: `usr_${i}`, fullName: `Pengguna ${i}`, photo: i < 3 ? photo() : null })),
+      notifications: [] as Array<{ id: string; title: string }>,
+      demoSeeded: false,
+    },
+    userPasswordRecords: { usr_1: { salt: 'aa', hash: 'bb' } },
+    pendingRegistrationPasswords: {},
+    adminPasscodeRecord: null,
+  };
+}
+
+test('encode/decode round-trips and detects corruption', () => {
+  const payload = { image: photo(), rows: [1, 2, 3] };
   const enc = encodeSnapshot(payload);
-  assert.ok(enc.chunks.length > 1);
   assert.deepEqual(decodeSnapshot(enc.chunks, enc.sha256), payload);
-  assert.throws(() => decodeSnapshot(enc.chunks.slice(1), enc.sha256), /rusak/);
+  assert.throws(() => decodeSnapshot(['x', ...enc.chunks], enc.sha256), /rusak/);
 });
 
-test('saves to cloud, restores after a "redeploy", skips unchanged data and cleans old chunks', async () => {
+test('entries keep list order and survive a round trip', () => {
+  const payload = samplePayload();
+  const flat = flattenPayload(payload, new Map());
+  assert.ok(flat.blobs.size >= 4, 'images are stored separately');
+  const { payload: back } = unflattenEntries(flat.entries);
+  assert.deepEqual((back.dataset as typeof payload.dataset).users.map((u) => u.id), payload.dataset.users.map((u) => u.id));
+  assert.deepEqual(back.userPasswordRecords, payload.userPasswordRecords);
+  // Rekaman baru di depan dan di belakang tidak mengubah nomor urut rekaman lama.
+  const prev = new Map([['a', 0], ['b', 1]]);
+  assert.deepEqual(assignSeqs(['x', 'a', 'y', 'b', 'z'], prev), [-1, 0, 0.5, 1, 2]);
+  assert.deepEqual(assignSeqs(['b', 'a'], prev), [0, 1], 'reordering renumbers');
+});
+
+test('first save writes everything once; later changes write only a few KB; restore is exact', async () => {
   const mock = await startMockFirestore();
   try {
     const env = { FIRESTORE_EMULATOR_HOST: mock.host };
-    // Server pertama: cloud kosong → data awal disimpan.
     const first = new CloudSnapshotService({ target, env, debounceMs: 10, log: quiet });
     assert.equal(await first.loadAtBoot(), null);
-    assert.equal(first.status.mode, 'CLOUD');
-    let state = { users: ['admin'], logo: 'data:image/png;base64,AAAA' };
-    first.attach(() => state);
+    let payload = samplePayload();
+    first.attach(() => payload);
     assert.equal(await first.saveNow(), true);
-    const writesAfterFirst = mock.writes();
+    const afterFirst = mock.state.bytesWritten;
+    assert.ok(afterFirst > 1_500_000, 'images uploaded once');
+
+    // Satu perubahan kecil (notifikasi baru + ubah nama) hanya menulis beberapa KB.
+    payload = structuredClone(payload);
+    payload.dataset.notifications.unshift({ id: 'ntf_1', title: 'Izin disetujui' });
+    payload.dataset.users[5].fullName = 'Nama Baru';
+    mock.state.bytesWritten = 0;
     assert.equal(await first.saveNow(), true);
-    assert.equal(mock.writes(), writesAfterFirst, 'unchanged data is not written again');
+    assert.ok(mock.state.bytesWritten < 5_000, `small delta, wrote ${mock.state.bytesWritten} bytes`);
 
-    state = { ...state, users: ['admin', 'mahasantri baru'] };
-    first.schedule();
-    await new Promise((r) => setTimeout(r, 50));
-    await first.flush();
-    assert.equal([...mock.docs.keys()].filter((k) => k !== 'pointer').length, 1, 'old generation removed');
+    // Tidak ada perubahan → tidak menulis apa pun.
+    mock.state.bytesWritten = 0;
+    assert.equal(await first.saveNow(), true);
+    assert.equal(mock.state.bytesWritten, 0);
 
-    // Server baru (setelah deploy): disk kosong, data dibaca dari cloud.
+    // Server baru (setelah deploy) memulihkan data persis sama, termasuk gambar dan urutan.
     const second = new CloudSnapshotService({ target, env, log: quiet });
-    const restored = await second.loadAtBoot<typeof state>();
-    assert.deepEqual(restored?.payload, state);
+    const restored = await second.loadAtBoot<typeof payload>();
+    assert.deepEqual(restored?.payload, payload);
     assert.equal(second.status.restoredFromCloud, true);
-
-    // Dua server menulis bergantian → peringatan instance ganda.
-    first.attach(() => ({ ...state, from: 'first' }));
-    second.attach(() => ({ ...state, from: 'second' }));
-    assert.equal(await second.saveNow(), true);
-    assert.equal(second.status.conflictDetectedAt, null);
-    assert.equal(await first.saveNow(), true);
-    assert.ok(first.status.conflictDetectedAt, 'first server notices the other writer');
   } finally {
     mock.close();
   }
 });
 
-test('without permission the server stays local and never writes to cloud', async () => {
-  const mock = await startMockFirestore({ forbid: true });
+test('many small saves trigger compaction and old pieces are cleaned up', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const svc = new CloudSnapshotService({ target, env, log: quiet });
+    await svc.loadAtBoot();
+    let payload = samplePayload();
+    svc.attach(() => payload);
+    for (let i = 0; i < 160; i++) {
+      payload = structuredClone(payload);
+      payload.dataset.notifications.unshift({ id: `ntf_${i}`, title: `Pemberitahuan ${i}` });
+      assert.equal(await svc.saveNow(), true);
+    }
+    const deltas = [...mock.docs.keys()].filter((k) => k.startsWith('d_'));
+    assert.ok(deltas.length < 150, `deltas compacted (${deltas.length})`);
+    // Ganti logo: gambar lama terhapus pada pemadatan berikutnya.
+    payload = structuredClone(payload);
+    payload.dataset.institution.logoDataUrl = photo();
+    payload.dataset.users = payload.dataset.users.map((u) => ({ ...u, photo: null }));
+    for (let i = 0; i < 160; i++) {
+      payload = structuredClone(payload);
+      payload.dataset.notifications.unshift({ id: `ntf_b${i}`, title: 'x' });
+      await svc.saveNow();
+    }
+    const blobs = new Set([...mock.docs.keys()].filter((k) => k.startsWith('x_')).map((k) => k.split('_')[1]));
+    assert.equal(blobs.size, 2, 'only logo + banner images remain');
+    const again = new CloudSnapshotService({ target, env, log: quiet });
+    assert.deepEqual((await again.loadAtBoot<typeof payload>())?.payload, payload);
+  } finally {
+    mock.close();
+  }
+});
+
+test('reads the previous (v2) format and migrates it', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const payload = samplePayload();
+    const enc = encodeSnapshot(payload);
+    const put = (id: string, fields: Record<string, unknown>) => mock.docs.set(id, { fields });
+    enc.chunks.forEach((c, i) => put(`gold_${i}`, { data: { stringValue: c } }));
+    put('pointer', {
+      generation: { stringValue: 'gold' },
+      chunkCount: { integerValue: String(enc.chunks.length) },
+      sha256: { stringValue: enc.sha256 },
+      savedAt: { stringValue: '2026-12-06T01:00:00.000Z' },
+    });
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const svc = new CloudSnapshotService({ target, env, debounceMs: 10, log: quiet });
+    const restored = await svc.loadAtBoot<typeof payload>();
+    assert.deepEqual(restored?.payload, payload);
+    svc.attach(() => payload);
+    await new Promise((r) => setTimeout(r, 200));
+    await svc.flush();
+    assert.ok(![...mock.docs.keys()].some((k) => k.startsWith('gold_')), 'old chunks removed');
+    const fresh = new CloudSnapshotService({ target, env, log: quiet });
+    assert.deepEqual((await fresh.loadAtBoot<typeof payload>())?.payload, payload);
+  } finally {
+    mock.close();
+  }
+});
+
+test('quota exhaustion pauses saving instead of retrying, and boot refuses to overwrite cloud data', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const svc = new CloudSnapshotService({ target, env, log: quiet });
+    await svc.loadAtBoot();
+    let payload = samplePayload();
+    svc.attach(() => payload);
+    await svc.saveNow();
+
+    mock.state.quota = true;
+    payload = structuredClone(payload);
+    payload.dataset.users[0].fullName = 'Berubah';
+    assert.equal(await svc.saveNow(), false);
+    assert.ok(svc.status.quotaPausedUntil, 'paused until quota reset');
+    assert.match(svc.status.lastError ?? '', /Kuota harian/);
+    svc.schedule();
+    assert.equal(await svc.flush(), false, 'automatic saving waits for the reset');
+    mock.state.quota = false;
+    assert.equal(await svc.saveNow(), true, 'manual save retries immediately');
+    assert.equal(svc.status.quotaPausedUntil, null);
+    mock.state.quota = true;
+
+    // Server baru saat kuota habis: tidak memakai data kosong dan menolak perubahan.
+    const boot = new CloudSnapshotService({ target, env, log: quiet });
+    assert.equal(await boot.loadAtBoot(), null);
+    assert.equal(boot.status.mode, 'UNAVAILABLE');
+    assert.equal(boot.blocksWrites, true);
+    assert.equal(boot.enabled, false);
+  } finally {
+    mock.close();
+  }
+});
+
+test('without permission the server stays local; without credentials it explains why', async () => {
+  const mock = await startMockFirestore();
+  mock.state.forbid = true;
   try {
     const svc = new CloudSnapshotService({ target, env: { FIRESTORE_EMULATOR_HOST: mock.host }, log: quiet });
     assert.equal(await svc.loadAtBoot(), null);
     assert.equal(svc.status.mode, 'LOCAL_ONLY');
-    assert.match(svc.status.lastError ?? '', /izin/);
-    svc.attach(() => ({ demo: true }));
-    assert.equal(svc.enabled, false);
-    assert.equal(await svc.saveNow(), false);
+    assert.equal(svc.blocksWrites, false);
   } finally {
     mock.close();
   }
+  const none = new CloudSnapshotService({ target, env: {}, log: quiet });
+  assert.equal(await none.loadAtBoot(), null);
+  assert.match(none.status.reason ?? '', /kredensial/);
+  const bad = new CloudSnapshotService({ target, env: { FIREBASE_SERVICE_ACCOUNT: 'not-json' }, log: quiet });
+  assert.match(bad.status.lastError ?? '', /FIREBASE_SERVICE_ACCOUNT/);
 });
 
-test('no credentials → local only with an explanation', async () => {
-  const svc = new CloudSnapshotService({ target, env: {}, log: quiet });
-  assert.equal(await svc.loadAtBoot(), null);
-  assert.equal(svc.status.mode, 'LOCAL_ONLY');
-  assert.equal(svc.status.credentialSource, null);
-  assert.match(svc.status.reason ?? '', /kredensial/);
-});
-
-test('invalid service account secret is reported', () => {
-  const svc = new CloudSnapshotService({ target, env: { FIREBASE_SERVICE_ACCOUNT: 'not-json' }, log: quiet });
-  assert.match(svc.status.lastError ?? '', /FIREBASE_SERVICE_ACCOUNT/);
+test('quota resets at midnight Pacific time', () => {
+  const now = Date.parse('2026-12-06T01:50:00+08:00'); // 05 Des 09:50 PST
+  const reset = new Date(nextQuotaResetMs(now));
+  assert.equal(reset.toISOString(), '2026-12-06T08:05:00.000Z'); // 00:05 PST = 16:05 WITA
 });

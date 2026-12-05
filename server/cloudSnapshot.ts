@@ -22,6 +22,16 @@
  */
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import {
+  BLOB_PART_CHARS,
+  blobParts,
+  collectBlobRefs,
+  flattenPayload,
+  hashValue,
+  restoreBlobs,
+  unflattenEntries,
+  type SeqState,
+} from './snapshotEntries.ts';
 
 export const SNAPSHOT_COLLECTION = 'simahadServerStore';
 const POINTER_DOC = 'pointer';
@@ -30,7 +40,8 @@ const CHUNK_CHARS = 800_000;
 export type CloudCredentialSource = 'EMULATOR' | 'SERVICE_ACCOUNT' | 'CLOUD_RUN';
 
 export interface CloudSnapshotStatus {
-  mode: 'CLOUD' | 'LOCAL_ONLY';
+  /** UNAVAILABLE: ada kredensial tetapi data cloud belum terbaca; server menolak perubahan. */
+  mode: 'CLOUD' | 'LOCAL_ONLY' | 'UNAVAILABLE';
   credentialSource: CloudCredentialSource | null;
   /** Data saat server menyala berasal dari cloud. */
   restoredFromCloud: boolean;
@@ -43,15 +54,12 @@ export interface CloudSnapshotStatus {
   reason: string | null;
   /** Terakhir kali terdeteksi server lain menulis salinan cloud (instance ganda). */
   conflictDetectedAt: string | null;
+  /** Kuota harian Firestore habis; penyimpanan dilanjutkan setelah waktu ini. */
+  quotaPausedUntil: string | null;
+  /** Perkiraan pemakaian kuota oleh penyimpanan ini sejak reset harian terakhir. */
+  usage: { since: string; readUnits: number; writeUnits: number; resetsAt: string };
 }
 
-interface PointerInfo {
-  generation: string;
-  chunkCount: number;
-  sha256: string;
-  savedAt: string;
-  bytes: number;
-}
 
 interface CloudTarget {
   projectId: string;
@@ -167,8 +175,15 @@ class TokenProvider {
 class FirestoreRest {
   private readonly base: string;
   private readonly tokens: TokenProvider;
-  constructor(target: CloudTarget, tokens: TokenProvider, env: NodeJS.ProcessEnv) {
+  private readonly onUsage: (kind: 'read' | 'write', units: number) => void;
+  constructor(
+    target: CloudTarget,
+    tokens: TokenProvider,
+    env: NodeJS.ProcessEnv,
+    onUsage: (kind: 'read' | 'write', units: number) => void = () => undefined
+  ) {
     this.tokens = tokens;
+    this.onUsage = onUsage;
     const host = env.FIRESTORE_EMULATOR_HOST ? `http://${env.FIRESTORE_EMULATOR_HOST}` : 'https://firestore.googleapis.com';
     this.base = `${host}/v1/projects/${encodeURIComponent(target.projectId)}/databases/${encodeURIComponent(target.databaseId || '(default)')}/documents/${SNAPSHOT_COLLECTION}`;
   }
@@ -186,7 +201,9 @@ class FirestoreRest {
     const res = await this.request(docId, { method: 'GET' });
     if (res.status === 404) return null;
     if (!res.ok) throw new FirestoreHttpError(res.status, await res.text().catch(() => ''));
-    const json = (await res.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
+    const text = await res.text();
+    this.onUsage('read', Math.max(1, Math.ceil(text.length / 4096)));
+    const json = JSON.parse(text) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
     return json.fields ?? {};
   }
 
@@ -196,13 +213,16 @@ class FirestoreRest {
         Object.entries(fields).map(([k, v]) => [k, typeof v === 'number' ? { integerValue: String(v) } : { stringValue: v }])
       ),
     };
-    const res = await this.request(docId, { method: 'PATCH', body: JSON.stringify(body) });
+    const payload = JSON.stringify(body);
+    const res = await this.request(docId, { method: 'PATCH', body: payload });
     if (!res.ok) throw new FirestoreHttpError(res.status, await res.text().catch(() => ''));
+    this.onUsage('write', Math.max(1, Math.ceil(payload.length / 1024)));
   }
 
   async remove(docId: string): Promise<void> {
     const res = await this.request(docId, { method: 'DELETE' });
     if (!res.ok && res.status !== 404) throw new FirestoreHttpError(res.status, await res.text().catch(() => ''));
+    this.onUsage('write', 1);
   }
 }
 
@@ -212,7 +232,9 @@ class FirestoreHttpError extends Error {
     super(
       status === 403 || status === 401
         ? `Akun layanan server tidak memiliki izin ke Firestore (HTTP ${status}).`
-        : `Firestore menjawab HTTP ${status}${body ? `: ${body.slice(0, 160)}` : ''}`
+        : status === 429
+          ? 'Kuota harian Firestore habis (HTTP 429). Kuota pulih setiap tengah malam waktu Pasifik (sekitar pukul 15.00–16.00 WITA).'
+          : `Firestore menjawab HTTP ${status}${body ? `: ${body.slice(0, 160)}` : ''}`
     );
     this.status = status;
   }
@@ -245,6 +267,46 @@ export interface CloudSnapshotServiceOptions {
   /** Jeda pengumpulan perubahan sebelum disimpan (ms). */
   debounceMs?: number;
   log?: (msg: string) => void;
+  /** Untuk pengujian: waktu sekarang. */
+  now?: () => number;
+}
+
+interface PointerV3 {
+  format: 'delta-v3';
+  baseGen: string;
+  baseChunks: number;
+  baseSha: string;
+  baseBytes: number;
+  deltaSeq: number;
+  deltaBytes: number;
+  savedAt: string;
+}
+
+const MAX_DELTAS = 150;
+const MIN_COMPACT_BYTES = 200_000;
+const MAX_DELTA_BYTES = 300_000;
+
+function packJson(value: unknown): string {
+  return zlib.gzipSync(Buffer.from(JSON.stringify(value), 'utf-8'), { level: 6 }).toString('base64');
+}
+
+function unpackJson<T>(packed: string): T {
+  return JSON.parse(zlib.gunzipSync(Buffer.from(packed, 'base64')).toString('utf-8')) as T;
+}
+
+/** Tengah malam Waktu Pasifik berikutnya (kuota harian Firestore direset saat itu). */
+export function nextQuotaResetMs(nowMs: number): number {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const [hRaw, m, sec] = fmt.format(new Date(nowMs)).split(':').map(Number);
+  const h = hRaw % 24; // beberapa mesin menulis tengah malam sebagai "24"
+  const elapsed = ((h * 60 + m) * 60 + sec) * 1000;
+  return nowMs - elapsed + 24 * 3600 * 1000 + 5 * 60 * 1000;
 }
 
 export class CloudSnapshotService {
@@ -252,22 +314,30 @@ export class CloudSnapshotService {
   private readonly db: FirestoreRest | null;
   private readonly debounceMs: number;
   private readonly log: (msg: string) => void;
-  private pointer: PointerInfo | null = null;
+  private readonly now: () => number;
+  private pointer: PointerV3 | null = null;
+  /** Salinan lama format v2 yang perlu dimigrasikan pada penyimpanan pertama. */
+  private legacy: { generation: string; chunkCount: number } | null = null;
+  private savedHashes = new Map<string, string>();
+  private seqs: SeqState = new Map();
+  /** id gambar di cloud → jumlah bagiannya. */
+  private knownBlobs = new Map<string, number>();
   /** Hanya true bila isi cloud sudah dibaca dengan pasti saat server menyala. */
   private ready = false;
   private timer: NodeJS.Timeout | null = null;
-  private inFlight: Promise<void> | null = null;
+  private inFlight: Promise<boolean> | null = null;
   private dirty = false;
-  private getPayload: (() => unknown) | null = null;
+  private getPayload: (() => Record<string, unknown>) | null = null;
   readonly status: CloudSnapshotStatus;
 
   constructor(opts: CloudSnapshotServiceOptions) {
     const env = opts.env ?? process.env;
     this.tokens = new TokenProvider(env);
-    this.debounceMs = opts.debounceMs ?? 4000;
+    this.debounceMs = opts.debounceMs ?? 8000;
     this.log = opts.log ?? ((m) => console.log(`[SIMA’HAD Cloud Store] ${m}`));
+    this.now = opts.now ?? Date.now;
     const disabled = env.CLOUD_SNAPSHOT_DISABLED === '1';
-    this.db = !disabled && this.tokens.source ? new FirestoreRest(opts.target, this.tokens, env) : null;
+    this.db = !disabled && this.tokens.source ? new FirestoreRest(opts.target, this.tokens, env, (kind, units) => this.countUsage(kind, units)) : null;
     this.status = {
       mode: 'LOCAL_ONLY',
       credentialSource: this.db ? this.tokens.source : null,
@@ -278,92 +348,216 @@ export class CloudSnapshotService {
       pendingSave: false,
       lastError: this.tokens.configError,
       lastErrorAt: this.tokens.configError ? new Date().toISOString() : null,
-      conflictDetectedAt: null,
       reason: disabled
         ? 'Penyimpanan cloud dimatikan (CLOUD_SNAPSHOT_DISABLED=1).'
         : this.db
           ? null
           : 'Server ini tidak memiliki kredensial Firestore (bukan Cloud Run dan FIREBASE_SERVICE_ACCOUNT belum dipasang).',
+      conflictDetectedAt: null,
+      quotaPausedUntil: null,
+      usage: { since: new Date(this.now()).toISOString(), readUnits: 0, writeUnits: 0, resetsAt: new Date(nextQuotaResetMs(this.now())).toISOString() },
     };
+  }
+
+  private countUsage(kind: 'read' | 'write', units: number): void {
+    if (this.now() >= Date.parse(this.status.usage.resetsAt)) {
+      this.status.usage = { since: new Date(this.now()).toISOString(), readUnits: 0, writeUnits: 0, resetsAt: new Date(nextQuotaResetMs(this.now())).toISOString() };
+    }
+    if (kind === 'read') this.status.usage.readUnits += units;
+    else this.status.usage.writeUnits += units;
   }
 
   private recordError(err: unknown): void {
     this.status.lastError = err instanceof Error ? err.message : String(err);
-    this.status.lastErrorAt = new Date().toISOString();
+    this.status.lastErrorAt = new Date(this.now()).toISOString();
+    if (err instanceof FirestoreHttpError && err.status === 429) {
+      this.status.quotaPausedUntil = new Date(nextQuotaResetMs(this.now())).toISOString();
+    }
     this.log(`Gagal: ${this.status.lastError}`);
   }
 
+  private quotaPaused(): boolean {
+    if (!this.status.quotaPausedUntil) return false;
+    if (this.now() >= Date.parse(this.status.quotaPausedUntil)) {
+      this.status.quotaPausedUntil = null;
+      return false;
+    }
+    return true;
+  }
+
   /**
-   * Dibaca sekali saat server menyala, sebelum data dipakai.
-   * Mengembalikan payload cloud (bila ada). Bila cloud tidak dapat dibaca dengan pasti,
-   * penyimpanan ke cloud dinonaktifkan agar data lama di cloud tidak tertimpa.
+   * Dibaca saat server menyala, sebelum data dipakai. Mengembalikan payload cloud (bila ada).
+   * Bila cloud tidak dapat dibaca dengan pasti, mode menjadi UNAVAILABLE (server menolak
+   * perubahan dan mencoba lagi) atau LOCAL_ONLY (tanpa izin), dan cloud tidak pernah ditimpa.
    */
   async loadAtBoot<T>(): Promise<{ payload: T; savedAt: string } | null> {
     if (!this.db) return null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const fields = await this.db.get(POINTER_DOC);
+        const result = await this.readAll<T>();
         this.ready = true;
         this.status.mode = 'CLOUD';
         this.status.reason = null;
-        if (!fields) {
+        if (!result) {
           this.log('Belum ada salinan data di cloud; salinan pertama akan dibuat otomatis.');
           return null;
         }
-        const pointer: PointerInfo = {
-          generation: fields.generation?.stringValue ?? '',
-          chunkCount: Number(fields.chunkCount?.integerValue ?? 0),
-          sha256: fields.sha256?.stringValue ?? '',
-          savedAt: fields.savedAt?.stringValue ?? '',
-          bytes: Number(fields.bytes?.integerValue ?? 0),
-        };
-        const chunks: string[] = [];
-        for (let i = 0; i < pointer.chunkCount; i++) {
-          const chunk = await this.db.get(`${pointer.generation}_${i}`);
-          if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} salinan data di cloud tidak ditemukan.`);
-          chunks.push(chunk.data.stringValue);
-        }
-        const payload = decodeSnapshot<T>(chunks, pointer.sha256);
-        this.pointer = pointer;
         this.status.restoredFromCloud = true;
-        this.status.restoredSavedAt = pointer.savedAt;
-        this.status.lastSavedAt = pointer.savedAt;
-        this.status.lastSavedBytes = pointer.bytes;
-        this.log(`Data dipulihkan dari cloud (disimpan ${pointer.savedAt}).`);
-        return { payload, savedAt: pointer.savedAt };
+        this.status.restoredSavedAt = result.savedAt;
+        this.status.lastSavedAt = result.savedAt;
+        this.log(`Data dipulihkan dari cloud (disimpan ${result.savedAt}).`);
+        return result;
       } catch (err) {
         this.ready = false;
         this.recordError(err);
-        const permanent = err instanceof FirestoreHttpError && (err.status === 401 || err.status === 403 || err.status === 404);
-        if (permanent || attempt === 3) break;
+        const status = err instanceof FirestoreHttpError ? err.status : 0;
+        if (status === 401 || status === 403) {
+          this.status.mode = 'LOCAL_ONLY';
+          this.status.reason = 'Akun layanan server tidak memiliki izin ke Firestore.';
+          return null;
+        }
+        if (status === 429 || attempt === 3) break;
         await new Promise((r) => setTimeout(r, attempt * 1500));
       }
     }
-    this.status.mode = 'LOCAL_ONLY';
-    this.status.reason =
-      'Server tidak dapat membaca salinan data di cloud saat menyala. Penyimpanan ke cloud dihentikan sementara agar data lama di cloud tidak tertimpa.';
+    this.status.mode = 'UNAVAILABLE';
+    this.status.reason = this.quotaPaused()
+      ? 'Kuota harian Firestore habis sehingga data belum bisa dibaca. Perubahan data ditolak sementara agar data di cloud tidak tertimpa; server mencoba lagi otomatis setelah kuota pulih.'
+      : 'Data di cloud belum bisa dibaca. Perubahan data ditolak sementara agar data di cloud tidak tertimpa; server mencoba lagi otomatis.';
     return null;
   }
 
+  /** Coba lagi membaca cloud saat mode UNAVAILABLE. */
+  async retryBoot<T>(force = false): Promise<{ payload: T; savedAt: string } | null | 'FAILED'> {
+    if (!this.db || this.status.mode !== 'UNAVAILABLE') return 'FAILED';
+    if (!force && this.quotaPaused()) return 'FAILED';
+    try {
+      const result = await this.readAll<T>();
+      this.status.quotaPausedUntil = null;
+      this.ready = true;
+      this.status.mode = 'CLOUD';
+      this.status.reason = null;
+      if (result) {
+        this.status.restoredFromCloud = true;
+        this.status.restoredSavedAt = result.savedAt;
+        this.status.lastSavedAt = result.savedAt;
+        this.log(`Data dipulihkan dari cloud (disimpan ${result.savedAt}).`);
+      }
+      if (this.getPayload && (this.legacy || !result)) this.schedule();
+      return result;
+    } catch (err) {
+      this.recordError(err);
+      return 'FAILED';
+    }
+  }
+
+  /** Waktu tunggu sebelum retryBoot berikutnya (ms). */
+  retryDelayMs(): number {
+    if (this.status.quotaPausedUntil) return Math.max(60_000, Date.parse(this.status.quotaPausedUntil) - this.now());
+    return 5 * 60_000;
+  }
+
+  private async readAll<T>(): Promise<{ payload: T; savedAt: string } | null> {
+    const db = this.db!;
+    const fields = await db.get(POINTER_DOC);
+    if (!fields) return null;
+    const str = (k: string) => fields[k]?.stringValue ?? '';
+    const int = (k: string) => Number(fields[k]?.integerValue ?? 0);
+
+    if (str('format') !== 'delta-v3') {
+      // Format v2: satu salinan utuh terkompresi.
+      const generation = str('generation');
+      const chunkCount = int('chunkCount');
+      const chunks: string[] = [];
+      for (let i = 0; i < chunkCount; i++) {
+        const chunk = await db.get(`${generation}_${i}`);
+        if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} salinan data di cloud tidak ditemukan.`);
+        chunks.push(chunk.data.stringValue);
+      }
+      const payload = decodeSnapshot<T>(chunks, str('sha256'));
+      this.legacy = { generation, chunkCount };
+      this.pointer = null;
+      this.savedHashes = new Map();
+      this.seqs = new Map();
+      this.knownBlobs = new Map();
+      return { payload, savedAt: str('savedAt') };
+    }
+
+    const pointer: PointerV3 = {
+      format: 'delta-v3',
+      baseGen: str('baseGen'),
+      baseChunks: int('baseChunks'),
+      baseSha: str('baseSha'),
+      baseBytes: int('baseBytes'),
+      deltaSeq: int('deltaSeq'),
+      deltaBytes: int('deltaBytes'),
+      savedAt: str('savedAt'),
+    };
+    const baseParts: string[] = [];
+    for (let i = 0; i < pointer.baseChunks; i++) {
+      const chunk = await db.get(`b_${pointer.baseGen}_${i}`);
+      if (!chunk?.data?.stringValue) throw new Error(`Bagian ${i + 1} data dasar di cloud tidak ditemukan.`);
+      baseParts.push(chunk.data.stringValue);
+    }
+    const entryObj = decodeSnapshot<Record<string, unknown>>(baseParts, pointer.baseSha);
+    const entries = new Map(Object.entries(entryObj));
+    for (let seq = 1; seq <= pointer.deltaSeq; seq++) {
+      const doc = await db.get(`d_${pointer.baseGen}_${seq}`);
+      if (!doc?.data?.stringValue) throw new Error(`Catatan perubahan ke-${seq} di cloud tidak ditemukan.`);
+      const delta = unpackJson<{ u: Record<string, unknown>; r: string[] }>(doc.data.stringValue);
+      for (const [k, v] of Object.entries(delta.u)) entries.set(k, v);
+      for (const k of delta.r) entries.delete(k);
+    }
+    const { payload: marked, seqs } = unflattenEntries(entries);
+    const refs = collectBlobRefs(marked);
+    const blobData = new Map<string, string>();
+    for (const [id, parts] of refs) {
+      let data = '';
+      for (let i = 0; i < parts; i++) {
+        const doc = await db.get(`x_${id}_${i}`);
+        if (!doc?.data?.stringValue) throw new Error(`Gambar ${id.slice(0, 8)} di cloud tidak lengkap.`);
+        data += doc.data.stringValue;
+      }
+      blobData.set(id, data);
+    }
+    const payload = restoreBlobs(marked, blobData) as T;
+
+    this.pointer = pointer;
+    this.legacy = null;
+    this.savedHashes = new Map([...entries].map(([k, v]) => [k, hashValue(v)]));
+    this.seqs = seqs;
+    this.knownBlobs = new Map(refs);
+    this.status.lastSavedBytes = pointer.baseBytes + pointer.deltaBytes;
+    return { payload, savedAt: pointer.savedAt };
+  }
+
   /** Sumber data yang akan disimpan; dipanggil saat penyimpanan berjalan. */
-  attach(getPayload: () => unknown): void {
+  attach(getPayload: () => Record<string, unknown>): void {
     this.getPayload = getPayload;
+    if (this.enabled && this.legacy) this.schedule();
   }
 
   get enabled(): boolean {
     return Boolean(this.db && this.ready);
   }
 
-  /** Jadwalkan penyimpanan (dikumpulkan beberapa detik agar hemat kuota). */
+  /** Server menolak perubahan karena data cloud belum terbaca. */
+  get blocksWrites(): boolean {
+    return this.status.mode === 'UNAVAILABLE';
+  }
+
+  /** Jadwalkan penyimpanan (perubahan dikumpulkan beberapa detik agar hemat kuota). */
   schedule(): void {
     if (!this.enabled) return;
     this.dirty = true;
     this.status.pendingSave = true;
     if (this.timer) return;
+    const wait = this.quotaPaused() ? Date.parse(this.status.quotaPausedUntil!) - this.now() : this.debounceMs;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.flush();
-    }, this.debounceMs);
+    }, Math.min(wait, 2 ** 31 - 1));
+    this.timer.unref?.();
   }
 
   /** Simpan perubahan yang tertunda sekarang dan tunggu sampai selesai. */
@@ -378,20 +572,25 @@ export class CloudSnapshotService {
       this.status.pendingSave = false;
       return true;
     }
+    if (this.quotaPaused()) {
+      this.schedule();
+      return false;
+    }
     this.dirty = false;
-    const run = this.writeSnapshot(this.getPayload());
-    this.inFlight = run.then(() => undefined);
+    const run = this.writeChanges(this.getPayload());
+    this.inFlight = run;
     const ok = await run;
     this.inFlight = null;
     if (!ok) {
-      // Coba lagi nanti tanpa menghentikan server.
       this.dirty = true;
       this.status.pendingSave = true;
       if (!this.timer) {
+        const wait = this.quotaPaused() ? Date.parse(this.status.quotaPausedUntil!) - this.now() : 60_000;
         this.timer = setTimeout(() => {
           this.timer = null;
           void this.flush();
-        }, 30_000);
+        }, Math.min(wait, 2 ** 31 - 1));
+    this.timer.unref?.();
       }
       return false;
     }
@@ -400,43 +599,90 @@ export class CloudSnapshotService {
     return true;
   }
 
-  /** Paksa penyimpanan penuh (tombol "Simpan ke cloud sekarang"). */
+  /** Paksa penyimpanan (tombol "Simpan ke cloud sekarang"). */
   async saveNow(): Promise<boolean> {
     if (!this.enabled) return false;
+    // Permintaan manual: coba walau sedang menunggu reset kuota (mis. setelah billing diaktifkan).
+    this.status.quotaPausedUntil = null;
     this.dirty = true;
     return this.flush();
   }
 
-  private async writeSnapshot(payload: unknown): Promise<boolean> {
+  private async writeChanges(payload: Record<string, unknown>): Promise<boolean> {
     const db = this.db!;
     try {
-      const { chunks, sha256, bytes } = encodeSnapshot(payload);
-      if (this.pointer && this.pointer.sha256 === sha256) return true;
+      const flat = flattenPayload(payload, this.seqs);
+      const hashes = new Map<string, string>();
+      for (const [k, v] of flat.entries) hashes.set(k, hashValue(v));
+      const upserts = [...hashes].filter(([k, h]) => this.savedHashes.get(k) !== h).map(([k]) => k);
+      const removes = [...this.savedHashes.keys()].filter((k) => !hashes.has(k));
+      const newBlobs = [...flat.blobs].filter(([id]) => !this.knownBlobs.has(id));
+      if (!upserts.length && !removes.length && !newBlobs.length && !this.legacy && this.pointer) return true;
+
       // Deteksi server lain (beberapa instance Cloud Run) yang menulis salinan berbeda.
       const live = await db.get(POINTER_DOC);
-      const liveGeneration = live?.generation?.stringValue ?? null;
-      if (liveGeneration && liveGeneration !== (this.pointer?.generation ?? null)) {
-        this.status.conflictDetectedAt = new Date().toISOString();
+      const liveSaved = live?.savedAt?.stringValue ?? null;
+      const expected = this.pointer?.savedAt ?? (this.legacy ? liveSaved : null);
+      if (liveSaved && liveSaved !== expected) {
+        this.status.conflictDetectedAt = new Date(this.now()).toISOString();
         this.log('Peringatan: salinan di cloud ditulis oleh server lain. Atur Cloud Run agar hanya berjalan 1 instance.');
       }
-      const savedAt = new Date().toISOString();
-      const generation = `g${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-      for (let i = 0; i < chunks.length; i++) {
-        await db.put(`${generation}_${i}`, { data: chunks[i] });
+
+      for (const [id, data] of newBlobs) {
+        const parts = blobParts(data);
+        for (let i = 0; i < parts; i++) {
+          await db.put(`x_${id}_${i}`, { data: data.slice(i * BLOB_PART_CHARS, (i + 1) * BLOB_PART_CHARS) });
+        }
+        this.knownBlobs.set(id, parts);
       }
-      const next: PointerInfo = { generation, chunkCount: chunks.length, sha256, savedAt, bytes };
-      await db.put(POINTER_DOC, { ...next });
-      const previous = this.pointer;
-      this.pointer = next;
+
+      const savedAt = new Date(this.now()).toISOString();
+      const delta = packJson({ u: Object.fromEntries(upserts.map((k) => [k, flat.entries.get(k)])), r: removes });
+      const p = this.pointer;
+      const compact =
+        !p ||
+        Boolean(this.legacy) ||
+        p.deltaSeq + 1 > MAX_DELTAS ||
+        delta.length > MAX_DELTA_BYTES ||
+        p.deltaBytes + delta.length > Math.max(MIN_COMPACT_BYTES, p.baseBytes);
+
+      if (compact) {
+        const enc = encodeSnapshot(Object.fromEntries(flat.entries));
+        const gen = `g${this.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+        for (let i = 0; i < enc.chunks.length; i++) await db.put(`b_${gen}_${i}`, { data: enc.chunks[i] });
+        const baseBytes = enc.chunks.reduce((n, c) => n + c.length, 0);
+        const next: PointerV3 = { format: 'delta-v3', baseGen: gen, baseChunks: enc.chunks.length, baseSha: enc.sha256, baseBytes, deltaSeq: 0, deltaBytes: 0, savedAt };
+        await db.put(POINTER_DOC, { ...next });
+        // Bersihkan salinan lama dan gambar yang tidak lagi dipakai.
+        if (p) {
+          for (let i = 0; i < p.baseChunks; i++) await db.remove(`b_${p.baseGen}_${i}`).catch(() => undefined);
+          for (let s = 1; s <= p.deltaSeq; s++) await db.remove(`d_${p.baseGen}_${s}`).catch(() => undefined);
+        }
+        if (this.legacy) {
+          for (let i = 0; i < this.legacy.chunkCount; i++) await db.remove(`${this.legacy.generation}_${i}`).catch(() => undefined);
+          this.legacy = null;
+        }
+        for (const [id, parts] of [...this.knownBlobs]) {
+          if (flat.blobs.has(id)) continue;
+          for (let i = 0; i < parts; i++) await db.remove(`x_${id}_${i}`).catch(() => undefined);
+          this.knownBlobs.delete(id);
+        }
+        this.pointer = next;
+        this.status.lastSavedBytes = baseBytes;
+      } else {
+        const seq = p!.deltaSeq + 1;
+        await db.put(`d_${p!.baseGen}_${seq}`, { data: delta });
+        const next: PointerV3 = { ...p!, deltaSeq: seq, deltaBytes: p!.deltaBytes + delta.length, savedAt };
+        await db.put(POINTER_DOC, { ...next });
+        this.pointer = next;
+        this.status.lastSavedBytes = next.baseBytes + next.deltaBytes;
+      }
+
+      this.savedHashes = hashes;
+      this.seqs = flat.seqs;
       this.status.lastSavedAt = savedAt;
-      this.status.lastSavedBytes = bytes;
       this.status.lastError = null;
       this.status.lastErrorAt = null;
-      if (previous) {
-        for (let i = 0; i < previous.chunkCount; i++) {
-          await db.remove(`${previous.generation}_${i}`).catch(() => undefined);
-        }
-      }
       return true;
     } catch (err) {
       this.recordError(err);
