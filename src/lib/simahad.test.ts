@@ -1030,3 +1030,138 @@ test('Google Drive automatic backup helpers filter mutations, build non-destruct
   assert.equal(formatFileSizeShort(2048), '2.0 KB');
 });
 
+
+// ===========================================================================
+// PEMBINAAN KEAGAMAAN
+// ===========================================================================
+import {
+  computeMemorizationProgress,
+  JUZ_AYAH_COUNTS,
+  juzOfAyah,
+  SURAHS,
+  TOTAL_AYAH,
+  validateAyahRange,
+} from './quranCatalog';
+import {
+  buildReligiousStudentSummary,
+  canRecordHalaqahMeeting,
+  computeMutabaahScore,
+  computeTahfidzFinalScore,
+  countWeeklyMufradat,
+  ensureReligiousCollections,
+  gradeTahfidzScore,
+  isMutabaahDateEditable,
+  summarizeHalaqahForStudent,
+} from './religiousCoaching';
+
+test('katalog mushaf: 114 surah, 6.236 ayat, 30 juz utuh', () => {
+  assert.equal(SURAHS.length, 114);
+  assert.equal(TOTAL_AYAH, 6236);
+  assert.equal(JUZ_AYAH_COUNTS.length, 30);
+  assert.equal(JUZ_AYAH_COUNTS.reduce((a, b) => a + b, 0), 6236);
+  assert.equal(JUZ_AYAH_COUNTS[29], 564); // Juz 30: An-Naba' s.d. An-Nas
+  assert.equal(juzOfAyah(2, 141), 1);
+  assert.equal(juzOfAyah(2, 142), 2);
+  assert.equal(juzOfAyah(114, 6), 30);
+});
+
+test('validasi rentang ayat setoran', () => {
+  assert.equal(validateAyahRange(1, 1, 7), null);
+  assert.match(validateAyahRange(1, 1, 8) ?? '', /7 ayat/);
+  assert.ok(validateAyahRange(115, 1, 1));
+  assert.ok(validateAyahRange(2, 10, 5));
+});
+
+test('progres hafalan menggabungkan rentang tumpang tindih tanpa hitung ganda', () => {
+  const p = computeMemorizationProgress([
+    { surahNumber: 78, ayahFrom: 1, ayahTo: 20 },
+    { surahNumber: 78, ayahFrom: 11, ayahTo: 40 },
+  ]);
+  assert.equal(p.memorizedAyah, 40);
+  assert.deepEqual(p.completedSurahs, [78]);
+  assert.equal(p.completedJuz.length, 0);
+
+  const juz30 = SURAHS.filter((s) => s.number >= 78).map((s) => ({ surahNumber: s.number, ayahFrom: 1, ayahTo: s.ayahCount }));
+  const full = computeMemorizationProgress(juz30);
+  assert.deepEqual(full.completedJuz, [30]);
+  assert.equal(full.juzEquivalent, 1);
+  assert.equal(full.perJuzPercent[29], 100);
+});
+
+test('predikat dan nilai akhir setoran tahfidz', () => {
+  assert.equal(computeTahfidzFinalScore(90, 80), 86);
+  assert.deepEqual(gradeTahfidzScore(90), { grade: 'Mumtaz', passed: true });
+  assert.deepEqual(gradeTahfidzScore(60), { grade: 'Maqbul', passed: true });
+  assert.equal(gradeTahfidzScore(59).passed, false);
+});
+
+test('skor mutaba’ah: udzur tidak mengurangi, puasa sunnah sebagai bonus', () => {
+  const allJamaah = { subuh: 'JAMAAH', dzuhur: 'JAMAAH', ashar: 'JAMAAH', maghrib: 'JAMAAH', isya: 'JAMAAH' } as const;
+  const perfect = {
+    prayers: allJamaah,
+    tilawahPages: 2,
+    qiyamulLail: true,
+    dhuha: true,
+    puasaSunnah: false,
+    dzikirPagi: true,
+    dzikirPetang: true,
+  };
+  assert.equal(computeMutabaahScore(perfect, 2), 100);
+  assert.equal(computeMutabaahScore({ ...perfect, puasaSunnah: true }, 2), 100);
+
+  const udzur = { ...perfect, prayers: { subuh: 'UDZUR', dzuhur: 'UDZUR', ashar: 'UDZUR', maghrib: 'UDZUR', isya: 'UDZUR' } as const };
+  assert.equal(computeMutabaahScore(udzur, 2), 100);
+
+  const empty = {
+    prayers: { subuh: 'TIDAK', dzuhur: 'TIDAK', ashar: 'TIDAK', maghrib: 'TIDAK', isya: 'TIDAK' } as const,
+    tilawahPages: 0,
+    qiyamulLail: false,
+    dhuha: false,
+    puasaSunnah: false,
+    dzikirPagi: false,
+    dzikirPetang: false,
+  };
+  assert.equal(computeMutabaahScore(empty, 2), 0);
+});
+
+test('jendela pengisian mutaba’ah: hari ini dan 2 hari sebelumnya', () => {
+  assert.equal(isMutabaahDateEditable('2026-12-05', '2026-12-05'), true);
+  assert.equal(isMutabaahDateEditable('2026-12-03', '2026-12-05'), true);
+  assert.equal(isMutabaahDateEditable('2026-12-02', '2026-12-05'), false);
+  assert.equal(isMutabaahDateEditable('2026-12-06', '2026-12-05'), false);
+  assert.equal(isMutabaahDateEditable('2026-02-30', '2026-12-05'), false);
+});
+
+test('rekap halaqah, mufradat mingguan, dan hak pencatatan pertemuan', () => {
+  const meetings = [
+    { entries: [{ studentId: 's1', attendance: 'HADIR', score: 80 }] },
+    { entries: [{ studentId: 's1', attendance: 'IZIN', score: null }] },
+    { entries: [{ studentId: 's1', attendance: 'HADIR', score: 90 }] },
+  ] as never;
+  assert.deepEqual(summarizeHalaqahForStudent(meetings, 's1'), { meetings: 3, present: 2, attendanceRate: 67, averageScore: 85 });
+
+  const records = [
+    { studentId: 's1', recordType: 'SETORAN_MUFRADAT', language: 'ARAB', date: '2026-12-05', wordCount: 10 },
+    { studentId: 's1', recordType: 'SETORAN_MUFRADAT', language: 'INGGRIS', date: '2026-11-29', wordCount: 5 },
+    { studentId: 's1', recordType: 'SETORAN_MUFRADAT', language: 'ARAB', date: '2026-11-28', wordCount: 99 },
+    { studentId: 's1', recordType: 'PELANGGARAN_ZONA', language: 'ARAB', date: '2026-12-04', wordCount: 0 },
+  ] as never;
+  assert.equal(countWeeklyMufradat(records, 's1', '2026-12-05'), 15);
+  assert.equal(countWeeklyMufradat(records, 's1', '2026-12-05', 'ARAB'), 10);
+
+  const group = { teacherId: 'usr_mudabbir_1', dormitoryId: 'dorm_putra' } as never;
+  assert.equal(canRecordHalaqahMeeting({ id: 'usr_mudabbir_1', role: 'MUDABBIR' } as never, group), true);
+  assert.equal(canRecordHalaqahMeeting({ id: 'usr_mudabbir_2', role: 'MUDABBIR' } as never, group), false);
+  assert.equal(canRecordHalaqahMeeting({ id: 'p', role: 'PENGASUH', scopeDormitoryId: 'dorm_putri' } as never, group), false);
+  assert.equal(canRecordHalaqahMeeting({ id: 'p', role: 'PENGASUH', scopeDormitoryId: 'dorm_putra' } as never, group), true);
+});
+
+test('dataset lama tanpa koleksi keagamaan dinormalisasi aman', () => {
+  const legacy = {} as never;
+  const normalized = ensureReligiousCollections(legacy);
+  assert.deepEqual(normalized.tahfidzRecords, []);
+  assert.equal(normalized.religiousSettings.tahfidzTargetJuz, 2);
+  const summary = buildReligiousStudentSummary(normalized, 's1', '2026-12-05');
+  assert.equal(summary.tahfidz.memorizedAyah, 0);
+  assert.equal(summary.mutabaah7d.averageScore, null);
+});

@@ -1,4 +1,13 @@
 import { generateDynamicQrToken } from '../src/lib/qrTokenEngine.ts';
+import {
+  buildDefaultReligiousSettings,
+  computeMutabaahScore,
+  computeTahfidzFinalScore,
+  gradeTahfidzScore,
+  shiftDate,
+  todayWitaDate,
+} from '../src/lib/religiousCoaching.ts';
+import { SURAHS } from '../src/lib/quranCatalog.ts';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
@@ -1323,7 +1332,203 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     registrationRequests: [],
     passwordResetRequests: [],
     auditLogs,
+    ...buildSyntheticReligiousCoaching(students, staffUsers, nowIso),
     demoSeeded: true,
+  };
+}
+
+/**
+ * Data contoh Pembinaan Keagamaan (hanya untuk mode simulasi/demo): setoran hafalan Juz 30,
+ * dua halaqah (tahsin putra & kajian kitab putri), setoran mufradat, dan mutaba'ah 5 hari terakhir.
+ */
+function buildSyntheticReligiousCoaching(students: Student[], staffUsers: UserAccount[], nowIso: string) {
+  const today = todayWitaDate(new Date(nowIso));
+  const findStaff = (id: string) => staffUsers.find((u) => u.id === id);
+  const putra = students.filter((s) => s.floorId === 'floor_putra_1').slice(0, 8);
+  const putri = students.filter((s) => s.floorId === 'floor_putri_1').slice(0, 8);
+  const examinerPutra = findStaff('usr_pengasuh_2') ?? staffUsers[0];
+  const examinerPutri = findStaff('usr_pengasuh_4') ?? staffUsers[0];
+
+  // Urutan hafalan Juz 30 dari An-Naba' (78) ke atas.
+  const juz30Order = [78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90];
+  const tahfidzRecords: SimahadDataset['tahfidzRecords'] = [];
+  [...putra, ...putri].forEach((stu, idx) => {
+    const examiner = stu.gender === 'PUTRA' ? examinerPutra : examinerPutri;
+    const surahCount = 2 + (idx % 6);
+    juz30Order.slice(0, surahCount).forEach((surahNumber, k) => {
+      const surah = SURAHS[surahNumber - 1];
+      const fluency = 68 + ((idx * 7 + k * 5) % 30);
+      const tajwid = 65 + ((idx * 5 + k * 3) % 32);
+      const finalScore = computeTahfidzFinalScore(fluency, tajwid);
+      const { grade, passed } = gradeTahfidzScore(finalScore);
+      tahfidzRecords.push({
+        id: `thf_demo_${idx}_${k}`,
+        studentId: stu.id,
+        studentName: stu.fullName,
+        nim: stu.nim,
+        floorId: stu.floorId,
+        date: shiftDate(today, -((surahCount - k) * 3)),
+        depositType: 'ZIYADAH',
+        surahNumber,
+        ayahFrom: 1,
+        ayahTo: surah.ayahCount,
+        fluencyScore: fluency,
+        tajwidScore: tajwid,
+        finalScore,
+        grade,
+        passed,
+        note: passed ? 'Lancar, perhatikan panjang pendek mad.' : 'Masih tersendat, wajib mengulang setoran.',
+        examinerId: examiner.id,
+        examinerName: examiner.fullName,
+        createdAt: nowIso,
+      });
+    });
+  });
+
+  const toMembers = (list: Student[]) => list.map((s) => ({ studentId: s.id, studentName: s.fullName, nim: s.nim }));
+  const halaqahGroups: SimahadDataset['halaqahGroups'] = [
+    {
+      id: 'hlq_demo_tahsin_putra',
+      name: 'Halaqah Tahsin Putra A',
+      programType: 'TAHSIN',
+      subject: 'Tahsin Jilid 3 — Hukum Nun Sukun & Tanwin',
+      teacherId: examinerPutra.id,
+      teacherName: examinerPutra.fullName,
+      dormitoryId: 'dorm_putra',
+      schedule: 'Senin & Kamis, ba’da Subuh (05.15–06.15 WITA)',
+      members: toMembers(putra),
+      active: true,
+      createdById: examinerPutra.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'hlq_demo_kitab_putri',
+      name: 'Kajian Kitab Putri A',
+      programType: 'KAJIAN_KITAB',
+      subject: 'Ta’lim al-Muta’allim — Az-Zarnuji',
+      teacherId: examinerPutri.id,
+      teacherName: examinerPutri.fullName,
+      dormitoryId: 'dorm_putri',
+      schedule: 'Selasa & Jumat, ba’da Maghrib (18.45–19.30 WITA)',
+      members: toMembers(putri),
+      active: true,
+      createdById: examinerPutri.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+  const materials = {
+    hlq_demo_tahsin_putra: ['Izhar Halqi', 'Idgham Bighunnah & Bilaghunnah', 'Iqlab & Ikhfa’ Haqiqi'],
+    hlq_demo_kitab_putri: ['Muqaddimah: Hakikat Ilmu dan Keutamaannya', 'Fasal Niat dalam Menuntut Ilmu', 'Fasal Memilih Guru dan Teman'],
+  } as const;
+  const halaqahMeetings: SimahadDataset['halaqahMeetings'] = [];
+  halaqahGroups.forEach((g) => {
+    materials[g.id as keyof typeof materials].forEach((material, m) => {
+      halaqahMeetings.push({
+        id: `hlm_demo_${g.id}_${m}`,
+        groupId: g.id,
+        date: shiftDate(today, -(3 - m) * 4),
+        meetingNumber: m + 1,
+        material,
+        entries: g.members.map((mem, i) => {
+          const attendance = (i + m) % 9 === 4 ? 'IZIN' : (i + m) % 11 === 7 ? 'ALPA' : 'HADIR';
+          return {
+            studentId: mem.studentId,
+            studentName: mem.studentName,
+            attendance,
+            score: attendance === 'HADIR' ? 70 + ((i * 3 + m * 7) % 28) : null,
+            note: '',
+          };
+        }),
+        generalNote: 'Pertemuan berjalan tertib.',
+        recordedById: g.teacherId,
+        recordedByName: g.teacherName,
+        createdAt: nowIso,
+      });
+    });
+  });
+
+  const languageRecords: SimahadDataset['languageRecords'] = [];
+  const languageLevels: SimahadDataset['languageLevels'] = [];
+  [...putra.slice(0, 5), ...putri.slice(0, 5)].forEach((stu, idx) => {
+    const recorder = stu.gender === 'PUTRA' ? findStaff('usr_mudabbir_1') ?? examinerPutra : findStaff('usr_mudabbir_4') ?? examinerPutri;
+    for (let d = 0; d < 4; d += 1) {
+      const wordCount = 5 + ((idx + d) % 6);
+      languageRecords.push({
+        id: `lng_demo_${idx}_${d}`,
+        studentId: stu.id,
+        studentName: stu.fullName,
+        nim: stu.nim,
+        floorId: stu.floorId,
+        language: d % 2 === 0 ? 'ARAB' : 'INGGRIS',
+        recordType: 'SETORAN_MUFRADAT',
+        date: shiftDate(today, -(d * 2 + 1)),
+        wordCount,
+        vocabulary: d % 2 === 0 ? 'كِتَابٌ (buku), قَلَمٌ (pena), سَرِيْرٌ (ranjang), نَافِذَةٌ (jendela), بَابٌ (pintu)' : 'bucket, broom, pillow, blanket, cupboard',
+        score: 75 + ((idx * 4 + d) % 20),
+        note: '',
+        recordedById: recorder.id,
+        recordedByName: recorder.fullName,
+        createdAt: nowIso,
+      });
+    }
+    languageLevels.push({
+      id: `lvl_demo_${idx}`,
+      studentId: stu.id,
+      language: 'ARAB',
+      level: idx % 3 === 0 ? 'MUTAWASSITH' : 'MUBTADI',
+      note: 'Hasil tes penempatan awal semester.',
+      assessedById: recorder.id,
+      assessedByName: recorder.fullName,
+      assessedAt: nowIso,
+    });
+  });
+
+  const mutabaahEntries: SimahadDataset['mutabaahEntries'] = [];
+  const settings = buildDefaultReligiousSettings(nowIso);
+  [...putra, ...putri].forEach((stu, idx) => {
+    for (let d = 1; d <= 5; d += 1) {
+      const pick = (seed: number) => (seed % 7 === 0 ? 'MUNFARID' : seed % 13 === 0 ? 'TIDAK' : 'JAMAAH') as 'JAMAAH' | 'MUNFARID' | 'TIDAK';
+      const prayers = {
+        subuh: pick(idx + d * 3),
+        dzuhur: pick(idx * 2 + d),
+        ashar: pick(idx + d * 5 + 1),
+        maghrib: 'JAMAAH' as const,
+        isya: pick(idx * 3 + d + 2),
+      };
+      const base = {
+        prayers,
+        tilawahPages: (idx + d) % 4,
+        qiyamulLail: (idx + d) % 3 === 0,
+        dhuha: (idx + d) % 2 === 0,
+        puasaSunnah: d === 4 && idx % 2 === 0,
+        dzikirPagi: (idx + d) % 5 !== 0,
+        dzikirPetang: (idx + d) % 4 !== 0,
+      };
+      mutabaahEntries.push({
+        id: `mtb_demo_${idx}_${d}`,
+        studentId: stu.id,
+        studentName: stu.fullName,
+        floorId: stu.floorId,
+        date: shiftDate(today, -d),
+        ...base,
+        note: '',
+        scorePercent: computeMutabaahScore(base, settings.tilawahTargetPages),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+  });
+
+  return {
+    tahfidzRecords,
+    halaqahGroups,
+    halaqahMeetings,
+    languageRecords,
+    languageLevels,
+    mutabaahEntries,
+    religiousSettings: settings,
   };
 }
 
@@ -1391,6 +1596,13 @@ export function createEmptyDataset(): SimahadDataset {
     registrationRequests: [],
     passwordResetRequests: [],
     auditLogs: [],
+    tahfidzRecords: [],
+    halaqahGroups: [],
+    halaqahMeetings: [],
+    languageRecords: [],
+    languageLevels: [],
+    mutabaahEntries: [],
+    religiousSettings: buildDefaultReligiousSettings(nowIso),
     demoSeeded: false,
   };
 }

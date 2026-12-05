@@ -167,6 +167,19 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pada menu Evaluasi & LHPM, gunakan filter periode untuk melihat rincian skor pembinaan serta riwayat lintas semester yang telah dipublikasikan lembaga.',
         ],
       },
+      {
+        number: '05.',
+        title: 'Mengisi Mutaba’ah Yaumiyah & Memantau Capaian Keagamaan',
+        menuPath: 'Menu Pembinaan Keagamaan: Mutaba’ah Yaumiyah · Tahfidz · Halaqah · Program Bahasa',
+        summary: 'Catat amalan harian secara mandiri dan pantau progres hafalan, halaqah, serta setoran mufradat Anda.',
+        details: [
+          'Buka Mutaba’ah Yaumiyah, tandai setiap salat wajib (Berjamaah, Sendiri, Terlewat, atau Udzur), isi jumlah halaman tilawah, lalu centang amalan sunnah yang dikerjakan dan klik Simpan.',
+          'Lembar mutaba’ah dapat diisi atau diperbaiki untuk hari ini dan dua hari sebelumnya. Menyimpan ulang akan meminta peninjauan ulang dari pembina.',
+          'Menu Tahfidz Al-Qur’an menampilkan peta 30 juz, total hafalan, capaian target periode, dan riwayat setoran yang disimak musyrif/mudabbir.',
+          'Menu Halaqah dan Program Bahasa menampilkan kehadiran, nilai pertemuan, level bahasa, serta jumlah kosakata yang telah disetor pekan ini.',
+        ],
+        note: 'Isi mutaba’ah dengan jujur — lembar ini adalah sarana muhasabah dan menjadi acuan pembina saat menyusun LHPM.',
+      },
     ],
   },
   {
@@ -211,6 +224,18 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Apabila terdapat fasilitas kamar yang rusak (lampu, kran air, kunci, kipas, dsb.), masuk ke Manajemen Asrama lalu klik Lapor Fasilitas agar segera ditindaklanjuti pengelola.',
         ],
       },
+      {
+        number: '04.',
+        title: 'Menyimak Setoran Hafalan, Mufradat & Meninjau Mutaba’ah',
+        menuPath: 'Menu Tahfidz Al-Qur’an · Program Bahasa · Mutaba’ah Yaumiyah',
+        summary: 'Catat setoran hafalan dan kosakata mahasantri binaan, lalu beri paraf pada lembar mutaba’ah harian mereka.',
+        details: [
+          'Pada menu Tahfidz Al-Qur’an, klik Catat Setoran, pilih mahasantri, jenis setoran (ziyadah/murajaah), surah dan rentang ayat, lalu isi nilai kelancaran dan tajwid. Predikat dihitung otomatis.',
+          'Pada menu Program Bahasa, catat setoran mufradat/vocabulary harian atau pelanggaran zona wajib berbahasa.',
+          'Pada menu Mutaba’ah Yaumiyah, pilih tanggal untuk melihat siapa yang belum mengisi, lalu klik Tinjau untuk memberi paraf dan catatan yang dikirim sebagai notifikasi kepada mahasantri.',
+          'Catatan yang keliru dapat dibatalkan oleh pencatatnya dalam 24 jam; setelah itu hanya Admin yang dapat membatalkan.',
+        ],
+      },
     ],
   },
   {
@@ -253,6 +278,19 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Gunakan Dashboard utama untuk melihat ringkasan jumlah mahasantri aktif, hunian Ma’had Putra dan Ma’had Putri, serta distribusi kehadiran.',
           'Buka menu Monitoring & Laporan untuk menyaring data per gedung/lantai dan mengekspor laporan rekap resmi ke format PDF atau Excel.',
         ],
+      },
+      {
+        number: '04.',
+        title: 'Membentuk Halaqah Tahsin/Kitab & Menetapkan Level Bahasa',
+        menuPath: 'Menu Halaqah Tahsin & Kitab · Program Bahasa · Evaluasi & LHPM',
+        summary: 'Kelola kelompok halaqah beserta pengampunya, tetapkan level bahasa mahasantri, dan gunakan rekap keagamaan saat menilai LHPM.',
+        details: [
+          'Pada menu Halaqah Tahsin & Kitab, klik Bentuk Halaqah, pilih program (Tahsin atau Kajian Kitab), materi/kitab, pengampu, jadwal, dan anggota dari asrama yang sama.',
+          'Pengampu atau Pengasuh asrama terkait mencatat setiap pertemuan: materi, kehadiran, dan nilai per anggota. Rekap kehadiran dan rata-rata nilai tersusun otomatis.',
+          'Pada menu Program Bahasa, klik Atur Level untuk menetapkan level Mubtadi’, Mutawassith, atau Mutaqaddim bagi Bahasa Arab maupun Inggris.',
+          'Saat mengisi nilai di Evaluasi & LHPM, panel Acuan capaian pembinaan keagamaan menampilkan hafalan, halaqah, mutaba’ah, dan mufradat mahasantri tersebut sebagai dasar penilaian.',
+        ],
+        note: 'Akun Pimpinan dapat melihat seluruh rekap Pembinaan Keagamaan tanpa mengubah data.',
       },
     ],
   },

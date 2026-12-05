@@ -50,6 +50,11 @@ Semua endpoint terproteksi mewajibkan header `Authorization: Bearer <token>`.
 - `POST /api/discipline/violations`, `POST /api/discipline/achievements` — Kedisiplinan edukatif & penghargaan.
 - `POST /api/journals` — Jurnal umum kegiatan & catatan pengasuhan individual.
 - `POST /api/evaluations/save`, `POST /api/evaluations/:id/transition` — Alur `DRAFT → TERVERIFIKASI → FINAL → DIPUBLIKASIKAN → ARSIP`.
+- `POST /api/tahfidz`, `DELETE /api/tahfidz/:id` — Setoran hafalan (ziyadah/murajaah) dengan validasi surah & ayat (114 surah, 6.236 ayat), nilai akhir 60% kelancaran + 40% tajwid, dan progres per juz.
+- `POST /api/halaqah/groups`, `PUT /api/halaqah/groups/:id`, `POST /api/halaqah/groups/:id/meetings` — Kelompok halaqah tahsin & kajian kitab serta pencatatan pertemuan (materi, kehadiran, nilai per anggota).
+- `POST /api/language/records`, `DELETE /api/language/records/:id`, `POST /api/language/levels` — Setoran mufradat/vocabulary, pelanggaran zona berbahasa, dan level Bahasa Arab/Inggris.
+- `PUT /api/mutabaah`, `POST /api/mutabaah/:id/review` — Mutaba’ah yaumiyah (diisi mandiri oleh mahasantri untuk hari ini s.d. 2 hari sebelumnya) dan paraf pembina.
+- `PUT /api/religious/settings` — Target hafalan per periode, tilawah harian, dan mufradat mingguan (Super Admin & Admin).
 - `POST /api/letters`, `POST /api/letters/:id/status` — Administrasi persuratan & penomoran otomatis.
 - `POST /api/announcements` — Publikasi pengumuman bertarget & notifikasi internal.
 - `PUT /api/institution` — Pembaruan identitas lembaga & unggah logo resmi UIN Kendari.

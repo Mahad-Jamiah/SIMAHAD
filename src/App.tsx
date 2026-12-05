@@ -17,6 +17,10 @@ import JournalsPage from './pages/JournalsPage';
 import EvaluationsPage from './pages/EvaluationsPage';
 import LettersPage from './pages/LettersPage';
 import AnnouncementsPage from './pages/AnnouncementsPage';
+import TahfidzPage from './pages/TahfidzPage';
+import HalaqahPage from './pages/HalaqahPage';
+import LanguageProgramPage from './pages/LanguageProgramPage';
+import MutabaahPage from './pages/MutabaahPage';
 import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
 import AccountVerificationPage from './pages/AccountVerificationPage';
@@ -101,6 +105,10 @@ function SimahadRouter() {
             }
           />
           <Route path="evaluasi" element={<EvaluationsPage />} />
+          <Route path="tahfidz" element={<TahfidzPage />} />
+          <Route path="halaqah" element={<HalaqahPage />} />
+          <Route path="program-bahasa" element={<LanguageProgramPage />} />
+          <Route path="mutabaah" element={<MutabaahPage />} />
           <Route
             path="persuratan"
             element={

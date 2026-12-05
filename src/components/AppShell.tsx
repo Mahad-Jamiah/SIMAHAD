@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
+  BookMarked,
+  BookOpenCheck,
   BarChart3,
   Bell,
   BookOpen,
@@ -13,6 +15,8 @@ import {
   FileText,
   Home,
   KeyRound,
+  Languages,
+  ListChecks,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -105,6 +109,35 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    title: 'Pembinaan Keagamaan',
+    items: [
+      {
+        to: '/app/tahfidz',
+        label: 'Tahfidz Al-Qur’an',
+        icon: BookOpenCheck,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+      {
+        to: '/app/halaqah',
+        label: 'Halaqah Tahsin & Kitab',
+        icon: BookMarked,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+      {
+        to: '/app/program-bahasa',
+        label: 'Program Bahasa',
+        icon: Languages,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+      {
+        to: '/app/mutabaah',
+        label: 'Mutaba’ah Yaumiyah',
+        icon: ListChecks,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+    ],
+  },
+  {
     title: 'Administrasi & Disiplin',
     items: [
       {
@@ -172,6 +205,10 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/presensi': 'Presensi QR Code Dinamis',
   '/app/jurnal': 'Jurnal Pembinaan & Pengasuhan',
   '/app/evaluasi': 'Evaluasi Pembinaan & LHPM',
+  '/app/tahfidz': 'Tahfidz Al-Qur’an',
+  '/app/halaqah': 'Halaqah Tahsin & Kajian Kitab',
+  '/app/program-bahasa': 'Program Bahasa Arab & Inggris',
+  '/app/mutabaah': 'Mutaba’ah Yaumiyah',
   '/app/perizinan': 'Perizinan Mahasantri',
   '/app/kedisiplinan': 'Kedisiplinan & Prestasi',
   '/app/persuratan': 'Administrasi & Persuratan',

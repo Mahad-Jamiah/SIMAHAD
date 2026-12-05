@@ -63,6 +63,20 @@ import {
   isSyntheticDemoUserId,
 } from './src/lib/dataProtection.ts';
 import { validateFacilityEvidenceImage, validatePermissionAttachment } from './src/lib/featureHelpers.ts';
+import {
+  canManageHalaqahGroup,
+  canRecordHalaqahMeeting,
+  clampScore,
+  computeMutabaahScore,
+  computeTahfidzFinalScore,
+  gradeTahfidzScore,
+  isMutabaahDateEditable,
+  isValidIsoDate,
+  normalizePrayerStatus,
+  PRAYER_KEYS,
+  todayWitaDate,
+} from './src/lib/religiousCoaching.ts';
+import { getSurah, validateAyahRange } from './src/lib/quranCatalog.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -72,6 +86,14 @@ import type {
   AuditLog,
   CoachingJournal,
   EvaluationStatus,
+  HalaqahAttendance,
+  HalaqahGroup,
+  HalaqahMeeting,
+  LanguageLevelAssignment,
+  LanguageRecord,
+  MutabaahEntry,
+  MutabaahPrayerStatus,
+  TahfidzRecord,
   LetterRecord,
   PasswordResetRequest,
   PermissionRequest,
@@ -447,6 +469,31 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     return false;
   });
 
+  // Pembinaan Keagamaan: catatan per mahasantri mengikuti cakupan akses mahasantri yang sama.
+  const visibleTahfidz = dataset.tahfidzRecords.filter((r) => visibleStudentIds.has(r.studentId));
+  const visibleLanguageRecords = dataset.languageRecords.filter((r) => visibleStudentIds.has(r.studentId));
+  const visibleLanguageLevels = dataset.languageLevels.filter((l) => visibleStudentIds.has(l.studentId));
+  const visibleMutabaah = dataset.mutabaahEntries.filter((m) => visibleStudentIds.has(m.studentId));
+
+  // Halaqah: Mahasantri hanya melihat kelompoknya sendiri dan hanya catatan dirinya (tanpa nilai teman).
+  const visibleHalaqahGroups: HalaqahGroup[] = dataset.halaqahGroups
+    .filter((g) => {
+      if (isGlobalViewer) return true;
+      if (user.role === 'MAHASANTRI') return g.members.some((m) => visibleStudentIds.has(m.studentId));
+      if (g.teacherId === user.id) return true;
+      if (user.role === 'PENGASUH') return !user.scopeDormitoryId || g.dormitoryId === user.scopeDormitoryId;
+      return g.members.some((m) => visibleStudentIds.has(m.studentId));
+    })
+    .map((g) =>
+      user.role === 'MAHASANTRI' ? { ...g, members: g.members.filter((m) => visibleStudentIds.has(m.studentId)) } : g
+    );
+  const visibleHalaqahGroupIds = new Set(visibleHalaqahGroups.map((g) => g.id));
+  const visibleHalaqahMeetings: HalaqahMeeting[] = dataset.halaqahMeetings
+    .filter((m) => visibleHalaqahGroupIds.has(m.groupId))
+    .map((m) =>
+      user.role === 'MAHASANTRI' ? { ...m, entries: m.entries.filter((e) => visibleStudentIds.has(e.studentId)) } : m
+    );
+
   return {
     institution: dataset.institution,
     users: visibleUsers,
@@ -485,6 +532,13 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     passwordResetRequests:
       user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' ? dataset.passwordResetRequests : [],
     auditLogs: visibleAuditLogs,
+    tahfidzRecords: visibleTahfidz,
+    halaqahGroups: visibleHalaqahGroups,
+    halaqahMeetings: visibleHalaqahMeetings,
+    languageRecords: visibleLanguageRecords,
+    languageLevels: visibleLanguageLevels,
+    mutabaahEntries: visibleMutabaah,
+    religiousSettings: dataset.religiousSettings,
     demoSeeded: dataset.demoSeeded,
   };
 }
@@ -3486,6 +3540,486 @@ export function createApiApp(): express.Express {
     }
     appendAudit(req.currentUser!, 'JOURNAL_VERIFIED', 'COACHING_JOURNAL', `Memverifikasi jurnal ${jrn.topic}.`);
     res.json({ journal: jrn });
+  });
+
+  // =========================================================================
+  // PEMBINAAN KEAGAMAAN: TAHFIDZ, HALAQAH TAHSIN/KITAB, PROGRAM BAHASA, MUTABA'AH YAUMIYAH
+  // =========================================================================
+  const RELIGIOUS_STAFF_ROLES: SystemRole[] = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'];
+  const RECORD_CORRECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+  function findAccessibleStudent(actor: UserAccount, studentId: unknown): Student | undefined {
+    if (typeof studentId !== 'string') return undefined;
+    const student = dataset.students.find((s) => s.id === studentId);
+    return student && canUserAccessStudent(actor, student) ? student : undefined;
+  }
+
+  function resolveRecordDate(input: unknown): string | null {
+    const today = todayWitaDate();
+    const date = input === undefined || input === '' ? today : input;
+    if (!isValidIsoDate(date) || date > today) return null;
+    return date;
+  }
+
+  function notifyStudentAccount(student: Student, title: string, message: string): void {
+    if (!student.userId) return;
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+      userId: student.userId,
+      title,
+      message: sanitizePlainText(message, 400),
+      type: 'PEMBINAAN',
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  /** Pencatat boleh membatalkan catatannya sendiri dalam 24 jam; Admin kapan saja. */
+  function canRetractRecord(actor: UserAccount, authorId: string, createdAt: string): boolean {
+    if (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_OPERATOR') return true;
+    return authorId === actor.id && Date.now() - new Date(createdAt).getTime() <= RECORD_CORRECTION_WINDOW_MS;
+  }
+
+  app.put('/api/religious/settings', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const juz = Number(req.body?.tahfidzTargetJuz);
+    const tilawah = Number(req.body?.tilawahTargetPages);
+    const mufradat = Number(req.body?.mufradatWeeklyTarget);
+    if (!Number.isFinite(juz) || juz < 0.5 || juz > 30) {
+      res.status(400).json({ error: 'Target hafalan harus antara 0,5 hingga 30 juz.' });
+      return;
+    }
+    if (!Number.isInteger(tilawah) || tilawah < 1 || tilawah > 30) {
+      res.status(400).json({ error: 'Target tilawah harian harus 1–30 halaman.' });
+      return;
+    }
+    if (!Number.isInteger(mufradat) || mufradat < 1 || mufradat > 500) {
+      res.status(400).json({ error: 'Target mufradat mingguan harus 1–500 kosakata.' });
+      return;
+    }
+    dataset.religiousSettings = {
+      tahfidzTargetJuz: Math.round(juz * 2) / 2,
+      tilawahTargetPages: tilawah,
+      mufradatWeeklyTarget: mufradat,
+      updatedAt: new Date().toISOString(),
+      updatedBy: actor.fullName,
+    };
+    appendAudit(actor, 'RELIGIOUS_SETTINGS_UPDATE', 'RELIGIOUS_PROGRAM', `Target pembinaan keagamaan: ${dataset.religiousSettings.tahfidzTargetJuz} juz, tilawah ${tilawah} hlm/hari, mufradat ${mufradat}/pekan.`);
+    res.json({ settings: dataset.religiousSettings });
+  });
+
+  // ---- TAHFIDZ ------------------------------------------------------------
+  app.post('/api/tahfidz', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = findAccessibleStudent(actor, req.body?.studentId);
+    if (!student) {
+      res.status(403).json({ error: 'Mahasantri tidak ditemukan atau di luar cakupan pembinaan Anda.' });
+      return;
+    }
+    const date = resolveRecordDate(req.body?.date);
+    if (!date) {
+      res.status(400).json({ error: 'Tanggal setoran tidak valid atau melewati hari ini.' });
+      return;
+    }
+    const surahNumber = Number(req.body?.surahNumber);
+    const ayahFrom = Number(req.body?.ayahFrom);
+    const ayahTo = Number(req.body?.ayahTo);
+    const rangeError = validateAyahRange(surahNumber, ayahFrom, ayahTo);
+    if (rangeError) {
+      res.status(400).json({ error: rangeError });
+      return;
+    }
+    const fluencyScore = clampScore(req.body?.fluencyScore);
+    const tajwidScore = clampScore(req.body?.tajwidScore);
+    if (fluencyScore === null || tajwidScore === null) {
+      res.status(400).json({ error: 'Nilai kelancaran dan tajwid wajib diisi dengan angka 0–100.' });
+      return;
+    }
+    const depositType = req.body?.depositType === 'MURAJAAH' ? 'MURAJAAH' : 'ZIYADAH';
+    const finalScore = computeTahfidzFinalScore(fluencyScore, tajwidScore);
+    const { grade, passed } = gradeTahfidzScore(finalScore);
+    const record: TahfidzRecord = {
+      id: `thf_${crypto.randomBytes(6).toString('hex')}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      nim: student.nim,
+      floorId: student.floorId,
+      date,
+      depositType,
+      surahNumber,
+      ayahFrom,
+      ayahTo,
+      fluencyScore,
+      tajwidScore,
+      finalScore,
+      grade,
+      passed,
+      note: sanitizePlainText(req.body?.note ?? '', 400),
+      examinerId: actor.id,
+      examinerName: actor.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.tahfidzRecords.unshift(record);
+    const surahName = getSurah(surahNumber)?.name ?? `Surah ${surahNumber}`;
+    notifyStudentAccount(
+      student,
+      'Setoran hafalan tercatat',
+      `${depositType === 'ZIYADAH' ? 'Ziyadah' : 'Murajaah'} ${surahName} ayat ${ayahFrom}–${ayahTo}: ${finalScore} (${grade}).`
+    );
+    appendAudit(actor, 'TAHFIDZ_RECORDED', 'TAHFIDZ', `Mencatat ${depositType} ${surahName} ${ayahFrom}-${ayahTo} untuk ${student.fullName} (${finalScore}).`);
+    res.status(201).json({ record });
+  });
+
+  app.delete('/api/tahfidz/:id', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const idx = dataset.tahfidzRecords.findIndex((r) => r.id === req.params.id);
+    const record = idx >= 0 ? dataset.tahfidzRecords[idx] : undefined;
+    if (!record || !findAccessibleStudent(actor, record.studentId)) {
+      res.status(404).json({ error: 'Catatan setoran tidak ditemukan.' });
+      return;
+    }
+    if (!canRetractRecord(actor, record.examinerId, record.createdAt)) {
+      res.status(403).json({ error: 'Pembatalan hanya oleh penyimak dalam 24 jam, atau oleh Admin.' });
+      return;
+    }
+    dataset.tahfidzRecords.splice(idx, 1);
+    appendAudit(actor, 'TAHFIDZ_RETRACTED', 'TAHFIDZ', `Membatalkan setoran ${record.studentName} (surah ${record.surahNumber}:${record.ayahFrom}-${record.ayahTo}).`);
+    res.json({ ok: true });
+  });
+
+  // ---- HALAQAH TAHSIN & KAJIAN KITAB -----------------------------------------
+  function resolveHalaqahPayload(
+    actor: UserAccount,
+    body: Record<string, unknown>,
+    dormitoryId: string
+  ): { error: string } | { value: Pick<HalaqahGroup, 'name' | 'programType' | 'subject' | 'teacherId' | 'teacherName' | 'schedule' | 'members'> } {
+    const name = sanitizePlainText(String(body.name ?? ''), 120);
+    const subject = sanitizePlainText(String(body.subject ?? ''), 160);
+    if (name.length < 3 || subject.length < 3) return { error: 'Nama halaqah dan materi/kitab wajib diisi.' };
+    const teacher = dataset.users.find((u) => u.id === body.teacherId);
+    if (!teacher || teacher.status !== 'ACTIVE' || !['PENGASUH', 'MUDABBIR', 'ADMIN_OPERATOR', 'SUPER_ADMIN'].includes(teacher.role)) {
+      return { error: 'Pengampu harus akun Pengasuh/Musyrif atau Mudabbir yang aktif.' };
+    }
+    const memberIds = Array.isArray(body.memberStudentIds) ? Array.from(new Set(body.memberStudentIds.map(String))) : [];
+    if (memberIds.length === 0) return { error: 'Pilih minimal satu anggota halaqah.' };
+    if (memberIds.length > 60) return { error: 'Satu halaqah maksimal 60 anggota.' };
+    const members: HalaqahGroup['members'] = [];
+    for (const id of memberIds) {
+      const stu = dataset.students.find((s) => s.id === id);
+      if (!stu || stu.dormitoryId !== dormitoryId || !canUserAccessStudent(actor, stu)) {
+        return { error: 'Seluruh anggota harus mahasantri dari asrama halaqah ini dan dalam cakupan Anda.' };
+      }
+      members.push({ studentId: stu.id, studentName: stu.fullName, nim: stu.nim });
+    }
+    return {
+      value: {
+        name,
+        programType: body.programType === 'KAJIAN_KITAB' ? 'KAJIAN_KITAB' : 'TAHSIN',
+        subject,
+        teacherId: teacher.id,
+        teacherName: teacher.fullName,
+        schedule: sanitizePlainText(String(body.schedule ?? ''), 160),
+        members,
+      },
+    };
+  }
+
+  app.post('/api/halaqah/groups', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const dormitoryId = String(req.body?.dormitoryId ?? actor.scopeDormitoryId ?? '');
+    if (!dataset.dormitories.some((d) => d.id === dormitoryId) || !canManageHalaqahGroup(actor, dormitoryId)) {
+      res.status(403).json({ error: 'Asrama tidak valid atau di luar kewenangan Anda.' });
+      return;
+    }
+    const parsed = resolveHalaqahPayload(actor, req.body ?? {}, dormitoryId);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const group: HalaqahGroup = {
+      id: `hlq_${crypto.randomBytes(6).toString('hex')}`,
+      ...parsed.value,
+      dormitoryId,
+      active: true,
+      createdById: actor.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    dataset.halaqahGroups.unshift(group);
+    appendAudit(actor, 'HALAQAH_CREATED', 'HALAQAH', `Membentuk ${group.name} (${group.members.length} anggota, pengampu ${group.teacherName}).`);
+    res.status(201).json({ group });
+  });
+
+  app.put('/api/halaqah/groups/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const group = dataset.halaqahGroups.find((g) => g.id === req.params.id);
+    if (!group || !canManageHalaqahGroup(actor, group.dormitoryId)) {
+      res.status(404).json({ error: 'Halaqah tidak ditemukan atau di luar kewenangan Anda.' });
+      return;
+    }
+    const parsed = resolveHalaqahPayload(actor, req.body ?? {}, group.dormitoryId);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    Object.assign(group, parsed.value, {
+      active: req.body?.active === false ? false : true,
+      updatedAt: new Date().toISOString(),
+    });
+    appendAudit(actor, 'HALAQAH_UPDATED', 'HALAQAH', `Memperbarui ${group.name} (${group.members.length} anggota, ${group.active ? 'aktif' : 'nonaktif'}).`);
+    res.json({ group });
+  });
+
+  app.post('/api/halaqah/groups/:id/meetings', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const group = dataset.halaqahGroups.find((g) => g.id === req.params.id);
+    if (!group || !canRecordHalaqahMeeting(actor, group)) {
+      res.status(403).json({ error: 'Hanya pengampu, Pengasuh asrama terkait, atau Admin yang dapat mencatat pertemuan.' });
+      return;
+    }
+    if (!group.active) {
+      res.status(400).json({ error: 'Halaqah sudah dinonaktifkan.' });
+      return;
+    }
+    const date = resolveRecordDate(req.body?.date);
+    if (!date) {
+      res.status(400).json({ error: 'Tanggal pertemuan tidak valid atau melewati hari ini.' });
+      return;
+    }
+    const material = sanitizePlainText(req.body?.material ?? '', 200);
+    if (material.length < 3) {
+      res.status(400).json({ error: 'Materi/bab pertemuan wajib diisi.' });
+      return;
+    }
+    const incoming = Array.isArray(req.body?.entries) ? (req.body.entries as Array<Record<string, unknown>>) : [];
+    const allowedAttendance: HalaqahAttendance[] = ['HADIR', 'IZIN', 'SAKIT', 'ALPA'];
+    const entries: HalaqahMeeting['entries'] = [];
+    for (const member of group.members) {
+      const raw = incoming.find((e) => e.studentId === member.studentId) ?? {};
+      const attendance = allowedAttendance.includes(raw.attendance as HalaqahAttendance) ? (raw.attendance as HalaqahAttendance) : 'ALPA';
+      const hasScore = raw.score !== undefined && raw.score !== null && raw.score !== '';
+      const score = attendance === 'HADIR' && hasScore ? clampScore(raw.score) : null;
+      if (attendance === 'HADIR' && hasScore && score === null) {
+        res.status(400).json({ error: `Nilai ${member.studentName} harus angka 0–100.` });
+        return;
+      }
+      entries.push({
+        studentId: member.studentId,
+        studentName: member.studentName,
+        attendance,
+        score,
+        note: sanitizePlainText(String(raw.note ?? ''), 200),
+      });
+    }
+    const meeting: HalaqahMeeting = {
+      id: `hlm_${crypto.randomBytes(6).toString('hex')}`,
+      groupId: group.id,
+      date,
+      meetingNumber: dataset.halaqahMeetings.filter((m) => m.groupId === group.id).length + 1,
+      material,
+      entries,
+      generalNote: sanitizePlainText(req.body?.generalNote ?? '', 400),
+      recordedById: actor.id,
+      recordedByName: actor.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.halaqahMeetings.unshift(meeting);
+    appendAudit(actor, 'HALAQAH_MEETING_RECORDED', 'HALAQAH', `Mencatat pertemuan ke-${meeting.meetingNumber} ${group.name}: ${material}.`);
+    res.status(201).json({ meeting });
+  });
+
+  // ---- PROGRAM BAHASA ARAB & INGGRIS -----------------------------------------
+  app.post('/api/language/records', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = findAccessibleStudent(actor, req.body?.studentId);
+    if (!student) {
+      res.status(403).json({ error: 'Mahasantri tidak ditemukan atau di luar cakupan pembinaan Anda.' });
+      return;
+    }
+    const date = resolveRecordDate(req.body?.date);
+    if (!date) {
+      res.status(400).json({ error: 'Tanggal tidak valid atau melewati hari ini.' });
+      return;
+    }
+    const recordType = req.body?.recordType === 'PELANGGARAN_ZONA' ? 'PELANGGARAN_ZONA' : 'SETORAN_MUFRADAT';
+    const language = req.body?.language === 'INGGRIS' ? 'INGGRIS' : 'ARAB';
+    const vocabulary = sanitizePlainText(req.body?.vocabulary ?? '', 800);
+    let wordCount = 0;
+    let score: number | null = null;
+    if (recordType === 'SETORAN_MUFRADAT') {
+      wordCount = Number(req.body?.wordCount);
+      if (!Number.isInteger(wordCount) || wordCount < 1 || wordCount > 200) {
+        res.status(400).json({ error: 'Jumlah kosakata disetor harus 1–200.' });
+        return;
+      }
+      const hasScore = req.body?.score !== undefined && req.body?.score !== null && req.body?.score !== '';
+      score = hasScore ? clampScore(req.body.score) : null;
+      if (hasScore && score === null) {
+        res.status(400).json({ error: 'Nilai setoran harus angka 0–100.' });
+        return;
+      }
+    } else if (vocabulary.length < 3) {
+      res.status(400).json({ error: 'Uraian pelanggaran zona berbahasa wajib diisi.' });
+      return;
+    }
+    const record: LanguageRecord = {
+      id: `lng_${crypto.randomBytes(6).toString('hex')}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      nim: student.nim,
+      floorId: student.floorId,
+      language,
+      recordType,
+      date,
+      wordCount,
+      vocabulary,
+      score,
+      note: sanitizePlainText(req.body?.note ?? '', 300),
+      recordedById: actor.id,
+      recordedByName: actor.fullName,
+      createdAt: new Date().toISOString(),
+    };
+    dataset.languageRecords.unshift(record);
+    appendAudit(
+      actor,
+      recordType === 'SETORAN_MUFRADAT' ? 'MUFRADAT_RECORDED' : 'LANGUAGE_ZONE_VIOLATION',
+      'LANGUAGE_PROGRAM',
+      recordType === 'SETORAN_MUFRADAT'
+        ? `Mencatat setoran ${wordCount} kosakata ${language} untuk ${student.fullName}.`
+        : `Mencatat pelanggaran zona ${language} untuk ${student.fullName}.`
+    );
+    res.status(201).json({ record });
+  });
+
+  app.delete('/api/language/records/:id', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const idx = dataset.languageRecords.findIndex((r) => r.id === req.params.id);
+    const record = idx >= 0 ? dataset.languageRecords[idx] : undefined;
+    if (!record || !findAccessibleStudent(actor, record.studentId)) {
+      res.status(404).json({ error: 'Catatan tidak ditemukan.' });
+      return;
+    }
+    if (!canRetractRecord(actor, record.recordedById, record.createdAt)) {
+      res.status(403).json({ error: 'Pembatalan hanya oleh pencatat dalam 24 jam, atau oleh Admin.' });
+      return;
+    }
+    dataset.languageRecords.splice(idx, 1);
+    appendAudit(actor, 'LANGUAGE_RECORD_RETRACTED', 'LANGUAGE_PROGRAM', `Membatalkan catatan bahasa ${record.studentName} (${record.date}).`);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/language/levels', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = findAccessibleStudent(actor, req.body?.studentId);
+    if (!student) {
+      res.status(403).json({ error: 'Mahasantri tidak ditemukan atau di luar cakupan pembinaan Anda.' });
+      return;
+    }
+    const language = req.body?.language === 'INGGRIS' ? 'INGGRIS' : 'ARAB';
+    const level = ['MUBTADI', 'MUTAWASSITH', 'MUTAQADDIM'].includes(req.body?.level) ? req.body.level : null;
+    if (!level) {
+      res.status(400).json({ error: 'Level bahasa tidak valid.' });
+      return;
+    }
+    const assignment: LanguageLevelAssignment = {
+      id: `lvl_${crypto.randomBytes(6).toString('hex')}`,
+      studentId: student.id,
+      language,
+      level,
+      note: sanitizePlainText(req.body?.note ?? '', 300),
+      assessedById: actor.id,
+      assessedByName: actor.fullName,
+      assessedAt: new Date().toISOString(),
+    };
+    dataset.languageLevels = dataset.languageLevels.filter((l) => !(l.studentId === student.id && l.language === language));
+    dataset.languageLevels.unshift(assignment);
+    appendAudit(actor, 'LANGUAGE_LEVEL_SET', 'LANGUAGE_PROGRAM', `Menetapkan level ${language} ${student.fullName}: ${level}.`);
+    res.json({ level: assignment });
+  });
+
+  // ---- MUTABA'AH YAUMIYAH -------------------------------------------------
+  app.put('/api/mutabaah', requireAuth, requireRoles('MAHASANTRI'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const student = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
+    if (!student) {
+      res.status(404).json({ error: 'Data mahasantri untuk akun ini belum terhubung.' });
+      return;
+    }
+    const today = todayWitaDate();
+    const date = req.body?.date ?? today;
+    if (!isMutabaahDateEditable(date, today)) {
+      res.status(400).json({ error: 'Mutaba’ah hanya dapat diisi untuk hari ini dan dua hari sebelumnya.' });
+      return;
+    }
+    const rawPrayers = (req.body?.prayers ?? {}) as Record<string, unknown>;
+    const prayers = Object.fromEntries(PRAYER_KEYS.map((k) => [k, normalizePrayerStatus(rawPrayers[k])])) as Record<
+      (typeof PRAYER_KEYS)[number],
+      MutabaahPrayerStatus
+    >;
+    const tilawahPages = Number(req.body?.tilawahPages ?? 0);
+    if (!Number.isInteger(tilawahPages) || tilawahPages < 0 || tilawahPages > 604) {
+      res.status(400).json({ error: 'Jumlah halaman tilawah harus 0–604.' });
+      return;
+    }
+    const base = {
+      prayers,
+      tilawahPages,
+      qiyamulLail: req.body?.qiyamulLail === true,
+      dhuha: req.body?.dhuha === true,
+      puasaSunnah: req.body?.puasaSunnah === true,
+      dzikirPagi: req.body?.dzikirPagi === true,
+      dzikirPetang: req.body?.dzikirPetang === true,
+    };
+    const nowIso = new Date().toISOString();
+    const scorePercent = computeMutabaahScore(base, dataset.religiousSettings.tilawahTargetPages);
+    const note = sanitizePlainText(req.body?.note ?? '', 300);
+    const existing = dataset.mutabaahEntries.find((e) => e.studentId === student.id && e.date === date);
+    let entry: MutabaahEntry;
+    if (existing) {
+      // Pengisian ulang membatalkan paraf peninjau agar perubahan ditinjau kembali.
+      Object.assign(existing, base, { note, scorePercent, updatedAt: nowIso });
+      delete existing.reviewedById;
+      delete existing.reviewedByName;
+      delete existing.reviewNote;
+      delete existing.reviewedAt;
+      entry = existing;
+    } else {
+      entry = {
+        id: `mtb_${crypto.randomBytes(6).toString('hex')}`,
+        studentId: student.id,
+        studentName: student.fullName,
+        floorId: student.floorId,
+        date,
+        ...base,
+        note,
+        scorePercent,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      dataset.mutabaahEntries.unshift(entry);
+    }
+    appendAudit(actor, 'MUTABAAH_SUBMITTED', 'MUTABAAH', `Mengisi mutaba’ah ${date} (skor ${scorePercent}%).`);
+    res.json({ entry });
+  });
+
+  app.post('/api/mutabaah/:id/review', requireAuth, requireRoles(...RELIGIOUS_STAFF_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const entry = dataset.mutabaahEntries.find((e) => e.id === req.params.id);
+    const student = entry ? findAccessibleStudent(actor, entry.studentId) : undefined;
+    if (!entry || !student) {
+      res.status(404).json({ error: 'Lembar mutaba’ah tidak ditemukan atau di luar cakupan Anda.' });
+      return;
+    }
+    entry.reviewedById = actor.id;
+    entry.reviewedByName = actor.fullName;
+    entry.reviewNote = sanitizePlainText(req.body?.reviewNote ?? '', 300);
+    entry.reviewedAt = new Date().toISOString();
+    if (entry.reviewNote) {
+      notifyStudentAccount(student, 'Catatan mutaba’ah dari pembina', `${entry.date}: ${entry.reviewNote}`);
+    }
+    appendAudit(actor, 'MUTABAAH_REVIEWED', 'MUTABAAH', `Meninjau mutaba’ah ${entry.studentName} tanggal ${entry.date}.`);
+    res.json({ entry });
   });
 
   // =========================================================================
