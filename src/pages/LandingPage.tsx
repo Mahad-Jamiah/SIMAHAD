@@ -230,7 +230,7 @@ export default function LandingPage() {
       </section>
 
       {/* Detailed Application Usage Guide Section */}
-      <section id="panduan" className="bg-white border-y border-slate-200">
+      <section id="panduan" className="scroll-mt-16 bg-white border-y border-slate-200">
         <div className="max-w-7xl mx-auto w-full px-6 py-16">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
             <div className="max-w-2xl space-y-2">

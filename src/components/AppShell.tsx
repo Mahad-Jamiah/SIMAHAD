@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   FileText,
+  HelpCircle,
   Home,
   KeyRound,
   LayoutDashboard,
@@ -169,6 +170,17 @@ const NAV_GROUPS: NavGroup[] = [
       },
     ],
   },
+  {
+    title: 'Bantuan',
+    items: [
+      {
+        to: '/app/panduan',
+        label: 'Panduan Aplikasi',
+        icon: HelpCircle,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
+      },
+    ],
+  },
 ];
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -192,6 +204,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/verifikasi-akun': 'Verifikasi Akun & Reset Sandi',
   '/app/pengaturan': 'Pengaturan Kelembagaan & RBAC',
   '/app/profil': 'Profil Pengguna',
+  '/app/panduan': 'Panduan Penggunaan Aplikasi',
   '/app/lengkapi-profil': 'Lengkapi Profil & Penempatan Asrama',
 };
 

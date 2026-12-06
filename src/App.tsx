@@ -26,6 +26,7 @@ import PembinaanKeagamaanPage, { ReligiousProgramIndex } from './pages/Pembinaan
 import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
 import AccountVerificationPage from './pages/AccountVerificationPage';
+import GuidePage from './pages/GuidePage';
 import { AuditLogsPage, ReportsPage, SettingsPage } from './pages/ReportsAuditSettingsPage';
 import type { SystemRole } from './types/simahad';
 
@@ -130,6 +131,7 @@ function SimahadRouter() {
           />
           <Route path="pengumuman" element={<AnnouncementsPage />} />
           <Route path="profil" element={<ProfilePage />} />
+          <Route path="panduan" element={<GuidePage />} />
           <Route
             path="laporan"
             element={

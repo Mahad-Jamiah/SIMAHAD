@@ -30,6 +30,7 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
+import { getDefaultRoleGuideId } from '../lib/guideContent';
 import { formatDateWita } from '../lib/domainLogic';
 
 function StatCard({
@@ -166,7 +167,7 @@ export default function DashboardPage() {
         subtitle="Petunjuk langkah demi langkah berdasarkan peran pengguna"
         maxWidth="max-w-5xl"
       >
-        <ApplicationGuideContent compact />
+        <ApplicationGuideContent compact defaultRoleId={getDefaultRoleGuideId(user.role)} />
       </Modal>
 
       <Modal
