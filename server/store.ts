@@ -9,7 +9,7 @@ import {
   buildOfficialRooms,
   createMudabbirahLantai4User,
 } from '../src/lib/mahadDormitoryCatalog.ts';
-import { buildDefaultDataProtection } from '../src/lib/dataProtection.ts';
+import { buildDefaultDataProtection, deduplicateUsers } from '../src/lib/dataProtection.ts';
 import type { SimahadDataset } from '../src/types/simahad.ts';
 
 export interface PasswordHashRecord {
@@ -28,7 +28,7 @@ export interface PersistedStorePayload {
   serverSecrets?: { qrToken: string; sessionToken: string };
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.SIMAHAD_DATA_DIR || path.join(process.cwd(), 'data'));
 const STORE_PATH = path.join(DATA_DIR, 'simahad-store.json');
 const BACKUP_STORE_PATH = path.join(DATA_DIR, 'simahad-store.backup.json');
 const DAILY_BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -183,6 +183,7 @@ export function normalizePersistedPayload(parsed: unknown): PersistedStorePayloa
   const p = parsed as PersistedStorePayload | null;
   if (!p || !p.dataset || !Array.isArray(p.dataset.users)) return null;
   p.dataset = migrateAssetPaths(p.dataset);
+  p.dataset.users = deduplicateUsers(p.dataset.users);
   p.userPasswordRecords = p.userPasswordRecords ?? {};
   p.pendingRegistrationPasswords = p.pendingRegistrationPasswords ?? {};
   p.adminPasscodeRecord = p.adminPasscodeRecord ?? null;

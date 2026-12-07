@@ -7,6 +7,11 @@ import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, PaginationBar, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { validateStudentImportRows, type StudentImportRow } from '../lib/domainLogic';
+import {
+  formatForeignLanguages,
+  formatHadithMemorization,
+  formatQuranMemorization,
+} from '../lib/studentCoachingHelpers';
 import type { CoachingStatus, Student } from '../types/simahad';
 
 const PAGE_SIZE = 12;
@@ -167,6 +172,10 @@ export default function StudentsPage() {
           'Hubungan Wali': s.guardianRelation || '-',
           'No. HP Wali': s.guardianPhone || '-',
           'Kontak Darurat': s.emergencyContact || '-',
+          'Hafalan Al-Qur’an': formatQuranMemorization(s.quranMemorizationCategory, s.quranMemorizationCustom),
+          'Hafalan Hadits': formatHadithMemorization(s.hadithMemorizationCategory, s.hadithMemorizationCustom),
+          'Penguasaan Bahasa Asing': formatForeignLanguages(s.foreignLanguages, s.foreignLanguageCustom),
+          'Minat Olahraga': s.sportsInterest || '-',
         };
       });
   }
@@ -893,6 +902,33 @@ export default function StudentsPage() {
                   {selectedStudent.guardianName || selectedStudent.guardianContact || '-'}
                   {selectedStudent.guardianRelation ? ` (${selectedStudent.guardianRelation})` : ''}
                   {selectedStudent.guardianPhone ? ` · ${selectedStudent.guardianPhone}` : ''}
+                </dd>
+              </div>
+              <div className="sm:col-span-2 pt-2 border-t border-slate-100">
+                <dt className="text-[#093F69] font-semibold">Identifikasi Minat &amp; Bakat (Keagamaan, Bahasa &amp; Olahraga)</dt>
+                <dd className="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[#1E293B]">
+                  <p>
+                    <span className="text-[#64748B]">Hafalan Al-Qur’an:</span>{' '}
+                    <span className="font-medium">
+                      {formatQuranMemorization(selectedStudent.quranMemorizationCategory, selectedStudent.quranMemorizationCustom)}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-[#64748B]">Hafalan Hadits:</span>{' '}
+                    <span className="font-medium">
+                      {formatHadithMemorization(selectedStudent.hadithMemorizationCategory, selectedStudent.hadithMemorizationCustom)}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-[#64748B]">Bahasa Asing:</span>{' '}
+                    <span className="font-medium">
+                      {formatForeignLanguages(selectedStudent.foreignLanguages, selectedStudent.foreignLanguageCustom)}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-[#64748B]">Olahraga:</span>{' '}
+                    <span className="font-medium">{selectedStudent.sportsInterest || '-'}</span>
+                  </p>
                 </dd>
               </div>
             </dl>

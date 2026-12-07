@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Archive, Download, FileText, Lock, Printer, Save, Search } from 'lucide-react';
+import { Archive, Download, FileText, Lock, MessageCircle, Printer, Save, Search } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { canEditEvaluationRecord, formatDateWita } from '../lib/domainLogic';
 import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
+import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
+import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
 import {
   extractDistinctEvaluationPeriods,
   filterEvaluationRecords,
@@ -24,6 +26,7 @@ export default function EvaluationsPage() {
   const [periodFilter, setPeriodFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [waPlan, setWaPlan] = useState<ParentCoachingWaPlan | null>(null);
 
   const periodOptions = useMemo(
     () =>
@@ -62,6 +65,29 @@ export default function EvaluationsPage() {
     setEditModalEval(ev);
   }
 
+  function openWaPlanFromEvaluation(ev: EvaluationRecord) {
+    const stu = dataset!.students.find((s) => s.id === ev.studentId);
+    if (!stu) {
+      pushToast('error', 'Data kontak orang tua mahasantri tidak ditemukan.');
+      return;
+    }
+    const scoreSummary =
+      ev.finalScore !== null ? `Nilai Akhir: ${ev.finalScore} (${ev.predicate}).` : 'Evaluasi pembinaan dalam pemantauan.';
+    setWaPlan({
+      category: 'EVALUASI',
+      studentId: stu.id,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      actorName: user!.fullName,
+      actorRoleLabel: user!.roleLabel,
+      title: `LHPM Periode ${ev.periodName}`,
+      note: [scoreSummary, ev.publicNote].filter(Boolean).join('\n'),
+      recommendation: ev.recommendation,
+      dateLabel: formatDateWita(ev.updatedAt),
+      recipients: buildParentWaRecipientsFromStudent(stu),
+    });
+  }
+
   async function handleSaveScores(e: React.FormEvent) {
     e.preventDefault();
     if (!editModalEval) return;
@@ -72,7 +98,7 @@ export default function EvaluationsPage() {
         const raw = (scoreDraft[ind.id] ?? '').trim();
         parsed[ind.id] = raw === '' ? null : Number(raw);
       }
-      await apiFetch('/api/evaluations/save', {
+      const res = await apiFetch<{ evaluation: EvaluationRecord; parentWhatsapp?: ParentCoachingWaPlan | null }>('/api/evaluations/save', {
         method: 'POST',
         body: JSON.stringify({
           studentId: editModalEval.studentId,
@@ -84,6 +110,9 @@ export default function EvaluationsPage() {
       await refreshState();
       setEditModalEval(null);
       pushToast('success', 'Nilai evaluasi pembinaan berhasil disimpan.');
+      if (res.parentWhatsapp) {
+        setWaPlan(res.parentWhatsapp);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan evaluasi.');
     } finally {
@@ -374,6 +403,16 @@ export default function EvaluationsPage() {
                               <Lock className="w-3.5 h-3.5" />
                             </button>
                           )}
+                        {isStaffEvaluator && (
+                          <button
+                            type="button"
+                            onClick={() => openWaPlanFromEvaluation(ev)}
+                            title="Kirim laporan pembinaan ke WhatsApp Orang Tua"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D] whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> WA Ortu
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedEval(ev)}
@@ -485,6 +524,15 @@ export default function EvaluationsPage() {
             )}
 
             <div className="flex flex-wrap justify-end gap-2 no-print">
+              {isStaffEvaluator && (
+                <button
+                  type="button"
+                  onClick={() => openWaPlanFromEvaluation(selectedEval)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D]"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" /> Kabari Orang Tua (WA)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -590,6 +638,8 @@ export default function EvaluationsPage() {
           </div>
         )}
       </Modal>
+
+      <ParentWhatsAppNotifyModal plan={waPlan} onClose={() => setWaPlan(null)} />
     </div>
   );
 }

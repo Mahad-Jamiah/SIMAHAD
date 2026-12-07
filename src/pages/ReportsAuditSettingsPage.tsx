@@ -39,7 +39,7 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { PermanentStorageCard } from '../components/PermanentStorageCard';
 import { AttendanceHistoryExport } from '../components/AttendanceHistoryExport';
-import { isSyntheticDemoUserId } from '../lib/dataProtection';
+import { deduplicateUsers, isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { countAttendances, presentRate, sumCounts } from '../lib/attendanceStats';
@@ -556,10 +556,15 @@ export function SettingsPage() {
     (f) => !staffForm.scopeDormitoryId || f.dormitoryId === staffForm.scopeDormitoryId
   );
 
-  const staffUsers = dataset.users.filter((u) => u.role !== 'MAHASANTRI');
-  const studentUsers = dataset.users.filter((u) => u.role === 'MAHASANTRI');
+  const uniqueUsers = useMemo(
+    () => deduplicateUsers(dataset.users),
+    [dataset.users]
+  );
 
-  const filteredUsers = dataset.users
+  const staffUsers = uniqueUsers.filter((u) => u.role !== 'MAHASANTRI');
+  const studentUsers = uniqueUsers.filter((u) => u.role === 'MAHASANTRI');
+
+  const filteredUsers = uniqueUsers
     .filter((u) => {
       if (accountFilter === 'PENGURUS' && u.role === 'MAHASANTRI') return false;
       if (accountFilter === 'MAHASANTRI' && u.role !== 'MAHASANTRI') return false;
@@ -1379,7 +1384,7 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               {QUICK_PENGURUS_CATEGORIES.map((cat) => {
                 const preset = getStaffPreset(cat)!;
-                const existingCount = dataset.users.filter((u) => inferStaffCategory(u) === cat && u.role !== 'MAHASANTRI').length;
+                const existingCount = uniqueUsers.filter((u) => inferStaffCategory(u) === cat && u.role !== 'MAHASANTRI').length;
                 return (
                   <button
                     key={cat}
@@ -1412,7 +1417,7 @@ export function SettingsPage() {
               {([
                 { id: 'PENGURUS' as const, label: `Pengurus & Pimpinan (${staffUsers.length})` },
                 { id: 'MAHASANTRI' as const, label: `Mahasantri (${studentUsers.length})` },
-                { id: 'ALL' as const, label: `Semua (${dataset.users.length})` },
+                { id: 'ALL' as const, label: `Semua (${uniqueUsers.length})` },
               ]).map((f) => (
                 <button
                   key={f.id}

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
+  BookOpen,
   Camera,
   CheckCircle2,
   DoorOpen,
@@ -15,6 +16,14 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton } from '../components/UiPrimitives';
+import {
+  FOREIGN_LANGUAGE_OPTIONS,
+  HADITH_MEMORIZATION_OPTIONS,
+  QURAN_MEMORIZATION_OPTIONS,
+  validateParentWhatsappNumbers,
+  validateStudentInterests,
+} from '../lib/studentCoachingHelpers';
+import { normalizeWhatsappNumber } from '../lib/whatsapp';
 import type { UserAccount } from '../types/simahad';
 
 const BLOOD_TYPES = ['A', 'B', 'AB', 'O', 'Belum Diketahui'];
@@ -104,6 +113,14 @@ export default function MahasantriOnboardingPage() {
     guardianPhone: '',
     guardianAddress: '',
     emergencyContact: '',
+    // Identifikasi Minat & Bakat (Khusus Mahasantri)
+    quranMemorizationCategory: '',
+    quranMemorizationCustom: '',
+    hadithMemorizationCategory: '',
+    hadithMemorizationCustom: '',
+    foreignLanguages: [] as string[],
+    foreignLanguageCustom: '',
+    sportsInterest: '',
   });
 
   const [initialized, setInitialized] = useState(false);
@@ -133,6 +150,15 @@ export default function MahasantriOnboardingPage() {
       district: myStudent?.district || '',
       city: myStudent?.city || '',
       province: myStudent?.province || 'Sulawesi Tenggara',
+      fatherPhone: myStudent?.fatherPhone || '',
+      motherPhone: myStudent?.motherPhone || '',
+      quranMemorizationCategory: myStudent?.quranMemorizationCategory || '',
+      quranMemorizationCustom: myStudent?.quranMemorizationCustom || '',
+      hadithMemorizationCategory: myStudent?.hadithMemorizationCategory || '',
+      hadithMemorizationCustom: myStudent?.hadithMemorizationCustom || '',
+      foreignLanguages: myStudent?.foreignLanguages || [],
+      foreignLanguageCustom: myStudent?.foreignLanguageCustom || '',
+      sportsInterest: myStudent?.sportsInterest || '',
       photoDataUrl: user.photoDataUrl || null,
     }));
     setInitialized(true);
@@ -242,10 +268,52 @@ export default function MahasantriOnboardingPage() {
     }));
   }
 
+  function toggleForeignLanguage(lang: string) {
+    setForm((prev) => {
+      const exists = prev.foreignLanguages.includes(lang);
+      const next = exists ? prev.foreignLanguages.filter((l) => l !== lang) : [...prev.foreignLanguages, lang];
+      return {
+        ...prev,
+        foreignLanguages: next,
+        foreignLanguageCustom: next.includes('Lainnya') ? prev.foreignLanguageCustom : '',
+      };
+    });
+  }
+
+  const studentWaNorm = normalizeWhatsappNumber(form.phone);
+  const fatherMatchesStudent = Boolean(
+    form.fatherPhone.trim() &&
+      ((studentWaNorm && studentWaNorm === normalizeWhatsappNumber(form.fatherPhone)) ||
+        (form.phone.replace(/\D/g, '').length >= 9 &&
+          form.phone.replace(/\D/g, '') === form.fatherPhone.replace(/\D/g, '')))
+  );
+  const motherMatchesStudent = Boolean(
+    form.motherPhone.trim() &&
+      ((studentWaNorm && studentWaNorm === normalizeWhatsappNumber(form.motherPhone)) ||
+        (form.phone.replace(/\D/g, '').length >= 9 &&
+          form.phone.replace(/\D/g, '') === form.motherPhone.replace(/\D/g, '')))
+  );
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.dormitoryId || !form.floorId || !form.roomId) {
       pushToast('error', 'Silakan pilih Gedung Asrama, Lantai Hunian, dan Nomor Kamar Anda.');
+      return;
+    }
+
+    const parentWaCheck = validateParentWhatsappNumbers({
+      studentPhone: form.phone,
+      fatherPhone: form.fatherPhone,
+      motherPhone: form.motherPhone,
+    });
+    if (!parentWaCheck.ok) {
+      pushToast('error', parentWaCheck.error);
+      return;
+    }
+
+    const interestsCheck = validateStudentInterests(form, { requireReligiousSelection: true });
+    if (!interestsCheck.ok) {
+      pushToast('error', interestsCheck.error);
       return;
     }
 
@@ -721,7 +789,9 @@ export default function MahasantriOnboardingPage() {
               <Users className="w-4 h-4 text-[#005F99]" />
               <div>
                 <h2 className="text-sm font-bold text-[#093F69]">4. Data Orang Tua Kandung</h2>
-                <p className="text-xs text-[#64748B]">Identitas Ayah dan Ibu kandung mahasantri.</p>
+                <p className="text-xs text-[#64748B]">
+                  Nomor WhatsApp Ayah dan Ibu wajib diisi (tidak boleh sama dengan nomor HP mahasantri) untuk pengiriman laporan pembinaan dari pengasuh, musyrif/musyrifah, dan unsur pimpinan.
+                </p>
               </div>
             </div>
             <button
@@ -818,16 +888,28 @@ export default function MahasantriOnboardingPage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="ob-father-phone" className="block font-medium mb-1">
-                    Nomor HP / WhatsApp Ayah
+                    Nomor HP / WhatsApp Ayah <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="ob-father-phone"
                     type="text"
+                    required
                     value={form.fatherPhone}
                     onChange={(e) => setField('fatherPhone', e.target.value)}
-                    placeholder="0812xxxxxxxx"
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
+                    placeholder="0812xxxxxxxx (tidak boleh sama dengan HP mahasantri)"
+                    className={`w-full px-3 py-2 bg-white border rounded-lg font-mono ${
+                      fatherMatchesStudent ? 'border-[#DC2626] focus:outline-none' : 'border-slate-300'
+                    }`}
                   />
+                  {fatherMatchesStudent ? (
+                    <p className="text-[11px] text-[#DC2626] mt-1 font-medium">
+                      Nomor HP Ayah tidak boleh sama dengan Nomor HP Mahasantri.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[#64748B] mt-1">
+                      Wajib diisi untuk pengiriman laporan pembinaan via WhatsApp.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -916,16 +998,28 @@ export default function MahasantriOnboardingPage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="ob-mother-phone" className="block font-medium mb-1">
-                    Nomor HP / WhatsApp Ibu
+                    Nomor HP / WhatsApp Ibu <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="ob-mother-phone"
                     type="text"
+                    required
                     value={form.motherPhone}
                     onChange={(e) => setField('motherPhone', e.target.value)}
-                    placeholder="0853xxxxxxxx"
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
+                    placeholder="0853xxxxxxxx (tidak boleh sama dengan HP mahasantri)"
+                    className={`w-full px-3 py-2 bg-white border rounded-lg font-mono ${
+                      motherMatchesStudent ? 'border-[#DC2626] focus:outline-none' : 'border-slate-300'
+                    }`}
                   />
+                  {motherMatchesStudent ? (
+                    <p className="text-[11px] text-[#DC2626] mt-1 font-medium">
+                      Nomor HP Ibu tidak boleh sama dengan Nomor HP Mahasantri.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[#64748B] mt-1">
+                      Wajib diisi untuk pengiriman laporan pembinaan via WhatsApp.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -1055,6 +1149,197 @@ export default function MahasantriOnboardingPage() {
                 onChange={(e) => setField('guardianAddress', e.target.value)}
                 placeholder="Alamat tempat tinggal wali"
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* BAGIAN 6: IDENTIFIKASI MINAT & BAKAT MAHASANTRI */}
+        <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200">
+            <BookOpen className="w-4 h-4 text-[#005F99]" />
+            <div>
+              <h2 className="text-sm font-bold text-[#093F69]">
+                6. Identifikasi Minat &amp; Bakat Mahasantri (Khusus Mahasantri)
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Pendataan capaian dan minat mahasantri pada bidang Keagamaan, Penguasaan Bahasa Asing, serta Olahraga untuk pemetaan pembinaan Ma’had.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-5 text-xs">
+            {/* A. Keagamaan */}
+            <div className="space-y-4 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
+              <p className="font-semibold text-[#093F69]">A. Identifikasi Bidang Keagamaan</p>
+
+              {/* Hafalan Al-Qur'an */}
+              <div className="space-y-2">
+                <label htmlFor="ob-quran-cat" className="block font-medium text-[#1E293B]">
+                  Jumlah Hafalan Al-Qur’an <span className="text-[#DC2626]">*</span>
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {QURAN_MEMORIZATION_OPTIONS.map((opt) => {
+                    const active = form.quranMemorizationCategory === opt;
+                    return (
+                      <label
+                        key={opt}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                            : 'border-slate-200 bg-white text-[#1E293B] hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="quranMemorizationCategory"
+                          value={opt}
+                          checked={active}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              quranMemorizationCategory: e.target.value,
+                              quranMemorizationCustom:
+                                e.target.value === 'Lainnya' ? prev.quranMemorizationCustom : '',
+                            }))
+                          }
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {form.quranMemorizationCategory === 'Lainnya' && (
+                  <div className="pt-1">
+                    <label htmlFor="ob-quran-custom" className="block font-medium text-[#1E293B] mb-1">
+                      Pengisian Manual Hafalan Al-Qur’an <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <input
+                      id="ob-quran-custom"
+                      type="text"
+                      required
+                      value={form.quranMemorizationCustom}
+                      onChange={(e) => setField('quranMemorizationCustom', e.target.value)}
+                      placeholder="Contoh: 2 Juz (Juz 29 & 30) / Sedang menghafal Juz 30"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Hafalan Hadits */}
+              <div className="space-y-2 pt-3 border-t border-slate-200">
+                <label htmlFor="ob-hadith-cat" className="block font-medium text-[#1E293B]">
+                  Jumlah Hafalan Hadits <span className="text-[#DC2626]">*</span>
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {HADITH_MEMORIZATION_OPTIONS.map((opt) => {
+                    const active = form.hadithMemorizationCategory === opt;
+                    return (
+                      <label
+                        key={opt}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                            : 'border-slate-200 bg-white text-[#1E293B] hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="hadithMemorizationCategory"
+                          value={opt}
+                          checked={active}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              hadithMemorizationCategory: e.target.value,
+                              hadithMemorizationCustom:
+                                e.target.value === 'Lainnya' ? prev.hadithMemorizationCustom : '',
+                            }))
+                          }
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {form.hadithMemorizationCategory === 'Lainnya' && (
+                  <div className="pt-1">
+                    <label htmlFor="ob-hadith-custom" className="block font-medium text-[#1E293B] mb-1">
+                      Pengisian Manual Hafalan Hadits <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <input
+                      id="ob-hadith-custom"
+                      type="text"
+                      required
+                      value={form.hadithMemorizationCustom}
+                      onChange={(e) => setField('hadithMemorizationCustom', e.target.value)}
+                      placeholder="Contoh: 42 Hadits Arba’in Nawawi / Belum ada hafalan"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* B. Penguasaan Bahasa Asing */}
+            <div className="space-y-3 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
+              <div>
+                <p className="font-semibold text-[#093F69]">B. Penguasaan Bahasa Asing</p>
+                <p className="text-[11px] text-[#64748B]">Pilih satu atau lebih bahasa asing yang dikuasai atau sedang dipelajari.</p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {FOREIGN_LANGUAGE_OPTIONS.map((lang) => {
+                  const checked = form.foreignLanguages.includes(lang);
+                  return (
+                    <label
+                      key={lang}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                          : 'border-slate-200 bg-white text-[#1E293B] hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleForeignLanguage(lang)}
+                      />
+                      <span>{lang}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {form.foreignLanguages.includes('Lainnya') && (
+                <div>
+                  <label htmlFor="ob-lang-custom" className="block font-medium text-[#1E293B] mb-1">
+                    Pengisian Manual Bahasa Asing Lainnya <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    id="ob-lang-custom"
+                    type="text"
+                    required
+                    value={form.foreignLanguageCustom}
+                    onChange={(e) => setField('foreignLanguageCustom', e.target.value)}
+                    placeholder="Contoh: Bahasa Turki, Bahasa Jepang, atau Belum menguasai bahasa asing"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* C. Olahraga */}
+            <div className="space-y-2 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
+              <label htmlFor="ob-sports" className="block font-semibold text-[#093F69]">
+                C. Bidang Olahraga (Pengisian Manual)
+              </label>
+              <input
+                id="ob-sports"
+                type="text"
+                value={form.sportsInterest}
+                onChange={(e) => setField('sportsInterest', e.target.value)}
+                placeholder="Tuliskan cabang olahraga yang diminati / dikuasai (contoh: Futsal, Bulu Tangkis, Tenis Meja, Panahan)"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
               />
             </div>
           </div>

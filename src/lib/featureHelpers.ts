@@ -170,17 +170,21 @@ export function isSafeFacilityImagePreviewUrl(url: string | null | undefined): b
 // ============================================================================
 // 3. FIRESTORE BLUEPRINT-CONFORMANT PAYLOAD MAPPERS (firestore.rules aligned)
 // ============================================================================
-function clampStr(value: string | null | undefined, maxLen: number, fallback = ''): string {
-  const s = typeof value === 'string' ? value.trim() : fallback;
-  return s.slice(0, maxLen);
+function clampStr(value: string | null | undefined, maxLen: number, fallback = '', minLen = 0): string {
+  const raw = typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+  const sliced = raw.slice(0, maxLen);
+  if (minLen > 0 && sliced.length < minLen && fallback.length >= minLen) {
+    return fallback.slice(0, maxLen);
+  }
+  return sliced;
 }
 
 export function buildFirestoreInstitutionPayload(inst: InstitutionSettings) {
   const payload: Record<string, unknown> = {
-    appName: clampStr(inst.appName, 60, 'SIMA’HAD'),
-    fullName: clampStr(inst.fullName, 200, 'Sistem Informasi Ma’had Al-Jami’ah UIN Kendari'),
-    unitName: clampStr(inst.unitName, 150, 'UPT. Ma’had Al-Jami’ah'),
-    parentInstitution: clampStr(inst.parentInstitution, 150, 'Universitas Islam Negeri Kendari'),
+    appName: clampStr(inst.appName, 60, 'SIMA’HAD', 2),
+    fullName: clampStr(inst.fullName, 200, 'Sistem Informasi Ma’had Al-Jami’ah UIN Kendari', 2),
+    unitName: clampStr(inst.unitName, 150, 'UPT. Ma’had Al-Jami’ah', 2),
+    parentInstitution: clampStr(inst.parentInstitution, 150, 'Universitas Islam Negeri Kendari', 2),
     tagline: clampStr(inst.tagline, 200),
     leaderName: clampStr(inst.leaderName, 150),
     leaderTitle: clampStr(inst.leaderTitle, 120),
@@ -205,10 +209,10 @@ export function buildFirestoreStudentPayload(stu: Student) {
     id: clampStr(stu.id, 128),
     userId: clampStr(stu.userId, 128),
     nim: cleanNim.length >= 5 ? cleanNim : cleanNim.padEnd(5, '0'),
-    fullName: clampStr(stu.fullName, 150, 'Mahasantri'),
+    fullName: clampStr(stu.fullName, 150, 'Mahasantri', 2),
     gender: stu.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA',
-    facultyId: clampStr(stu.facultyId, 128, 'fac_default'),
-    studyProgramId: clampStr(stu.studyProgramId, 128, 'prodi_default'),
+    facultyId: clampStr(stu.facultyId, 128, 'fac_default', 1),
+    studyProgramId: clampStr(stu.studyProgramId, 128, 'prodi_default', 1),
     cohort: clampStr(stu.cohort, 10),
     kipStatus: ['AKTIF_KIP', 'NON_KIP', 'EVALUASI'].includes(stu.kipStatus) ? stu.kipStatus : 'AKTIF_KIP',
     coachingStatus: ['AKTIF', 'NONAKTIF', 'SELESAI', 'CUTI', 'MENGUNDURKAN_DIRI'].includes(stu.coachingStatus)
@@ -225,8 +229,8 @@ export function buildFirestoreStudentPayload(stu: Student) {
 export function buildFirestoreDormitoryPayload(dorm: Dormitory) {
   const payload: Record<string, unknown> = {
     id: clampStr(dorm.id, 128),
-    name: clampStr(dorm.name, 120, 'Asrama Ma’had'),
-    code: clampStr(dorm.code, 20, 'ASR'),
+    name: clampStr(dorm.name, 120, 'Asrama Ma’had', 2),
+    code: clampStr(dorm.code, 20, 'ASR', 1),
     category: dorm.category === 'PUTRI' ? 'PUTRI' : 'PUTRA',
     status: dorm.status === 'NONAKTIF' ? 'NONAKTIF' : 'AKTIF',
   };
@@ -239,11 +243,11 @@ export function buildFirestoreDormitoryPayload(dorm: Dormitory) {
 export function buildFirestoreActivityPayload(act: Activity) {
   return {
     id: clampStr(act.id, 128),
-    title: clampStr(act.title, 180, 'Kegiatan Pembinaan'),
-    categoryId: clampStr(act.categoryId, 128, 'cat_default'),
-    date: clampStr(act.date, 20, '2025-01-01'),
-    startTime: clampStr(act.startTime, 10, '05:00'),
-    endTime: clampStr(act.endTime, 10, '06:00'),
+    title: clampStr(act.title, 180, 'Kegiatan Pembinaan', 3),
+    categoryId: clampStr(act.categoryId, 128, 'cat_default', 1),
+    date: clampStr(act.date, 20, '2025-01-01', 8),
+    startTime: clampStr(act.startTime, 10, '05:00', 4),
+    endTime: clampStr(act.endTime, 10, '06:00', 4),
     location: clampStr(act.location, 150),
     mandatory: Boolean(act.mandatory),
     status: ['TERJADWAL', 'BERLANGSUNG', 'SELESAI', 'DIBATALKAN'].includes(act.status)
@@ -266,8 +270,8 @@ export function buildFirestoreAnnouncementPayload(ann: Announcement, actorUid: s
   ];
   return {
     id: clampStr(ann.id, 128),
-    title: clampStr(ann.title, 200, 'Pengumuman Ma’had'),
-    content: clampStr(ann.content, 3000, 'Informasi resmi UPT. Ma’had Al-Jami’ah UIN Kendari.'),
+    title: clampStr(ann.title, 200, 'Pengumuman Ma’had', 3),
+    content: clampStr(ann.content, 3000, 'Informasi resmi UPT. Ma’had Al-Jami’ah UIN Kendari.', 5),
     targetAudience: validAudiences.includes(ann.targetAudience) ? ann.targetAudience : 'SEMUA_PENGGUNA',
     isPublic: Boolean(ann.isPublic),
     createdBy: clampStr(actorUid, 128),

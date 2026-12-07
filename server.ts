@@ -98,7 +98,19 @@ import {
   validatePermitNumberFormat,
   type PermitAction,
 } from './src/lib/letterAdministration.ts';
-import { lastPermitWaEvent, normalizeWhatsappNumber, permitWaRecipientIds, type PermitWaPlan } from './src/lib/whatsapp.ts';
+import {
+  buildParentWaRecipientsFromStudent,
+  lastPermitWaEvent,
+  normalizeWhatsappNumber,
+  permitWaRecipientIds,
+  type ParentCoachingCategory,
+  type ParentCoachingWaPlan,
+  type PermitWaPlan,
+} from './src/lib/whatsapp.ts';
+import {
+  validateParentWhatsappNumbers,
+  validateStudentInterests,
+} from './src/lib/studentCoachingHelpers.ts';
 import type {
   AccountRegistrationRequest,
   Activity,
@@ -196,23 +208,14 @@ function verifyPassword(password: string, record: PasswordHashRecord): boolean {
   return derived.length === stored.length && crypto.timingSafeEqual(derived, stored);
 }
 
-// Hydrate durable server state. Sumber: berkas lokal dan salinan permanen di Cloud Firestore;
-// yang paling baru dipakai. Data demo hanya dibuat bila keduanya kosong (pemakaian pertama).
+// Hydrate durable server state synchronously from local disk first so HTTP listener binds immediately
+// without blocking Cloud Run startup probes. Cloud snapshot & institution branding hydrate asynchronously.
 const cloudStore = new CloudSnapshotService({
   target: { projectId: FIREBASE_PROJECT_ID, databaseId: FIREBASE_DATABASE_ID },
 });
 const localPersisted = loadPersistedStore();
-const cloudPersisted = await cloudStore.loadAtBoot<PersistedStorePayload>();
-const cloudPayload = cloudPersisted ? normalizePersistedPayload({ ...cloudPersisted.payload, savedAt: cloudPersisted.savedAt }) : null;
-const bootFromCloud =
-  Boolean(cloudPayload) &&
-  (!localPersisted || Date.parse(cloudPayload!.savedAt) >= Date.parse(localPersisted.savedAt || '1970-01-01'));
-const initialPersisted = bootFromCloud ? cloudPayload : localPersisted;
-// Pemulihan lama per-data dari Firestore tidak dipakai bila Penyimpanan Permanen aktif.
-fullCloudHydrated = cloudStore.status.mode !== 'LOCAL_ONLY';
-console.log(
-  `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : cloudStore.status.mode === 'UNAVAILABLE' ? 'cloud belum terbaca (perubahan ditolak sementara, dicoba ulang otomatis)' : 'lokal saja'}.`
-);
+let bootHydrationSettled = false;
+let bootHydrationPromise: Promise<void> | null = null;
 
 // Akun & data demonstrasi hanya dipakai bila diaktifkan sengaja (SIMAHAD_DEMO_DATA=1) untuk pengujian.
 const DEMO_DATA_ENABLED = process.env.SIMAHAD_DEMO_DATA === '1';
@@ -223,26 +226,26 @@ const isHexSecret = (v: unknown): v is string => typeof v === 'string' && /^[0-9
 /** Jumlah hari presensi terakhir yang dikirim lengkap ke browser (riwayat lama lewat /api/attendances). */
 const ATTENDANCE_STATE_DAYS = Math.max(7, Number(process.env.ATTENDANCE_STATE_DAYS) || DEFAULT_ATTENDANCE_WINDOW_DAYS);
 
-const QR_TOKEN_SECRET =
+let QR_TOKEN_SECRET =
   process.env.QR_TOKEN_SECRET ||
-  (isHexSecret(initialPersisted?.serverSecrets?.qrToken) ? initialPersisted!.serverSecrets!.qrToken : crypto.randomBytes(32).toString('hex'));
-const SESSION_TOKEN_SECRET =
+  (isHexSecret(localPersisted?.serverSecrets?.qrToken) ? localPersisted!.serverSecrets!.qrToken : crypto.randomBytes(32).toString('hex'));
+let SESSION_TOKEN_SECRET =
   process.env.SESSION_TOKEN_SECRET ||
-  (isHexSecret(initialPersisted?.serverSecrets?.sessionToken)
-    ? initialPersisted!.serverSecrets!.sessionToken
+  (isHexSecret(localPersisted?.serverSecrets?.sessionToken)
+    ? localPersisted!.serverSecrets!.sessionToken
     : crypto.randomBytes(32).toString('hex'));
 
 // First-run Super Admin bootstrap state (zero hardcoded passwords)
 let adminPasscodeRecord: PasswordHashRecord | null =
-  initialPersisted?.adminPasscodeRecord ??
+  localPersisted?.adminPasscodeRecord ??
   (process.env.SUPER_ADMIN_BOOTSTRAP_PASSCODE
     ? hashPassword(process.env.SUPER_ADMIN_BOOTSTRAP_PASSCODE)
     : null);
 const userPasswordRecords = new Map<string, PasswordHashRecord>(
-  Object.entries(initialPersisted?.userPasswordRecords ?? {})
+  Object.entries(localPersisted?.userPasswordRecords ?? {})
 );
 const pendingRegistrationPasswords = new Map<string, PasswordHashRecord>(
-  Object.entries(initialPersisted?.pendingRegistrationPasswords ?? {})
+  Object.entries(localPersisted?.pendingRegistrationPasswords ?? {})
 );
 
 // Stateless HMAC-SHA256 signed session tokens (serverless-safe across Netlify Functions instances)
@@ -334,9 +337,9 @@ function rateLimit(keyPrefix: string, maxReq: number, windowMs: number) {
   };
 }
 
-// Server dataset hydrated from persistent store (or deterministic demo seed on first run)
+// Server dataset hydrated from persistent local store (or deterministic demo seed on first run)
 let dataset: SimahadDataset = enforceCoreProtectionInvariants(
-  initialPersisted?.dataset ?? (DEMO_DATA_ENABLED ? createSyntheticDemoDataset(QR_TOKEN_SECRET) : createEmptyDataset()),
+  localPersisted?.dataset ?? (DEMO_DATA_ENABLED ? createSyntheticDemoDataset(QR_TOKEN_SECRET) : createEmptyDataset()),
   BOOTSTRAP_SUPER_ADMIN_EMAIL
 );
 
@@ -366,8 +369,16 @@ function writeLocalStoreNow(): void {
   savePersistedStore(buildPersistPayload());
 }
 
-function persistAllState(): void {
+function persistAllState(immediate = false): void {
   enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+  if (immediate) {
+    writeLocalStoreNow();
+    cloudStore.schedule();
+    if (cloudStore.enabled && !cloudStore.blocksWrites) {
+      void cloudStore.saveNow();
+    }
+    return;
+  }
   if (!localPersistTimer) {
     localPersistTimer = setTimeout(writeLocalStoreNow, LOCAL_PERSIST_DELAY_MS);
   }
@@ -376,10 +387,6 @@ function persistAllState(): void {
 
 // Salinan cloud: savedAt diambil dari dokumen penunjuk, sehingga isi yang tidak berubah tidak ditulis ulang.
 cloudStore.attach(() => ({ version: 2, ...buildPersistPayload() }));
-if (cloudStore.enabled && !bootFromCloud) {
-  // Pemakaian pertama, atau berkas lokal lebih baru dari salinan cloud.
-  cloudStore.schedule();
-}
 
 /** Cadangan lengkap (format sama dengan "Unduh Backup JSON Lengkap"). */
 function buildFullBackup(exportedBy: string, exportedAt = new Date().toISOString()) {
@@ -405,12 +412,11 @@ function buildFullBackup(exportedBy: string, exportedAt = new Date().toISOString
 
 // Cadangan otomatis setiap malam ke folder cadangan kampus dan/atau Google Drive.
 const nightlyBackup = new NightlyBackupService({
-  statusFile: path.resolve(process.cwd(), 'data', 'nightly-backup-status.json'),
+  statusFile: path.resolve(process.env.SIMAHAD_DATA_DIR || path.join(process.cwd(), 'data'), 'nightly-backup-status.json'),
   buildBackup: () => buildFullBackup('Cadangan otomatis server'),
   // Jangan pernah mencadangkan data kosong saat data cloud belum terbaca.
   isDataReady: () => !cloudStore.blocksWrites,
 });
-nightlyBackup.start();
 
 /** Hapus akun & data demo beserta kata sandinya; data nyata tetap utuh. */
 function removeDemoData() {
@@ -449,6 +455,12 @@ if (!DEMO_DATA_ENABLED) {
 
 /** Ganti seluruh data di memori dengan payload yang dipulihkan (dipakai saat cloud baru terbaca). */
 function applyPersistedPayload(p: PersistedStorePayload): void {
+  if (!process.env.QR_TOKEN_SECRET && isHexSecret(p.serverSecrets?.qrToken)) {
+    QR_TOKEN_SECRET = p.serverSecrets.qrToken;
+  }
+  if (!process.env.SESSION_TOKEN_SECRET && isHexSecret(p.serverSecrets?.sessionToken)) {
+    SESSION_TOKEN_SECRET = p.serverSecrets.sessionToken;
+  }
   dataset = enforceCoreProtectionInvariants(p.dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
   if (p.adminPasscodeRecord) adminPasscodeRecord = p.adminPasscodeRecord;
   userPasswordRecords.clear();
@@ -477,7 +489,51 @@ function scheduleCloudBootRetry(): void {
   }, cloudStore.retryDelayMs());
   timer.unref();
 }
-scheduleCloudBootRetry();
+
+async function runBootHydration(): Promise<void> {
+  try {
+    const cloudPersisted = await cloudStore.loadAtBoot<PersistedStorePayload>();
+    const cloudPayload = cloudPersisted
+      ? normalizePersistedPayload({ ...cloudPersisted.payload, savedAt: cloudPersisted.savedAt })
+      : null;
+    const bootFromCloud =
+      Boolean(cloudPayload) &&
+      (!localPersisted || Date.parse(cloudPayload!.savedAt) >= Date.parse(localPersisted.savedAt || '1970-01-01'));
+    if (bootFromCloud && cloudPayload) {
+      applyPersistedPayload(cloudPayload);
+    }
+    fullCloudHydrated = cloudStore.status.mode !== 'LOCAL_ONLY';
+    console.log(
+      `[SIMA’HAD Store] Data awal: ${bootFromCloud ? 'salinan cloud' : localPersisted ? 'berkas lokal' : 'data awal baru (belum ada data tersimpan)'} · penyimpanan ${cloudStore.status.mode === 'CLOUD' ? 'permanen Cloud Firestore' : cloudStore.status.mode === 'UNAVAILABLE' ? 'cloud belum terbaca (perubahan ditolak sementara, dicoba ulang otomatis)' : 'lokal saja'}.`
+    );
+    if (cloudStore.enabled && !bootFromCloud && !cloudStore.blocksWrites) {
+      cloudStore.schedule();
+    }
+    scheduleCloudBootRetry();
+  } catch (err) {
+    console.warn('[SIMA’HAD Store] Peringatan saat pemulihan cloud awal:', err instanceof Error ? err.message : err);
+  }
+
+  try {
+    const hydrated = await hydrateInstitutionFromFirestore(
+      FIREBASE_PROJECT_ID,
+      FIREBASE_DATABASE_ID,
+      dataset.institution
+    );
+    if (hydrated.merged) {
+      dataset.institution = hydrated.institution;
+      persistAllState();
+      console.log('[SIMA’HAD Cloud] Identitas lembaga & gambar website dipulihkan dari Firebase Firestore.');
+    }
+  } catch {
+    // Non-fatal offline boot fallback
+  } finally {
+    bootHydrationSettled = true;
+    if (process.env.SIMAHAD_NO_LISTEN !== '1') {
+      nightlyBackup.start();
+    }
+  }
+}
 
 // Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -508,6 +564,35 @@ function appendAudit(actor: Pick<UserAccount, 'id' | 'fullName' | 'role'>, actio
   if (dataset.auditLogs.length > 500) {
     dataset.auditLogs.length = 500;
   }
+}
+
+const PARENT_WA_COACHING_ROLES: ReadonlySet<SystemRole> = new Set([
+  'SUPER_ADMIN',
+  'ADMIN_OPERATOR',
+  'PENGASUH',
+  'PIMPINAN',
+]);
+
+function buildParentCoachingWaPlan(
+  actor: Pick<UserAccount, 'fullName' | 'role' | 'roleLabel'>,
+  student: Student | undefined,
+  category: ParentCoachingCategory,
+  opts: { title: string; note: string; recommendation?: string; dateLabel?: string }
+): ParentCoachingWaPlan | null {
+  if (!student || !PARENT_WA_COACHING_ROLES.has(actor.role)) return null;
+  return {
+    category,
+    studentId: student.id,
+    studentName: student.fullName,
+    nim: student.nim,
+    actorName: actor.fullName,
+    actorRoleLabel: actor.roleLabel,
+    title: sanitizePlainText(opts.title, 180) || 'Catatan Pembinaan Mahasantri',
+    note: sanitizePlainText(opts.note, 800) || '-',
+    recommendation: opts.recommendation ? sanitizePlainText(opts.recommendation, 500) : undefined,
+    dateLabel: opts.dateLabel || formatDateTimeWita(new Date().toISOString()),
+    recipients: buildParentWaRecipientsFromStudent(student),
+  };
 }
 
 interface AuthenticatedRequest extends Request {
@@ -784,6 +869,31 @@ export function createApiApp(): express.Express {
     next();
   });
 
+  // Fast liveness health check endpoint (never waits on cloud I/O)
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      status: 'UP',
+      storageMode: cloudStore.status.mode,
+      bootHydrated: bootHydrationSettled,
+    });
+  });
+
+  // Wait briefly for initial cloud hydration on non-health API calls so cold-start requests see latest state
+  app.use('/api', async (req, _res, next) => {
+    if (req.path === '/health' || req.path === '/public/overview') {
+      next();
+      return;
+    }
+    if (!bootHydrationSettled && bootHydrationPromise) {
+      await Promise.race([
+        bootHydrationPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    }
+    next();
+  });
+
   // Data cloud belum terbaca: tolak perubahan agar data di cloud tidak tertimpa data kosong.
   app.use('/api', (req, res, next) => {
     if (
@@ -1025,6 +1135,7 @@ export function createApiApp(): express.Express {
 
       const token = issueSessionToken(superAdmin.id, 'BOOTSTRAP_DEV');
       appendAudit(superAdmin, 'SUPER_ADMIN_BOOTSTRAP', 'AUTH', 'Inisialisasi aman akun Super Admin pertama selesai.');
+      persistAllState(true);
       res.json({
         token,
         user: superAdmin,
@@ -1058,9 +1169,14 @@ export function createApiApp(): express.Express {
       }
     }
 
-    // Cold-start Cloud Recovery: if local container restarted (user missing OR password not yet hydrated),
-    // verify directly against Firebase Auth and restore account/data from Cloud Firestore automatically.
-    if (!user || (!localPasswordValid && !fullCloudHydrated)) {
+    // Cold-start / Missing-record Cloud Recovery: if user is missing locally OR local password record is not yet present,
+    // verify directly against Firebase Auth and restore account/data automatically.
+    const hasStoredPasswordForUser = Boolean(
+      user &&
+        (userPasswordRecords.has(user.id) ||
+          (adminPasscodeRecord !== null && (user.role === 'SUPER_ADMIN' || dataset.demoSeeded)))
+    );
+    if (!user || (!localPasswordValid && (!fullCloudHydrated || !hasStoredPasswordForUser))) {
       const fbSignIn = await signInFirebaseManualIdentifier(FIREBASE_RUNTIME_CONFIG, rawIdentifier, password);
       if (fbSignIn) {
         if (fbSignIn.emailVerified && fbSignIn.email === BOOTSTRAP_SUPER_ADMIN_EMAIL) {
@@ -1084,7 +1200,7 @@ export function createApiApp(): express.Express {
             userPasswordRecords.set(recoveredAdmin.id, freshHash);
             if (!adminPasscodeRecord) adminPasscodeRecord = freshHash;
             recoveredAdmin.lastLoginAt = new Date().toISOString();
-            persistAllState();
+            persistAllState(true);
             const token = issueSessionToken(recoveredAdmin.id, 'BOOTSTRAP_DEV');
             appendAudit(
               recoveredAdmin,
@@ -1124,13 +1240,33 @@ export function createApiApp(): express.Express {
             }
             userPasswordRecords.set(user.id, restored.passwordRecord ?? hashPassword(password));
             user.lastLoginAt = new Date().toISOString();
-            persistAllState();
+            persistAllState(true);
             const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
             appendAudit(
               user,
               'LOGIN_SUCCESS',
               'AUTH',
               `Login manual & pemulihan profil cloud berhasil sebagai ${user.roleLabel} (${user.role}).`,
+              true
+            );
+            res.json({
+              token,
+              user,
+              authMode: 'BOOTSTRAP_DEV',
+              firebaseAuthEmail: fbSignIn.email,
+            });
+            return;
+          } else if (user && user.status === 'ACTIVE' && !hasStoredPasswordForUser) {
+            user.uid = fbSignIn.uid;
+            userPasswordRecords.set(user.id, hashPassword(password));
+            user.lastLoginAt = new Date().toISOString();
+            persistAllState(true);
+            const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+            appendAudit(
+              user,
+              'LOGIN_SUCCESS',
+              'AUTH',
+              `Login manual via Firebase Auth berhasil sebagai ${user.roleLabel} (${user.role}).`,
               true
             );
             res.json({
@@ -1150,12 +1286,25 @@ export function createApiApp(): express.Express {
         (r) =>
           r.status === 'MENUNGGU_VERIFIKASI' &&
           (r.email.toLowerCase() === identifier ||
-            (r.nim && r.nim.toLowerCase() === identifier) ||
+            (r.nim && normalizeIdentityCode(r.nim) === normalizedId) ||
             (r.nip && normalizeIdentityCode(r.nip) === normalizedId))
       );
       if (pendingReg) {
         res.status(403).json({
           error: `Pendaftaran akun Anda (${pendingReg.ticketCode}) sedang menunggu verifikasi Administrator UPT. Ma’had.`,
+        });
+        return;
+      }
+      const rejectedReg = dataset.registrationRequests.find(
+        (r) =>
+          r.status === 'DITOLAK' &&
+          (r.email.toLowerCase() === identifier ||
+            (r.nim && normalizeIdentityCode(r.nim) === normalizedId) ||
+            (r.nip && normalizeIdentityCode(r.nip) === normalizedId))
+      );
+      if (rejectedReg) {
+        res.status(403).json({
+          error: `Pendaftaran akun Anda (${rejectedReg.ticketCode}) ditolak oleh Administrator UPT. Ma’had${rejectedReg.reviewNote ? `: ${rejectedReg.reviewNote}` : '.'}`,
         });
         return;
       }
@@ -1216,11 +1365,13 @@ export function createApiApp(): express.Express {
     const fullName = sanitizePlainText(body.fullName ?? '', 120);
     const email = sanitizePlainText(body.email ?? '', 120).toLowerCase();
     const nim = sanitizePlainText(body.nim ?? '', 30);
-    const nip = sanitizePlainText(body.nip ?? '', 40);
+    const rawNipInput = sanitizePlainText(body.nip ?? '', 40);
+    const nipDigitsOnly = rawNipInput.replace(/[\s\-./]+/g, '');
+    const nip = /^\d{6,}$/.test(nipDigitsOnly) ? nipDigitsOnly : rawNipInput;
     const phone = sanitizePlainText(body.phone ?? '', 30);
     const gender = body.gender === 'PUTRI' ? 'PUTRI' : 'PUTRA';
-    const requestedRole = ['MAHASANTRI', 'MUDABBIR', 'PENGASUH'].includes(body.requestedRole)
-      ? (body.requestedRole as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH')
+    const requestedRole = ['MAHASANTRI', 'MUDABBIR', 'PENGASUH', 'PIMPINAN'].includes(body.requestedRole)
+      ? (body.requestedRole as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH' | 'PIMPINAN')
       : 'MAHASANTRI';
     const facultyId = sanitizePlainText(body.facultyId ?? '', 40);
     const studyProgramId = sanitizePlainText(body.studyProgramId ?? '', 40);
@@ -1237,6 +1388,10 @@ export function createApiApp(): express.Express {
     }
     if (requestedRole === 'MAHASANTRI' && nim.length < 6) {
       res.status(400).json({ error: 'NIM wajib diisi (minimal 6 karakter) untuk pendaftaran Mahasantri.' });
+      return;
+    }
+    if (requestedRole === 'PIMPINAN' && nip.replace(/[^0-9]/g, '').length < 8) {
+      res.status(400).json({ error: 'NIP wajib diisi (minimal 8 digit angka) untuk pendaftaran akun Pimpinan.' });
       return;
     }
     if (password.length < 8) {
@@ -1259,6 +1414,18 @@ export function createApiApp(): express.Express {
         );
       if (nimTaken) {
         res.status(409).json({ error: 'NIM tersebut sudah terdaftar atau sedang menunggu verifikasi admin.' });
+        return;
+      }
+    }
+    if (nip && requestedRole !== 'MAHASANTRI') {
+      const normNip = normalizeIdentityCode(nip);
+      const nipTaken =
+        dataset.users.some((u) => u.nip && normalizeIdentityCode(u.nip) === normNip) ||
+        dataset.registrationRequests.some(
+          (r) => r.status === 'MENUNGGU_VERIFIKASI' && r.nip && normalizeIdentityCode(r.nip) === normNip
+        );
+      if (nipTaken) {
+        res.status(409).json({ error: 'NIP tersebut sudah terdaftar atau sedang menunggu verifikasi admin.' });
         return;
       }
     }
@@ -1295,7 +1462,7 @@ export function createApiApp(): express.Express {
         id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
         userId: adm.id,
         title: `Verifikasi Pendaftaran Akun Baru (${ticketCode})`,
-        message: `${fullName} mendaftar sebagai ${requestedRole} (${nim || email}). Buka menu Verifikasi Akun untuk memproses.`,
+        message: `${fullName} mendaftar sebagai ${requestedRole} (${nip || nim || email}). Buka menu Verifikasi Akun untuk memproses.`,
         type: 'TINDAK_LANJUT',
         read: false,
         createdAt: nowIso,
@@ -1314,6 +1481,7 @@ export function createApiApp(): express.Express {
       createdAt: nowIso,
     });
 
+    persistAllState(true);
     res.status(201).json({
       ok: true,
       ticketCode,
@@ -1408,6 +1576,7 @@ export function createApiApp(): express.Express {
         runCloudSyncBg(() => syncRegistrationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, reg));
       }
       appendAudit(actor, 'REGISTRATION_REJECTED', 'REGISTRATION', `Menolak pendaftaran ${reg.ticketCode} (${reg.fullName}): ${reg.reviewNote}`, true);
+      persistAllState(true);
       res.json({ ok: true, registration: reg });
       return;
     }
@@ -1416,6 +1585,17 @@ export function createApiApp(): express.Express {
     if (dataset.users.some((u) => u.email.toLowerCase() === reg.email.toLowerCase())) {
       res.status(409).json({ error: 'Email pendaftar sudah digunakan oleh akun aktif lain.' });
       return;
+    }
+    const normalizedRegNip =
+      reg.nip && /^\d{6,}$/.test(reg.nip.replace(/[\s\-./]+/g, ''))
+        ? reg.nip.replace(/[\s\-./]+/g, '')
+        : reg.nip;
+    if (normalizedRegNip) {
+      const normNip = normalizeIdentityCode(normalizedRegNip);
+      if (dataset.users.some((u) => u.nip && normalizeIdentityCode(u.nip) === normNip)) {
+        res.status(409).json({ error: `NIP ${normalizedRegNip} sudah digunakan oleh akun aktif lain.` });
+        return;
+      }
     }
 
     const userId = `usr_${crypto.randomBytes(6).toString('hex')}`;
@@ -1428,11 +1608,14 @@ export function createApiApp(): express.Express {
           ? reg.gender === 'PUTRA'
             ? 'Mudabbir'
             : 'Mudabbirah'
-          : reg.gender === 'PUTRA'
-            ? 'Musyrif (Pengasuh Putra)'
-            : 'Musyrifah (Pengasuh Putri)';
+          : reg.requestedRole === 'PIMPINAN'
+            ? 'Pimpinan (Mudir / Sekretaris)'
+            : reg.gender === 'PUTRA'
+              ? 'Musyrif (Pengasuh Putra)'
+              : 'Musyrifah (Pengasuh Putri)';
 
-    let scopeDormitoryId: string | undefined = reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri';
+    let scopeDormitoryId: string | undefined =
+      reg.requestedRole === 'PIMPINAN' ? undefined : reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri';
     let scopeFloorId: string | undefined;
     let studentId: string | undefined;
     let createdStudent: Student | null = null;
@@ -1464,7 +1647,7 @@ export function createApiApp(): express.Express {
         entryYear: String(new Date().getFullYear()),
         coachingPeriod: dataset.institution.activePeriod,
         coachingStatus: 'AKTIF',
-        dormitoryId: scopeDormitoryId,
+        dormitoryId: scopeDormitoryId || (reg.gender === 'PUTRA' ? 'dorm_putra' : 'dorm_putri'),
         floorId: '',
         roomId: '',
         mentorId: '',
@@ -1482,12 +1665,34 @@ export function createApiApp(): express.Express {
       createdStudent = newStudent;
     }
 
+    const staffCategory: UserAccount['staffCategory'] =
+      reg.requestedRole === 'PIMPINAN'
+        ? 'MUDIR'
+        : reg.requestedRole === 'MUDABBIR'
+          ? reg.gender === 'PUTRI'
+            ? 'MUDABBIRAH'
+            : 'MUDABBIR'
+          : reg.requestedRole === 'PENGASUH'
+            ? reg.gender === 'PUTRI'
+              ? 'MUSYRIFAH'
+              : 'MUSYRIF'
+            : undefined;
+    const employmentStatus: UserAccount['employmentStatus'] =
+      reg.requestedRole === 'MAHASANTRI'
+        ? undefined
+        : reg.requestedRole === 'PIMPINAN' || Boolean(normalizedRegNip)
+          ? 'ASN'
+          : 'NON_ASN';
+
     const newUser: UserAccount = {
       id: userId,
       uid: userId,
       email: reg.email,
       nim: reg.nim,
-      nip: reg.nip,
+      nip: normalizedRegNip || undefined,
+      identityType: normalizedRegNip ? 'NIP' : undefined,
+      staffCategory,
+      employmentStatus,
       fullName: reg.fullName,
       gender: reg.gender,
       phone: reg.phone,
@@ -1535,6 +1740,7 @@ export function createApiApp(): express.Express {
     }
 
     appendAudit(actor, 'REGISTRATION_APPROVED', 'REGISTRATION', `Menyetujui pendaftaran ${reg.ticketCode} dan mengaktifkan akun ${newUser.fullName} (${newUser.role}).`, true);
+    persistAllState(true);
     res.json({ ok: true, registration: reg, user: newUser });
   });
 
@@ -1611,6 +1817,7 @@ export function createApiApp(): express.Express {
     });
 
     appendAudit(actor, 'PASSWORD_RESET_COMPLETED', 'AUTH', `Menetapkan ulang kata sandi akun ${targetUser.fullName} (${resetReq.ticketCode}).`, true);
+    persistAllState(true);
     res.json({ ok: true, resetRequest: resetReq });
   });
 
@@ -1735,6 +1942,7 @@ export function createApiApp(): express.Express {
     }
 
     appendAudit(user, 'PASSWORD_CHANGED', 'AUTH', 'Pengguna memperbarui kata sandi akun.', true);
+    persistAllState(true);
     res.json({ ok: true, message: 'Kata sandi berhasil diperbarui.' });
   });
 
@@ -1881,6 +2089,60 @@ export function createApiApp(): express.Express {
     if (user.studentId) {
       const stu = dataset.students.find((s) => s.id === user.studentId);
       if (stu) {
+        const nextStudentPhone = body.phone !== undefined ? sanitizePlainText(body.phone, 30) : stu.phone;
+        const nextFatherPhone = body.fatherPhone !== undefined ? sanitizePlainText(body.fatherPhone, 30) : (stu.fatherPhone || '');
+        const nextMotherPhone = body.motherPhone !== undefined ? sanitizePlainText(body.motherPhone, 30) : (stu.motherPhone || '');
+
+        if (body.fatherPhone !== undefined || body.motherPhone !== undefined) {
+          const phoneCheck = validateParentWhatsappNumbers({
+            studentPhone: nextStudentPhone,
+            fatherPhone: nextFatherPhone,
+            motherPhone: nextMotherPhone,
+          });
+          if (!phoneCheck.ok) {
+            res.status(400).json({ error: phoneCheck.error });
+            return;
+          }
+        } else if (body.phone !== undefined && (nextFatherPhone || nextMotherPhone)) {
+          const stuNorm = normalizeWhatsappNumber(nextStudentPhone);
+          const fNorm = normalizeWhatsappNumber(nextFatherPhone);
+          const mNorm = normalizeWhatsappNumber(nextMotherPhone);
+          if (stuNorm && fNorm && stuNorm === fNorm) {
+            res.status(400).json({ error: 'Nomor HP Mahasantri tidak boleh sama dengan Nomor HP / WhatsApp Ayah.' });
+            return;
+          }
+          if (stuNorm && mNorm && stuNorm === mNorm) {
+            res.status(400).json({ error: 'Nomor HP Mahasantri tidak boleh sama dengan Nomor HP / WhatsApp Ibu.' });
+            return;
+          }
+        }
+
+        const hasInterestsPayload =
+          body.quranMemorizationCategory !== undefined ||
+          body.hadithMemorizationCategory !== undefined ||
+          body.foreignLanguages !== undefined ||
+          body.sportsInterest !== undefined;
+
+        let validatedInterests: ReturnType<typeof validateStudentInterests> | null = null;
+        if (hasInterestsPayload) {
+          validatedInterests = validateStudentInterests(
+            {
+              quranMemorizationCategory: body.quranMemorizationCategory ?? stu.quranMemorizationCategory,
+              quranMemorizationCustom: body.quranMemorizationCustom ?? stu.quranMemorizationCustom,
+              hadithMemorizationCategory: body.hadithMemorizationCategory ?? stu.hadithMemorizationCategory,
+              hadithMemorizationCustom: body.hadithMemorizationCustom ?? stu.hadithMemorizationCustom,
+              foreignLanguages: body.foreignLanguages ?? stu.foreignLanguages,
+              foreignLanguageCustom: body.foreignLanguageCustom ?? stu.foreignLanguageCustom,
+              sportsInterest: body.sportsInterest ?? stu.sportsInterest,
+            },
+            { requireReligiousSelection: false }
+          );
+          if (!validatedInterests.ok) {
+            res.status(400).json({ error: validatedInterests.error });
+            return;
+          }
+        }
+
         // Umum (biodata & kontak yang boleh diperbarui mandiri)
         if (body.phone !== undefined) stu.phone = sanitizePlainText(body.phone, 30);
         if (body.birthPlaceDate !== undefined) stu.birthPlaceDate = sanitizePlainText(body.birthPlaceDate, 100);
@@ -1929,6 +2191,17 @@ export function createApiApp(): express.Express {
           const gName = stu.guardianName || '';
           const gPhone = stu.guardianPhone || '';
           stu.guardianContact = gName && gPhone ? `${gName} (${gPhone})` : gName || gPhone;
+        }
+
+        // Identifikasi Minat & Bakat
+        if (validatedInterests && validatedInterests.ok) {
+          stu.quranMemorizationCategory = validatedInterests.data.quranMemorizationCategory;
+          stu.quranMemorizationCustom = validatedInterests.data.quranMemorizationCustom;
+          stu.hadithMemorizationCategory = validatedInterests.data.hadithMemorizationCategory;
+          stu.hadithMemorizationCustom = validatedInterests.data.hadithMemorizationCustom;
+          stu.foreignLanguages = validatedInterests.data.foreignLanguages;
+          stu.foreignLanguageCustom = validatedInterests.data.foreignLanguageCustom;
+          stu.sportsInterest = validatedInterests.data.sportsInterest;
         }
 
         stu.updatedAt = user.updatedAt;
@@ -2010,7 +2283,9 @@ export function createApiApp(): express.Express {
     const city = sanitizePlainText(body.city ?? '', 100);
     const province = sanitizePlainText(body.province ?? 'Sulawesi Tenggara', 100);
     const fatherName = sanitizePlainText(body.fatherName ?? '', 120);
+    const fatherPhone = sanitizePlainText(body.fatherPhone ?? '', 30);
     const motherName = sanitizePlainText(body.motherName ?? '', 120);
+    const motherPhone = sanitizePlainText(body.motherPhone ?? '', 30);
     const guardianName = sanitizePlainText(body.guardianName ?? '', 120);
     const guardianPhone = sanitizePlainText(body.guardianPhone ?? '', 30);
     const emergencyContact = sanitizePlainText(body.emergencyContact ?? '', 120);
@@ -2027,8 +2302,23 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Nama lengkap Ayah dan Ibu kandung wajib diisi.' });
       return;
     }
+    const parentWaCheck = validateParentWhatsappNumbers({
+      studentPhone: phone,
+      fatherPhone,
+      motherPhone,
+    });
+    if (!parentWaCheck.ok) {
+      res.status(400).json({ error: parentWaCheck.error });
+      return;
+    }
     if (!guardianName || !guardianPhone || !emergencyContact) {
       res.status(400).json({ error: 'Nama Wali, Nomor HP Wali, dan Kontak Darurat wajib diisi.' });
+      return;
+    }
+
+    const interestsCheck = validateStudentInterests(body, { requireReligiousSelection: true });
+    if (!interestsCheck.ok) {
+      res.status(400).json({ error: interestsCheck.error });
       return;
     }
 
@@ -2087,14 +2377,14 @@ export function createApiApp(): express.Express {
     stu.fatherEducation = sanitizePlainText(body.fatherEducation ?? '', 60);
     stu.fatherOccupation = sanitizePlainText(body.fatherOccupation ?? '', 80);
     stu.fatherIncomeRange = sanitizePlainText(body.fatherIncomeRange ?? '', 80);
-    stu.fatherPhone = sanitizePlainText(body.fatherPhone ?? '', 30);
+    stu.fatherPhone = fatherPhone;
 
     stu.motherName = motherName;
     stu.motherAliveStatus = sanitizePlainText(body.motherAliveStatus ?? 'Masih Hidup', 40);
     stu.motherEducation = sanitizePlainText(body.motherEducation ?? '', 60);
     stu.motherOccupation = sanitizePlainText(body.motherOccupation ?? '', 80);
     stu.motherIncomeRange = sanitizePlainText(body.motherIncomeRange ?? '', 80);
-    stu.motherPhone = sanitizePlainText(body.motherPhone ?? '', 30);
+    stu.motherPhone = motherPhone;
     stu.parentsAddress = sanitizePlainText(body.parentsAddress ?? address, 260);
 
     stu.guardianName = guardianName;
@@ -2104,6 +2394,15 @@ export function createApiApp(): express.Express {
     stu.guardianAddress = sanitizePlainText(body.guardianAddress ?? address, 260);
     stu.emergencyContact = emergencyContact;
     stu.guardianContact = `${guardianName} (${guardianPhone})`;
+
+    // Identifikasi Minat & Bakat (Keagamaan, Bahasa Asing, Olahraga)
+    stu.quranMemorizationCategory = interestsCheck.data.quranMemorizationCategory;
+    stu.quranMemorizationCustom = interestsCheck.data.quranMemorizationCustom;
+    stu.hadithMemorizationCategory = interestsCheck.data.hadithMemorizationCategory;
+    stu.hadithMemorizationCustom = interestsCheck.data.hadithMemorizationCustom;
+    stu.foreignLanguages = interestsCheck.data.foreignLanguages;
+    stu.foreignLanguageCustom = interestsCheck.data.foreignLanguageCustom;
+    stu.sportsInterest = interestsCheck.data.sportsInterest;
 
     // Sync Dormitory, Floor, Room, Mudabbir/Mudabbirah & Pengasuh
     stu.dormitoryId = dormitory.id;
@@ -2473,6 +2772,7 @@ export function createApiApp(): express.Express {
       'USER',
       `Membuat akun pengurus ${resolved.fullName} (${resolved.roleLabel} · ${resolved.employmentStatus}) dengan identitas login ${loginIdSummary}.`
     );
+    persistAllState(true);
     res.status(201).json({ user: newUser });
   });
 
@@ -2625,6 +2925,7 @@ export function createApiApp(): express.Express {
       'USER',
       `Memperbarui akun pengurus ${target.fullName} (${target.roleLabel})${newPassword ? ' termasuk pembaruan kata sandi' : ''}.`
     );
+    persistAllState(true);
     res.json({ user: target });
   });
 
@@ -3088,6 +3389,14 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Judul, tanggal, jam mulai, dan jam selesai kegiatan wajib diisi.' });
       return;
     }
+    const targetScope = ['SEMUA', 'PUTRA', 'PUTRI', 'LANTAI'].includes(b.targetScope) ? b.targetScope : 'SEMUA';
+    const targetFloorId = targetScope === 'LANTAI' && b.targetFloorId ? sanitizePlainText(b.targetFloorId, 60) : undefined;
+    if (targetScope === 'LANTAI' && targetFloorId && !dataset.floors.some((f) => f.id === targetFloorId)) {
+      res.status(400).json({ error: 'Lantai sasaran kegiatan tidak ditemukan.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
     const act: Activity = {
       id: `act_${crypto.randomBytes(5).toString('hex')}`,
       title,
@@ -3098,15 +3407,49 @@ export function createApiApp(): express.Express {
       endTime,
       location: sanitizePlainText(b.location || 'Kompleks Ma’had Al-Jami’ah', 140),
       picName: sanitizePlainText(b.picName || req.currentUser!.fullName, 120),
-      targetScope: (['SEMUA', 'PUTRA', 'PUTRI', 'LANTAI'].includes(b.targetScope) ? b.targetScope : 'SEMUA'),
-      targetFloorId: b.targetFloorId ? sanitizePlainText(b.targetFloorId, 60) : undefined,
+      targetScope,
+      targetFloorId,
       mandatory: b.mandatory !== false,
       recurrence: (['TUNGGAL', 'HARIAN', 'MINGGUAN'].includes(b.recurrence) ? b.recurrence : 'TUNGGAL'),
       attendanceMethod: b.attendanceMethod === 'MANUAL' ? 'MANUAL' : 'QR_DINAMIS',
       status: 'TERJADWAL',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
     dataset.activities.unshift(act);
+
+    // Beritahu Mudabbir/Pengasuh (pelaksana sesi QR) & Mahasantri sasaran
+    for (const u of dataset.users) {
+      if (u.status !== 'ACTIVE') continue;
+      if (u.role === 'MUDABBIR' || u.role === 'PENGASUH') {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: u.id,
+          title: 'Kegiatan Baru Terjadwal (Dasar Presensi)',
+          message: `${title} (${date}, ${startTime}–${endTime} WITA). Buka sesi QR di menu Presensi QR Digital saat kegiatan dimulai.`,
+          type: 'JADWAL',
+          read: false,
+          createdAt: nowIso,
+        });
+      } else if (u.role === 'MAHASANTRI') {
+        const matchesScope =
+          targetScope === 'SEMUA' ||
+          (targetScope === 'PUTRA' && u.gender === 'PUTRA') ||
+          (targetScope === 'PUTRI' && u.gender === 'PUTRI') ||
+          (targetScope === 'LANTAI' && (!targetFloorId || u.scopeFloorId === targetFloorId));
+        if (matchesScope) {
+          dataset.notifications.unshift({
+            id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+            userId: u.id,
+            title: `Jadwal Kegiatan Baru: ${title}`,
+            message: `Dilaksanakan pada ${date} pukul ${startTime}–${endTime} WITA di ${act.location}. Sesi QR dibuka oleh Mudabbir/Pengasuh saat acara berlangsung.`,
+            type: 'JADWAL',
+            read: false,
+            createdAt: nowIso,
+          });
+        }
+      }
+    }
+
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
       runCloudSyncBg(() => syncActivityToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, act));
@@ -3924,7 +4267,7 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // DISCIPLINE (EDUCATIONAL) & ACHIEVEMENTS
   // =========================================================================
-  app.post('/api/discipline/violations', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/discipline/violations', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student = dataset.students.find((s) => s.id === req.body?.studentId);
     const rule = dataset.disciplineRules.find((r) => r.id === req.body?.ruleId);
@@ -3955,7 +4298,13 @@ export function createApiApp(): express.Express {
     };
     dataset.violationRecords.unshift(vio);
     appendAudit(actor, 'VIOLATION_RECORDED', 'DISCIPLINE', `Mencatat kejadian kedisiplinan ${student.fullName} (${rule.code}).`);
-    res.status(201).json({ violation: vio });
+    const parentWhatsapp = buildParentCoachingWaPlan(actor, student, 'KEDISIPLINAN', {
+      title: `Catatan Kedisiplinan (${rule.code} — ${rule.title})`,
+      note: chronology,
+      recommendation: rule.guidanceNote,
+      dateLabel: formatDateTimeWita(vio.createdAt),
+    });
+    res.status(201).json({ violation: vio, parentWhatsapp });
   });
 
   app.post('/api/discipline/violations/:id/followup', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
@@ -3977,10 +4326,17 @@ export function createApiApp(): express.Express {
     vio.status = status;
     vio.decidedBy = actor.fullName;
     appendAudit(actor, 'DISCIPLINE_FOLLOWUP', 'DISCIPLINE', `Menetapkan tindak lanjut pembinaan ${vio.studentName} → ${status}.`);
-    res.json({ violation: vio });
+    const student = dataset.students.find((s) => s.id === vio.studentId);
+    const parentWhatsapp = buildParentCoachingWaPlan(actor, student, 'KEDISIPLINAN', {
+      title: `Tindak Lanjut Kedisiplinan (${vio.ruleTitle}) — ${status}`,
+      note: vio.chronology,
+      recommendation: followUpDecision,
+      dateLabel: formatDateTimeWita(vio.createdAt),
+    });
+    res.json({ violation: vio, parentWhatsapp });
   });
 
-  app.post('/api/discipline/achievements', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/discipline/achievements', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student = dataset.students.find((s) => s.id === req.body?.studentId);
     const title = sanitizePlainText(req.body?.title ?? '', 180);
@@ -4003,13 +4359,18 @@ export function createApiApp(): express.Express {
     };
     dataset.achievements.unshift(ach);
     appendAudit(actor, 'ACHIEVEMENT_RECORDED', 'ACHIEVEMENT', `Mencatat prestasi ${title} untuk ${student.fullName}.`);
-    res.status(201).json({ achievement: ach });
+    const parentWhatsapp = buildParentCoachingWaPlan(actor, student, 'PRESTASI', {
+      title: `${title} (${ach.category} — Tingkat ${ach.level})`,
+      note: ach.description || `Ananda meraih prestasi ${title}.`,
+      dateLabel: ach.date,
+    });
+    res.status(201).json({ achievement: ach, parentWhatsapp });
   });
 
   // =========================================================================
   // COACHING JOURNALS (GENERAL VS CONFIDENTIAL INDIVIDUAL)
   // =========================================================================
-  app.post('/api/journals', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/journals', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const journalType = req.body?.journalType === 'PENGASUHAN_INDIVIDUAL' ? 'PENGASUHAN_INDIVIDUAL' : 'UMUM_KEGIATAN';
     const topic = sanitizePlainText(req.body?.topic ?? '', 180);
@@ -4023,7 +4384,7 @@ export function createApiApp(): express.Express {
       id: `jrn_${crypto.randomBytes(5).toString('hex')}`,
       journalType,
       confidential: journalType === 'PENGASUHAN_INDIVIDUAL',
-      date: sanitizePlainText(req.body?.date || new Date().toISOString().slice(0, 10), 20),
+      date: sanitizePlainText(req.body?.date || todayWitaDate(), 20),
       coachingType: sanitizePlainText(req.body?.coachingType || 'Pembinaan Harian', 80),
       authorId: actor.id,
       authorName: actor.fullName,
@@ -4044,7 +4405,13 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncJournalToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, jrn));
     }
     appendAudit(actor, 'JOURNAL_CREATED', 'COACHING_JOURNAL', `Menulis ${journalType} (${topic}).`);
-    res.status(201).json({ journal: jrn });
+    const parentWhatsapp = buildParentCoachingWaPlan(actor, student, 'JURNAL', {
+      title: `${jrn.coachingType}: ${jrn.topic}`,
+      note: [jrn.observation, jrn.progressNote ? `Perkembangan: ${jrn.progressNote}` : ''].filter(Boolean).join('\n'),
+      recommendation: jrn.recommendation,
+      dateLabel: jrn.date,
+    });
+    res.status(201).json({ journal: jrn, parentWhatsapp });
   });
 
   app.post('/api/journals/:id/verify', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
@@ -4639,7 +5006,16 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncEvaluationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, record!));
     }
     appendAudit(actor, 'EVALUATION_SAVED', 'EVALUATION', `Menyimpan evaluasi ${student.fullName} (Nilai: ${calc.finalScore ?? 'Belum Dinilai'}).`);
-    res.json({ evaluation: record });
+    const parentWhatsapp =
+      record.publicNote || record.recommendation
+        ? buildParentCoachingWaPlan(actor, student, 'EVALUASI', {
+            title: `Evaluasi Pembinaan (${record.periodName}) — Nilai ${record.finalScore ?? '-'} (${record.predicate})`,
+            note: record.publicNote || `Capaian evaluasi periode ${record.periodName}: ${record.finalScore ?? '-'} (${record.predicate}).`,
+            recommendation: record.recommendation,
+            dateLabel: formatDateTimeWita(record.updatedAt),
+          })
+        : null;
+    res.json({ evaluation: record, parentWhatsapp });
   });
 
   app.post('/api/evaluations/:id/transition', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
@@ -5199,22 +5575,8 @@ export function createApiApp(): express.Express {
 }
 
 async function startServer() {
-  // Hydrate persisted institution branding & uploaded media (Logo, Hero Banner) from Firebase Cloud
-  // so images and institutional identity NEVER revert after container restarts or feature updates.
-  try {
-    const hydrated = await hydrateInstitutionFromFirestore(
-      FIREBASE_PROJECT_ID,
-      FIREBASE_DATABASE_ID,
-      dataset.institution
-    );
-    if (hydrated.merged) {
-      dataset.institution = hydrated.institution;
-      persistAllState();
-      console.log('[SIMA’HAD Cloud] Identitas lembaga & gambar website dipulihkan dari Firebase Firestore.');
-    }
-  } catch {
-    // Non-fatal offline boot fallback
-  }
+  // Start background cloud & branding hydration without blocking port binding
+  bootHydrationPromise = runBootHydration();
 
   const app = createApiApp();
   const httpServer = http.createServer(app);
@@ -5250,7 +5612,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Gagal menjalankan server SIMA’HAD:', err);
-  process.exit(1);
-});
+if (process.env.SIMAHAD_NO_LISTEN !== '1') {
+  startServer().catch((err) => {
+    console.error('Gagal menjalankan server SIMA’HAD:', err);
+    process.exit(1);
+  });
+}

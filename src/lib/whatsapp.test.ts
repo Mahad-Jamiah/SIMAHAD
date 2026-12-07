@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPermitWaMessage, buildWhatsappLink, lastPermitWaEvent, normalizeWhatsappNumber, permitWaRecipientIds } from './whatsapp.ts';
+import {
+  buildParentCoachingWaMessage,
+  buildParentWaRecipientsFromStudent,
+  buildPermitWaMessage,
+  buildWhatsappLink,
+  lastPermitWaEvent,
+  normalizeWhatsappNumber,
+  permitWaRecipientIds,
+} from './whatsapp.ts';
 import type { PermissionRequest } from '../types/simahad.ts';
 
 const basePerm = {
@@ -54,4 +62,39 @@ test('approval message includes the permit number and verification link', () => 
   assert.match(msg, /001\/IZN/);
   assert.match(msg, /https:\/\/x\.id\/verifikasi\/ABC/);
   assert.match(msg, /https:\/\/x\.id\/app\/perizinan/);
+});
+
+test('parent coaching WA recipients and message formatting include Ayah and Ibu notes', () => {
+  const recipients = buildParentWaRecipientsFromStudent({
+    fatherName: 'H. Rahman',
+    fatherPhone: '0812-3456-7890',
+    motherName: 'Hj. Aminah',
+    motherPhone: '+62 853 9876 5432',
+  });
+  assert.equal(recipients[0].phone, '6281234567890');
+  assert.equal(recipients[1].phone, '6285398765432');
+
+  const msg = buildParentCoachingWaMessage(
+    {
+      category: 'JURNAL',
+      studentId: 'stu_1',
+      studentName: 'Ahmad Fauzan',
+      nim: '20250101001',
+      actorName: 'Ust. Abdul Hakim',
+      actorRoleLabel: 'Musyrif / Pengasuh',
+      title: 'Pembinaan Tahsin Pekan 3',
+      note: 'Bacaan mad dan makhraj semakin baik.',
+      recommendation: 'Pertahankan murajaah ba’da Subuh.',
+      dateLabel: '7 Des 2026',
+      recipients,
+    },
+    recipients[0],
+    'https://simahad.uinkendari.ac.id'
+  );
+  assert.match(msg, /Bapak H\. Rahman/);
+  assert.match(msg, /Ahmad Fauzan/);
+  assert.match(msg, /Pembinaan Tahsin Pekan 3/);
+  assert.match(msg, /Bacaan mad dan makhraj semakin baik\./);
+  assert.match(msg, /Pertahankan murajaah ba’da Subuh\./);
+  assert.match(msg, /Ust\. Abdul Hakim \(Musyrif \/ Pengasuh\)/);
 });

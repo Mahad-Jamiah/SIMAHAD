@@ -83,6 +83,71 @@ export function buildSafeResetDataset(
   };
 }
 
+function mergeUserFields(primary: UserAccount, duplicate: UserAccount): UserAccount {
+  return {
+    ...duplicate,
+    ...primary,
+    fullName: primary.fullName || duplicate.fullName,
+    email: primary.email || duplicate.email,
+    phone: primary.phone || duplicate.phone,
+    nip: primary.nip || duplicate.nip,
+    nim: primary.nim || duplicate.nim,
+    identityNumber: primary.identityNumber || duplicate.identityNumber,
+    identityType: primary.identityType || duplicate.identityType,
+    uid:
+      primary.uid && primary.uid !== PRIMARY_SUPER_ADMIN_ID
+        ? primary.uid
+        : duplicate.uid && duplicate.uid !== PRIMARY_SUPER_ADMIN_ID
+          ? duplicate.uid
+          : primary.uid || duplicate.uid || primary.id,
+    photoDataUrl: primary.photoDataUrl || duplicate.photoDataUrl,
+    signatureDataUrl: primary.signatureDataUrl || duplicate.signatureDataUrl,
+    updatedAt:
+      (primary.updatedAt || '') >= (duplicate.updatedAt || '')
+        ? primary.updatedAt || duplicate.updatedAt
+        : duplicate.updatedAt || primary.updatedAt,
+  };
+}
+
+/**
+ * Collapses duplicate user entries by `id` and folds any duplicate Super Admin records
+ * matching `PRIMARY_SUPER_ADMIN_ID` or `primarySuperAdminEmail` into the canonical Super Admin entry.
+ */
+export function deduplicateUsers(
+  users: UserAccount[] | undefined | null,
+  primarySuperAdminEmail?: string
+): UserAccount[] {
+  const list = Array.isArray(users) ? users : [];
+  const normalizedSuperEmail = (primarySuperAdminEmail || '').trim().toLowerCase();
+  const byId = new Map<string, UserAccount>();
+
+  for (const rawUser of list) {
+    if (!rawUser || typeof rawUser !== 'object') continue;
+    const rawId = typeof rawUser.id === 'string' ? rawUser.id.trim() : '';
+    const rawEmail = typeof rawUser.email === 'string' ? rawUser.email.trim().toLowerCase() : '';
+    const canonicalId =
+      rawId === PRIMARY_SUPER_ADMIN_ID ||
+      (normalizedSuperEmail && rawEmail === normalizedSuperEmail && rawUser.role === 'SUPER_ADMIN')
+        ? PRIMARY_SUPER_ADMIN_ID
+        : rawId || rawEmail || `usr_dedup_${byId.size}`;
+
+    const candidate: UserAccount = canonicalId === rawUser.id ? rawUser : { ...rawUser, id: canonicalId };
+    const existing = byId.get(canonicalId);
+    if (!existing) {
+      byId.set(canonicalId, candidate);
+    } else if (canonicalId === PRIMARY_SUPER_ADMIN_ID) {
+      // Prefer the entry already bearing PRIMARY_SUPER_ADMIN_ID as base, merging richer metadata
+      const base = existing.id === PRIMARY_SUPER_ADMIN_ID ? existing : candidate;
+      const incoming = existing.id === PRIMARY_SUPER_ADMIN_ID ? candidate : existing;
+      byId.set(canonicalId, mergeUserFields(base, incoming));
+    } else {
+      byId.set(canonicalId, mergeUserFields(candidate, existing));
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
 /**
  * Ensures Primary Super Admin account and dataProtection state are always intact
  * across restarts, migrations, and feature deployments.
@@ -99,6 +164,8 @@ export function enforceCoreProtectionInvariants(
   ensureLetterCollections(dataset, nowIso);
 
   const normalizedEmail = primarySuperAdminEmail.trim().toLowerCase();
+  dataset.users = deduplicateUsers(dataset.users, normalizedEmail);
+
   const primary = dataset.users.find((u) => u.id === PRIMARY_SUPER_ADMIN_ID);
   if (primary) {
     primary.role = 'SUPER_ADMIN';

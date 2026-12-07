@@ -68,7 +68,7 @@ export default function LoginPage() {
 
   // Registration form state
   const [regForm, setRegForm] = useState({
-    requestedRole: 'MAHASANTRI' as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH',
+    requestedRole: 'MAHASANTRI' as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH' | 'PIMPINAN',
     fullName: '',
     nim: '',
     nip: '',
@@ -158,7 +158,6 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await bootstrapSuperAdmin(bootstrapName, bootstrapPass);
-      navigate('/app', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal inisialisasi Super Admin.');
     } finally {
@@ -176,7 +175,6 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await loginWithCredentials(identifier.trim(), password);
-      navigate('/app', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login gagal.');
     } finally {
@@ -195,6 +193,10 @@ export default function LoginPage() {
     }
     if (regForm.requestedRole === 'MAHASANTRI' && regForm.nim.trim().length < 6) {
       setError('NIM wajib diisi (minimal 6 karakter) untuk pendaftar Mahasantri.');
+      return;
+    }
+    if (regForm.requestedRole === 'PIMPINAN' && regForm.nip.replace(/[^0-9]/g, '').length < 8) {
+      setError('NIP wajib diisi (minimal 8 digit angka) untuk pendaftaran akun Pimpinan.');
       return;
     }
     if (regForm.password.length < 8) {
@@ -297,7 +299,6 @@ export default function LoginPage() {
     setLoadingDemoId(acc.userId);
     try {
       await loginWithDemoAccount(acc.userId);
-      navigate('/app', { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal masuk ke akun simulasi.';
       setError(msg);
@@ -312,7 +313,6 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await loginWithFirebaseGoogle();
-      navigate('/app', { replace: true });
     } catch (err) {
       const raw = err instanceof Error ? err.message : '';
       let msg = raw || 'Gagal autentikasi Google Firebase.';
@@ -647,7 +647,7 @@ export default function LoginPage() {
                           onChange={(e) =>
                             setRegForm({
                               ...regForm,
-                              requestedRole: e.target.value as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH',
+                              requestedRole: e.target.value as 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH' | 'PIMPINAN',
                             })
                           }
                           className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
@@ -655,6 +655,7 @@ export default function LoginPage() {
                           <option value="MAHASANTRI">Mahasantri</option>
                           <option value="MUDABBIR">Mudabbir / Mudabbirah</option>
                           <option value="PENGASUH">Musyrif / Musyrifah (Pengasuh)</option>
+                          <option value="PIMPINAN">Pimpinan (Wajib NIP)</option>
                         </select>
                       </div>
                       <div>
@@ -711,14 +712,22 @@ export default function LoginPage() {
                       ) : (
                         <div>
                           <label htmlFor="reg-nip" className="block font-medium text-[#1E293B] mb-1">
-                            NIP / ID Pembina (Opsional)
+                            {regForm.requestedRole === 'PIMPINAN'
+                              ? 'NIP (Wajib untuk Pimpinan)'
+                              : 'NIP / ID Pembina (Opsional)'}
                           </label>
                           <input
                             id="reg-nip"
                             type="text"
+                            required={regForm.requestedRole === 'PIMPINAN'}
+                            minLength={regForm.requestedRole === 'PIMPINAN' ? 8 : undefined}
                             value={regForm.nip}
                             onChange={(e) => setRegForm({ ...regForm, nip: e.target.value })}
-                            placeholder="NIP / kode pegawai"
+                            placeholder={
+                              regForm.requestedRole === 'PIMPINAN'
+                                ? 'contoh: 197605122005011004'
+                                : 'NIP / kode pegawai'
+                            }
                             className="w-full px-3 py-2 font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
                           />
                         </div>

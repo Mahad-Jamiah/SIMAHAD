@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Lock, Plus } from 'lucide-react';
+import { CheckCircle2, Lock, MessageCircle, Plus } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal } from '../components/UiPrimitives';
+import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
+import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
+import type { CoachingJournal } from '../types/simahad';
 
 export default function JournalsPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
   const [filterType, setFilterType] = useState<'ALL' | 'UMUM_KEGIATAN' | 'PENGASUHAN_INDIVIDUAL'>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [waPlan, setWaPlan] = useState<ParentCoachingWaPlan | null>(null);
 
   const [form, setForm] = useState({
     journalType: 'UMUM_KEGIATAN',
@@ -23,8 +27,9 @@ export default function JournalsPage() {
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={5} />;
 
-  const canWrite = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'].includes(user.role);
+  const canWrite = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
   const canVerify = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
+  const canNotifyParents = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
 
   const list = dataset.coachingJournals.filter((j) => filterType === 'ALL' || j.journalType === filterType);
 
@@ -32,11 +37,17 @@ export default function JournalsPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/journals', { method: 'POST', body: JSON.stringify(form) });
+      const res = await apiFetch<{ journal: CoachingJournal; parentWhatsapp?: ParentCoachingWaPlan | null }>('/api/journals', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
       await refreshState();
       setCreateOpen(false);
       setForm({ ...form, topic: '', observation: '', progressNote: '', obstacles: '', recommendation: '' });
       pushToast('success', 'Jurnal pembinaan berhasil disimpan.');
+      if (res.parentWhatsapp) {
+        setWaPlan(res.parentWhatsapp);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan jurnal.');
     } finally {
@@ -118,19 +129,49 @@ export default function JournalsPage() {
                   </p>
                 </div>
 
-                {j.verifiedBy ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
-                    <CheckCircle2 className="w-4 h-4" /> Diverifikasi oleh {j.verifiedBy}
-                  </span>
-                ) : canVerify ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleVerify(j.id)}
-                    className="px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    Verifikasi Jurnal
-                  </button>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {j.studentId && canNotifyParents && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const stu = dataset.students.find((s) => s.id === j.studentId);
+                        if (!stu) {
+                          pushToast('error', 'Data kontak orang tua mahasantri tidak ditemukan.');
+                          return;
+                        }
+                        setWaPlan({
+                          category: 'JURNAL',
+                          studentId: stu.id,
+                          studentName: stu.fullName,
+                          nim: stu.nim,
+                          actorName: user.fullName,
+                          actorRoleLabel: user.roleLabel,
+                          title: `${j.coachingType}: ${j.topic}`,
+                          note: [j.observation, j.progressNote ? `Perkembangan: ${j.progressNote}` : ''].filter(Boolean).join('\n'),
+                          recommendation: j.recommendation,
+                          dateLabel: j.date,
+                          recipients: buildParentWaRecipientsFromStudent(stu),
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D] whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> Kabari Orang Tua (WA)
+                    </button>
+                  )}
+                  {j.verifiedBy ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
+                      <CheckCircle2 className="w-4 h-4" /> Diverifikasi oleh {j.verifiedBy}
+                    </span>
+                  ) : canVerify ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleVerify(j.id)}
+                      className="px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      Verifikasi Jurnal
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 text-xs">
@@ -240,6 +281,8 @@ export default function JournalsPage() {
           </div>
         </form>
       </Modal>
+
+      <ParentWhatsAppNotifyModal plan={waPlan} onClose={() => setWaPlan(null)} />
     </div>
   );
 }

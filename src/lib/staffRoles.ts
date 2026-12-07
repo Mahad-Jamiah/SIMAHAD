@@ -160,10 +160,10 @@ export function inferNonAsnIdentityType(rawValue: string): IdentityDocumentType 
   return 'ID_PENGURUS';
 }
 
-/** Normalize an identifier (NIP/NIK/ID) by stripping whitespace and hyphens for reliable lookup */
+/** Normalize an identifier (NIP/NIK/ID) by stripping whitespace, hyphens, dots, and slashes for reliable lookup */
 export function normalizeIdentityCode(value: string | undefined | null): string {
   if (!value) return '';
-  return value.trim().replace(/[\s\-]+/g, '').toLowerCase();
+  return value.trim().replace(/[\s\-./]+/g, '').toLowerCase();
 }
 
 /** Match a login input against email, NIM, NIP, or alternative identity number */
@@ -257,7 +257,8 @@ export function validatePengurusAccountInput(
       ? input.employmentStatus
       : resolvedPreset.defaultEmploymentStatus;
 
-  const cleanNip = (input.nip || '').trim().replace(/\s+/g, '');
+  const rawNipDigits = (input.nip || '').trim().replace(/[\s\-./]+/g, '');
+  const cleanNip = /^\d{6,}$/.test(rawNipDigits) ? rawNipDigits : (input.nip || '').trim().replace(/\s+/g, '');
   const cleanIdentity = (input.identityNumber || '').trim();
   const rawEmail = (input.email || '').trim().toLowerCase();
 

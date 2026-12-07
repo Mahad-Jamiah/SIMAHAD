@@ -17,6 +17,7 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
+import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 
 function QrCanvas({ value }: { value: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -116,6 +117,10 @@ export default function QrAttendancePage() {
   }
 
   const openSessions = dataset.attendanceSessions.filter((s) => s.status === 'OPEN');
+  const myStudent = isMahasantri
+    ? dataset.students.find((s) => s.id === user.studentId || s.userId === user.id) ?? dataset.students[0]
+    : null;
+  const basisActivities = isMahasantri ? getAttendanceBasisActivitiesForStudent(dataset.activities, myStudent) : [];
   const activeSession =
     openSessions.find((s) => s.id === selectedSessionId) || openSessions[0] || dataset.attendanceSessions[0];
 
@@ -424,26 +429,66 @@ export default function QrAttendancePage() {
             )}
           </div>
 
-          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#1E293B]">Sesi Presensi QR Aktif</h2>
-            {openSessions.length === 0 ? (
-              <p className="text-xs text-[#64748B]">Saat ini belum ada sesi presensi aktif untuk lantai Anda maupun sesi seluruh mahasantri.</p>
-            ) : (
-              openSessions.map((s) => (
-                <div key={s.id} className="p-4 border border-slate-200 rounded-lg space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold text-[#1E293B]">{s.activityTitle}</p>
-                    <StatusText status="OPEN" />
+          <div className="lg:col-span-6 space-y-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <h2 className="text-base font-bold text-[#1E293B]">Sesi Presensi QR Aktif</h2>
+              {openSessions.length === 0 ? (
+                <p className="text-xs text-[#64748B]">
+                  Saat ini belum ada sesi presensi aktif untuk lantai Anda maupun sesi seluruh mahasantri.
+                </p>
+              ) : (
+                openSessions.map((s) => (
+                  <div key={s.id} className="p-4 border border-slate-200 rounded-lg space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-[#1E293B]">{s.activityTitle}</p>
+                      <StatusText status="OPEN" />
+                    </div>
+                    <p className="text-xs text-[#64748B]">
+                      {s.scopeFloorName} · Dibuka oleh {s.openedByName}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] tabular-nums">
+                      Berakhir pukul {formatDateTimeWita(s.closesAt)}
+                    </p>
                   </div>
-                  <p className="text-xs text-[#64748B]">
-                    {s.scopeFloorName} · Dibuka oleh {s.openedByName}
-                  </p>
-                  <p className="text-[11px] text-[#64748B] tabular-nums">
-                    Berakhir pukul {formatDateTimeWita(s.closesAt)}
-                  </p>
+                ))
+              )}
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[#1E293B]">Agenda Kegiatan Dasar Pengabsenan</h2>
+                <p className="text-xs text-[#64748B]">
+                  Kegiatan yang telah dijadwalkan Admin/Pengasuh untuk Anda. Pemindaian QR terbuka setelah Mudabbir atau Musyrif/Pengasuh membuka sesi.
+                </p>
+              </div>
+              {basisActivities.length === 0 ? (
+                <p className="text-xs text-[#64748B]">Belum ada kegiatan terjadwal untuk cakupan asrama Anda.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {basisActivities.map((act) => {
+                    const sessionOpen = openSessions.some((s) => s.activityId === act.id);
+                    return (
+                      <div key={act.id} className="py-3 space-y-1">
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="text-sm font-semibold text-[#1E293B]">{act.title}</p>
+                          <StatusText status={sessionOpen ? 'OPEN' : act.status} />
+                        </div>
+                        <p className="text-xs text-[#64748B] tabular-nums">
+                          {act.date} · {act.startTime}–{act.endTime} WITA · {act.location}
+                        </p>
+                        <p className="text-[11px] font-medium text-[#005F99]">
+                          {sessionOpen
+                            ? 'Sesi QR sedang dibuka — silakan pindai QR Code dari pembina Anda.'
+                            : act.attendanceMethod === 'QR_DINAMIS'
+                            ? 'Menunggu Mudabbir/Pengasuh membuka sesi QR saat kegiatan berlangsung.'
+                            : 'Dicatat secara manual oleh petugas pembina.'}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -702,11 +747,13 @@ export default function QrAttendancePage() {
               onChange={(e) => setNewSessionForm({ ...newSessionForm, activityId: e.target.value })}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
             >
-              {dataset.activities.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title} ({a.date} {a.startTime})
-                </option>
-              ))}
+              {dataset.activities
+                .filter((a) => a.status !== 'DIBATALKAN')
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} ({a.date} {a.startTime}) · {a.status}
+                  </option>
+                ))}
             </select>
           </div>
           <div>

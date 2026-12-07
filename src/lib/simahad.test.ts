@@ -26,13 +26,16 @@ import {
 import {
   inferNonAsnIdentityType,
   matchesLoginIdentifier,
+  normalizeIdentityCode,
   validatePengurusAccountInput,
 } from './staffRoles';
 import {
   buildSafeResetDataset,
+  deduplicateUsers,
   enforceCoreProtectionInvariants,
   isDataProtectionLocked,
   isProtectedPrimarySuperAdmin,
+  PRIMARY_SUPER_ADMIN_ID,
 } from './dataProtection';
 import { createEmptyDataset } from '../../server/demoSeed';
 import {
@@ -1164,4 +1167,105 @@ test('dataset lama tanpa koleksi keagamaan dinormalisasi aman', () => {
   const summary = buildReligiousStudentSummary(normalized, 's1', '2026-12-05');
   assert.equal(summary.tahfidz.memorizedAyah, 0);
   assert.equal(summary.mutabaah7d.averageScore, null);
+});
+
+test('deduplicateUsers & enforceCoreProtectionInvariants collapse duplicate usr_super_admin rows cleanly', () => {
+  const ds = createEmptyDataset();
+  const baseSuper = ds.users.find((u) => u.id === PRIMARY_SUPER_ADMIN_ID)!;
+  baseSuper.phone = '';
+  const dupById: UserAccount = {
+    ...baseSuper,
+    id: PRIMARY_SUPER_ADMIN_ID,
+    uid: 'fb_uid_super_real',
+    fullName: 'Administrator Utama',
+    nip: '197901012005011001',
+    updatedAt: '2026-12-06T00:00:00.000Z',
+  };
+  const dupByEmail: UserAccount = {
+    ...baseSuper,
+    id: 'usr_dup_super_extra',
+    uid: 'usr_dup_super_extra',
+    email: 'SUSENLATU971@GMAIL.COM',
+    role: 'SUPER_ADMIN',
+    phone: '085241000777',
+    updatedAt: '2026-12-05T00:00:00.000Z',
+  };
+  ds.users.push(dupById, dupByEmail);
+
+  const deduped = deduplicateUsers(ds.users, 'susenlatu971@gmail.com');
+  assert.equal(deduped.filter((u) => u.id === PRIMARY_SUPER_ADMIN_ID).length, 1);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].uid, 'fb_uid_super_real');
+  assert.equal(deduped[0].nip, '197901012005011001');
+  assert.equal(deduped[0].phone, '085241000777');
+
+  enforceCoreProtectionInvariants(ds, 'susenlatu971@gmail.com');
+  assert.equal(ds.users.filter((u) => u.id === PRIMARY_SUPER_ADMIN_ID).length, 1);
+});
+
+test('normalizeIdentityCode and Firestore payload mappers handle punctuation NIPs and empty strings', () => {
+  assert.equal(normalizeIdentityCode('19760512.200501.1.004'), '197605122005011004');
+  assert.equal(normalizeIdentityCode('19760512/200501/1/004'), '197605122005011004');
+
+  const pimpinanCheck = validatePengurusAccountInput(
+    { staffCategory: 'MUDIR', fullName: 'Dr. Pimpinan Dotted', nip: '19760512.200501.1.004', password: 'Password123!' },
+    { requirePassword: true }
+  );
+  assert.equal(pimpinanCheck.valid, true);
+  assert.equal(pimpinanCheck.resolved?.nip, '197605122005011004');
+  assert.equal(
+    matchesLoginIdentifier({ email: pimpinanCheck.resolved!.email, nip: pimpinanCheck.resolved!.nip }, '19760512.200501.1.004'),
+    true
+  );
+
+  const empty = createEmptyDataset();
+  const instEmpty = buildFirestoreInstitutionPayload({
+    ...empty.institution,
+    appName: '   ',
+    fullName: '',
+    unitName: ' ',
+    parentInstitution: '',
+  });
+  assert.equal(instEmpty.appName, 'SIMA’HAD');
+  assert.equal(instEmpty.fullName, 'Sistem Informasi Ma’had Al-Jami’ah UIN Kendari');
+  assert.equal(instEmpty.unitName, 'UPT. Ma’had Al-Jami’ah');
+  assert.equal(instEmpty.parentInstitution, 'Universitas Islam Negeri Kendari');
+
+  const actEmpty = buildFirestoreActivityPayload({
+    id: 'act_x',
+    title: '  ',
+    categoryId: '',
+    description: '',
+    date: '',
+    startTime: '',
+    endTime: '',
+    location: '',
+    picName: '',
+    targetScope: 'SEMUA',
+    mandatory: false,
+    recurrence: 'TUNGGAL',
+    attendanceMethod: 'QR_DINAMIS',
+    status: 'TERJADWAL',
+    createdAt: '',
+  });
+  assert.equal(actEmpty.title, 'Kegiatan Pembinaan');
+  assert.equal(actEmpty.startTime, '05:00');
+  assert.equal(actEmpty.endTime, '06:00');
+
+  const annEmpty = buildFirestoreAnnouncementPayload(
+    {
+      id: 'ann_x',
+      title: ' ',
+      content: '   ',
+      category: 'UMUM',
+      targetAudience: 'PUBLIK',
+      isPublic: true,
+      createdBy: 'usr_1',
+      createdByName: 'Admin',
+      createdAt: '',
+    },
+    'uid_1'
+  );
+  assert.equal(annEmpty.title, 'Pengumuman Ma’had');
+  assert.equal(annEmpty.content, 'Informasi resmi UPT. Ma’had Al-Jami’ah UIN Kendari.');
 });

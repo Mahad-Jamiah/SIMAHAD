@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Award, Plus, Scale } from 'lucide-react';
+import { Award, MessageCircle, Plus } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
-import { formatDateWita } from '../lib/domainLogic';
-import type { ViolationRecord } from '../types/simahad';
+import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
+import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
+import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
+import type { Achievement, ViolationRecord } from '../types/simahad';
 
 export default function DisciplinePage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
@@ -16,21 +18,71 @@ export default function DisciplinePage() {
   const [achForm, setAchForm] = useState({ studentId: '', title: '', category: 'Tahfiz Al-Qur’an', level: 'MAHAD', description: '' });
   const [followForm, setFollowForm] = useState({ studentClarification: '', followUpDecision: '', status: 'PEMBINAAN' });
   const [submitting, setSubmitting] = useState(false);
+  const [waPlan, setWaPlan] = useState<ParentCoachingWaPlan | null>(null);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
-  const canRecord = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'].includes(user.role);
+  const canRecord = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
   const canDecide = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'].includes(user.role);
+  const canNotifyParents = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'].includes(user.role);
+
+  function openWaForViolation(v: ViolationRecord) {
+    const stu = dataset!.students.find((s) => s.id === v.studentId);
+    if (!stu) {
+      pushToast('error', 'Data kontak orang tua mahasantri tidak ditemukan.');
+      return;
+    }
+    const rule = dataset!.disciplineRules.find((r) => r.id === v.ruleId);
+    setWaPlan({
+      category: 'KEDISIPLINAN',
+      studentId: stu.id,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      actorName: user!.fullName,
+      actorRoleLabel: user!.roleLabel,
+      title: `Catatan Kedisiplinan (${v.ruleTitle}) — ${v.status}`,
+      note: v.chronology,
+      recommendation: v.followUpDecision || rule?.guidanceNote || '',
+      dateLabel: formatDateTimeWita(v.createdAt),
+      recipients: buildParentWaRecipientsFromStudent(stu),
+    });
+  }
+
+  function openWaForAchievement(a: Achievement) {
+    const stu = dataset!.students.find((s) => s.id === a.studentId);
+    if (!stu) {
+      pushToast('error', 'Data kontak orang tua mahasantri tidak ditemukan.');
+      return;
+    }
+    setWaPlan({
+      category: 'PRESTASI',
+      studentId: stu.id,
+      studentName: stu.fullName,
+      nim: stu.nim,
+      actorName: user!.fullName,
+      actorRoleLabel: user!.roleLabel,
+      title: `${a.title} (${a.category} — Tingkat ${a.level})`,
+      note: a.description || `Ananda meraih prestasi ${a.title}.`,
+      dateLabel: a.date,
+      recipients: buildParentWaRecipientsFromStudent(stu),
+    });
+  }
 
   async function handleRecordViolation(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/discipline/violations', { method: 'POST', body: JSON.stringify(vioForm) });
+      const res = await apiFetch<{ violation: ViolationRecord; parentWhatsapp?: ParentCoachingWaPlan | null }>(
+        '/api/discipline/violations',
+        { method: 'POST', body: JSON.stringify(vioForm) }
+      );
       await refreshState();
       setAddVioOpen(false);
       setVioForm({ studentId: '', ruleId: '', chronology: '' });
       pushToast('success', 'Catatan kedisiplinan berhasil direkam untuk proses klarifikasi & pembinaan.');
+      if (res.parentWhatsapp) {
+        setWaPlan(res.parentWhatsapp);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan catatan.');
     } finally {
@@ -43,13 +95,19 @@ export default function DisciplinePage() {
     if (!followUpVio) return;
     setSubmitting(true);
     try {
-      await apiFetch(`/api/discipline/violations/${followUpVio.id}/followup`, {
-        method: 'POST',
-        body: JSON.stringify(followForm),
-      });
+      const res = await apiFetch<{ violation: ViolationRecord; parentWhatsapp?: ParentCoachingWaPlan | null }>(
+        `/api/discipline/violations/${followUpVio.id}/followup`,
+        {
+          method: 'POST',
+          body: JSON.stringify(followForm),
+        }
+      );
       await refreshState();
       setFollowUpVio(null);
       pushToast('success', 'Keputusan tindak lanjut pembinaan resmi ditetapkan.');
+      if (res.parentWhatsapp) {
+        setWaPlan(res.parentWhatsapp);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menetapkan tindak lanjut.');
     } finally {
@@ -61,11 +119,17 @@ export default function DisciplinePage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/discipline/achievements', { method: 'POST', body: JSON.stringify(achForm) });
+      const res = await apiFetch<{ achievement: Achievement; parentWhatsapp?: ParentCoachingWaPlan | null }>(
+        '/api/discipline/achievements',
+        { method: 'POST', body: JSON.stringify(achForm) }
+      );
       await refreshState();
       setAddAchOpen(false);
       setAchForm({ studentId: '', title: '', category: 'Tahfiz Al-Qur’an', level: 'MAHAD', description: '' });
       pushToast('success', 'Catatan prestasi mahasantri berhasil ditambahkan.');
+      if (res.parentWhatsapp) {
+        setWaPlan(res.parentWhatsapp);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mencatat prestasi.');
     } finally {
@@ -159,20 +223,31 @@ export default function DisciplinePage() {
                   <td className="py-2.5 px-3"><StatusText status={v.status} /></td>
                   {canDecide && (
                     <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFollowUpVio(v);
-                          setFollowForm({
-                            studentClarification: v.studentClarification || '',
-                            followUpDecision: v.followUpDecision || '',
-                            status: v.status === 'DILAPORKAN' ? 'PEMBINAAN' : v.status,
-                          });
-                        }}
-                        className="px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-                      >
-                        Tindak Lanjut
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {canNotifyParents && (
+                          <button
+                            type="button"
+                            onClick={() => openWaForViolation(v)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D] whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> WA Ortu
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFollowUpVio(v);
+                            setFollowForm({
+                              studentClarification: v.studentClarification || '',
+                              followUpDecision: v.followUpDecision || '',
+                              status: v.status === 'DILAPORKAN' ? 'PEMBINAAN' : v.status,
+                            });
+                          }}
+                          className="px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          Tindak Lanjut
+                        </button>
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -195,6 +270,17 @@ export default function DisciplinePage() {
                 {a.studentName} <span className="font-mono text-[#64748B]">({a.nim})</span>
               </p>
               <p className="text-xs text-[#64748B] leading-relaxed">{a.description}</p>
+              {canNotifyParents && (
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => openWaForAchievement(a)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D]"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> Kabari Orang Tua (WA)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -382,6 +468,8 @@ export default function DisciplinePage() {
           </div>
         </form>
       </Modal>
+
+      <ParentWhatsAppNotifyModal plan={waPlan} onClose={() => setWaPlan(null)} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { buildFirestoreInstitutionPayload } from '../lib/featureHelpers';
 import {
   auth,
   db,
@@ -347,25 +348,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     if (!auth.currentUser || !auth.currentUser.emailVerified) return;
     const path = 'institutionSettings/main';
     try {
-      const safeLogo =
-        inst.logoDataUrl && inst.logoDataUrl.length <= 300000 ? inst.logoDataUrl : '';
-      const safeHero =
-        inst.heroBannerDataUrl && inst.heroBannerDataUrl.length <= 750000 ? inst.heroBannerDataUrl : '';
       await setDoc(doc(db, 'institutionSettings', 'main'), {
-        appName: inst.appName.slice(0, 60),
-        fullName: inst.fullName.slice(0, 200),
-        unitName: inst.unitName.slice(0, 150),
-        parentInstitution: inst.parentInstitution.slice(0, 150),
-        tagline: (inst.tagline || '').slice(0, 200),
-        leaderName: (inst.leaderName || '').slice(0, 150),
-        leaderTitle: (inst.leaderTitle || '').slice(0, 120),
-        address: (inst.address || '').slice(0, 300),
-        phone: (inst.phone || '').slice(0, 40),
-        email: (inst.email || '').slice(0, 150),
-        logoDataUrl: safeLogo,
-        heroBannerDataUrl: safeHero,
-        activeCoachingYear: (inst.activeCoachingYear || '').slice(0, 40),
-        activePeriod: (inst.activePeriod || '').slice(0, 60),
+        ...buildFirestoreInstitutionPayload(inst),
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
@@ -466,24 +450,36 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     setUser(data.user);
     setAuthMode(data.authMode);
 
-    // Ensure owner profile doc exists in Cloud Firestore when authenticated via Google
+    // Ensure owner profile doc exists or updates cleanly in Cloud Firestore when authenticated via Google
     if (fbUser.emailVerified) {
       try {
-        await setDoc(
-          doc(db, 'users', fbUser.uid),
-          {
-            uid: fbUser.uid,
+        const userDocRef = doc(db, 'users', fbUser.uid);
+        const existingSnap = await getDoc(userDocRef);
+        const nowIso = new Date().toISOString();
+        if (existingSnap.exists()) {
+          await updateDoc(userDocRef, {
             fullName: data.user.fullName.slice(0, 150),
-            role: data.user.role,
-            roleLabel: data.user.roleLabel.slice(0, 80),
-            status: 'ACTIVE',
-            createdAt: serverTimestamp(),
+            lastLoginAt: nowIso,
             updatedAt: serverTimestamp(),
-          },
-          { merge: false }
-        );
+          });
+        } else {
+          await setDoc(
+            userDocRef,
+            {
+              uid: fbUser.uid,
+              fullName: data.user.fullName.slice(0, 150),
+              role: data.user.role,
+              roleLabel: data.user.roleLabel.slice(0, 80),
+              status: 'ACTIVE',
+              lastLoginAt: nowIso,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: false }
+          );
+        }
       } catch {
-        // Document may already exist; ignore duplicate create safely
+        // Non-fatal background sync guard
       }
     }
 

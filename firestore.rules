@@ -242,11 +242,20 @@ service cloud.firestore {
           'city',
           'province',
           'fatherName',
+          'fatherPhone',
           'motherName',
+          'motherPhone',
           'guardianName',
           'guardianPhone',
           'guardianContact',
           'emergencyContact',
+          'quranMemorizationCategory',
+          'quranMemorizationCustom',
+          'hadithMemorizationCategory',
+          'hadithMemorizationCustom',
+          'foreignLanguages',
+          'foreignLanguageCustom',
+          'sportsInterest',
           'profileCompleted',
           'createdAt',
           'updatedAt'
@@ -275,11 +284,20 @@ service cloud.firestore {
         && (!('city' in data) || isValidStr(data.city, 0, 100))
         && (!('province' in data) || isValidStr(data.province, 0, 100))
         && (!('fatherName' in data) || isValidStr(data.fatherName, 0, 120))
+        && (!('fatherPhone' in data) || isValidStr(data.fatherPhone, 0, 30))
         && (!('motherName' in data) || isValidStr(data.motherName, 0, 120))
+        && (!('motherPhone' in data) || isValidStr(data.motherPhone, 0, 30))
         && (!('guardianName' in data) || isValidStr(data.guardianName, 0, 120))
         && (!('guardianPhone' in data) || isValidStr(data.guardianPhone, 0, 30))
         && (!('guardianContact' in data) || isValidStr(data.guardianContact, 0, 160))
         && (!('emergencyContact' in data) || isValidStr(data.emergencyContact, 0, 140))
+        && (!('quranMemorizationCategory' in data) || isValidStr(data.quranMemorizationCategory, 0, 40))
+        && (!('quranMemorizationCustom' in data) || isValidStr(data.quranMemorizationCustom, 0, 120))
+        && (!('hadithMemorizationCategory' in data) || isValidStr(data.hadithMemorizationCategory, 0, 40))
+        && (!('hadithMemorizationCustom' in data) || isValidStr(data.hadithMemorizationCustom, 0, 120))
+        && (!('foreignLanguages' in data) || (data.foreignLanguages is list && data.foreignLanguages.size() <= 10 && (data.foreignLanguages.size() == 0 || data.foreignLanguages[0] is string)))
+        && (!('foreignLanguageCustom' in data) || isValidStr(data.foreignLanguageCustom, 0, 160))
+        && (!('sportsInterest' in data) || isValidStr(data.sportsInterest, 0, 200))
         && (!('profileCompleted' in data) || data.profileCompleted is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -472,7 +490,7 @@ service cloud.firestore {
         && (!('nip' in data) || isValidStr(data.nip, 0, 40))
         && (!('phone' in data) || isValidStr(data.phone, 0, 30))
         && data.gender in ['PUTRA', 'PUTRI']
-        && data.requestedRole in ['MAHASANTRI', 'MUDABBIR', 'PENGASUH']
+        && data.requestedRole in ['MAHASANTRI', 'MUDABBIR', 'PENGASUH', 'PIMPINAN']
         && data.status in ['MENUNGGU_VERIFIKASI', 'DISETUJUI', 'DITOLAK']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -608,14 +626,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullName', 'nim', 'gender', 'facultyId', 'studyProgramId', 'cohort',
             'kipStatus', 'coachingStatus', 'dormitoryId', 'floorId', 'roomId',
             'mentorId', 'floorLeaderId', 'userId', 'phone', 'email', 'nik',
-            'birthPlaceDate', 'address', 'city', 'province', 'fatherName',
-            'motherName', 'guardianName', 'guardianPhone', 'guardianContact',
-            'emergencyContact', 'profileCompleted', 'updatedAt'
-          ])
+            'birthPlaceDate', 'address', 'city', 'province', 'fatherName', 'fatherPhone',
+            'motherName', 'motherPhone', 'guardianName', 'guardianPhone', 'guardianContact',
+            'emergencyContact', 'quranMemorizationCategory', 'quranMemorizationCustom',
+            'hadithMemorizationCategory', 'hadithMemorizationCustom', 'foreignLanguages',
+            'foreignLanguageCustom', 'sportsInterest', 'profileCompleted', 'updatedAt'
+          ]))
+          || (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'phone', 'email', 'nik', 'birthPlaceDate', 'address', 'city', 'province',
+            'fatherName', 'fatherPhone', 'motherName', 'motherPhone',
+            'guardianName', 'guardianPhone', 'guardianContact', 'emergencyContact',
+            'quranMemorizationCategory', 'quranMemorizationCustom',
+            'hadithMemorizationCategory', 'hadithMemorizationCustom',
+            'foreignLanguages', 'foreignLanguageCustom', 'sportsInterest',
+            'profileCompleted', 'updatedAt'
+          ]))
         );
       allow delete: if false;
     }

@@ -27,6 +27,16 @@ import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { SignatureUploadCard } from '../components/SignatureUploadCard';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
+import {
+  FOREIGN_LANGUAGE_OPTIONS,
+  formatForeignLanguages,
+  formatHadithMemorization,
+  formatQuranMemorization,
+  HADITH_MEMORIZATION_OPTIONS,
+  QURAN_MEMORIZATION_OPTIONS,
+  validateParentWhatsappNumbers,
+  validateStudentInterests,
+} from '../lib/studentCoachingHelpers';
 import type { Student, UserAccount } from '../types/simahad';
 
 interface StudentProfileDetails extends Student {
@@ -105,6 +115,14 @@ interface ProfileFormState {
   guardianPhone: string;
   guardianAddress: string;
   emergencyContact: string;
+  // Minat & Bakat
+  quranMemorizationCategory: string;
+  quranMemorizationCustom: string;
+  hadithMemorizationCategory: string;
+  hadithMemorizationCustom: string;
+  foreignLanguages: string[];
+  foreignLanguageCustom: string;
+  sportsInterest: string;
   // Photo
   photoDataUrl: string | null;
 }
@@ -147,6 +165,13 @@ const EMPTY_FORM: ProfileFormState = {
   guardianPhone: '',
   guardianAddress: '',
   emergencyContact: '',
+  quranMemorizationCategory: '',
+  quranMemorizationCustom: '',
+  hadithMemorizationCategory: '',
+  hadithMemorizationCustom: '',
+  foreignLanguages: [],
+  foreignLanguageCustom: '',
+  sportsInterest: '',
   photoDataUrl: null,
 };
 
@@ -190,6 +215,13 @@ function buildFormFromBundle(data: ProfileBundle): ProfileFormState {
     guardianPhone: student?.guardianPhone || '',
     guardianAddress: student?.guardianAddress || '',
     emergencyContact: student?.emergencyContact || '',
+    quranMemorizationCategory: student?.quranMemorizationCategory || '',
+    quranMemorizationCustom: student?.quranMemorizationCustom || '',
+    hadithMemorizationCategory: student?.hadithMemorizationCategory || '',
+    hadithMemorizationCustom: student?.hadithMemorizationCustom || '',
+    foreignLanguages: student?.foreignLanguages || [],
+    foreignLanguageCustom: student?.foreignLanguageCustom || '',
+    sportsInterest: student?.sportsInterest || '',
     photoDataUrl: user.photoDataUrl || null,
   };
 }
@@ -407,6 +439,22 @@ export default function ProfilePage() {
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (!bundle) return;
+    if (bundle.user.role === 'MAHASANTRI') {
+      const parentCheck = validateParentWhatsappNumbers({
+        studentPhone: form.phone,
+        fatherPhone: form.fatherPhone,
+        motherPhone: form.motherPhone,
+      });
+      if (!parentCheck.ok) {
+        pushToast('error', parentCheck.error);
+        return;
+      }
+      const interestCheck = validateStudentInterests(form, { requireReligiousSelection: false });
+      if (!interestCheck.ok) {
+        pushToast('error', interestCheck.error);
+        return;
+      }
+    }
     setSaving(true);
     try {
       const payload: Record<string, unknown> =
@@ -446,6 +494,13 @@ export default function ProfilePage() {
               guardianPhone: form.guardianPhone,
               guardianAddress: form.guardianAddress,
               emergencyContact: form.emergencyContact,
+              quranMemorizationCategory: form.quranMemorizationCategory,
+              quranMemorizationCustom: form.quranMemorizationCustom,
+              hadithMemorizationCategory: form.hadithMemorizationCategory,
+              hadithMemorizationCustom: form.hadithMemorizationCustom,
+              foreignLanguages: form.foreignLanguages,
+              foreignLanguageCustom: form.foreignLanguageCustom,
+              sportsInterest: form.sportsInterest,
             }
           : {
               fullName: form.fullName,
@@ -836,6 +891,30 @@ export default function ProfilePage() {
                 </div>
               )}
             </div>
+
+            {student && (
+              <div className="border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+                  <Award className="w-4 h-4 text-[#005F99]" />
+                  <h2 className="text-sm font-semibold text-[#093F69]">Identifikasi Minat &amp; Bakat Mahasantri</h2>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                  <InfoRow
+                    label="Hafalan Al-Qur’an"
+                    value={formatQuranMemorization(student.quranMemorizationCategory, student.quranMemorizationCustom)}
+                  />
+                  <InfoRow
+                    label="Hafalan Hadits"
+                    value={formatHadithMemorization(student.hadithMemorizationCategory, student.hadithMemorizationCustom)}
+                  />
+                  <InfoRow
+                    label="Penguasaan Bahasa Asing"
+                    value={formatForeignLanguages(student.foreignLanguages, student.foreignLanguageCustom)}
+                  />
+                  <InfoRow label="Bidang Olahraga" value={student.sportsInterest || '-'} />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1197,10 +1276,11 @@ export default function ProfilePage() {
                       />
                       <FormField
                         id="edit-father-phone"
-                        label="Nomor HP Ayah"
+                        label="Nomor HP / WhatsApp Ayah *"
                         value={form.fatherPhone}
                         onChange={(v) => setField('fatherPhone', v)}
                         placeholder="0812xxxxxxxx"
+                        required
                         mono
                       />
                     </div>
@@ -1246,10 +1326,11 @@ export default function ProfilePage() {
                       />
                       <FormField
                         id="edit-mother-phone"
-                        label="Nomor HP Ibu"
+                        label="Nomor HP / WhatsApp Ibu *"
                         value={form.motherPhone}
                         onChange={(v) => setField('motherPhone', v)}
                         placeholder="0853xxxxxxxx"
+                        required
                         mono
                       />
                     </div>
@@ -1329,6 +1410,127 @@ export default function ProfilePage() {
                       className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
                     />
                   </div>
+                </div>
+
+                {/* Section 6: Minat & Bakat */}
+                <div className="border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
+                    <Award className="w-4 h-4 text-[#005F99]" />
+                    <h3 className="text-xs font-semibold text-[#093F69]">5. Identifikasi Minat &amp; Bakat Mahasantri</h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <SelectField
+                        id="edit-quran-cat"
+                        label="Hafalan Al-Qur’an (Keagamaan)"
+                        value={form.quranMemorizationCategory}
+                        onChange={(v) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            quranMemorizationCategory: v,
+                            quranMemorizationCustom: v === 'Lainnya' ? prev.quranMemorizationCustom : '',
+                          }))
+                        }
+                        options={[...QURAN_MEMORIZATION_OPTIONS]}
+                      />
+                      {form.quranMemorizationCategory === 'Lainnya' && (
+                        <div className="mt-2">
+                          <FormField
+                            id="edit-quran-custom"
+                            label="Hafalan Al-Qur’an (Manual) *"
+                            value={form.quranMemorizationCustom}
+                            onChange={(v) => setField('quranMemorizationCustom', v)}
+                            placeholder="Contoh: 2 Juz (Juz 29-30)"
+                            required
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <SelectField
+                        id="edit-hadith-cat"
+                        label="Hafalan Hadits (Keagamaan)"
+                        value={form.hadithMemorizationCategory}
+                        onChange={(v) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            hadithMemorizationCategory: v,
+                            hadithMemorizationCustom: v === 'Lainnya' ? prev.hadithMemorizationCustom : '',
+                          }))
+                        }
+                        options={[...HADITH_MEMORIZATION_OPTIONS]}
+                      />
+                      {form.hadithMemorizationCategory === 'Lainnya' && (
+                        <div className="mt-2">
+                          <FormField
+                            id="edit-hadith-custom"
+                            label="Hafalan Hadits (Manual) *"
+                            value={form.hadithMemorizationCustom}
+                            onChange={(v) => setField('hadithMemorizationCustom', v)}
+                            placeholder="Contoh: 42 Hadits Arba’in"
+                            required
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <p className="font-medium text-[#1E293B]">Penguasaan Bahasa Asing</p>
+                    <div className="flex flex-wrap gap-2">
+                      {FOREIGN_LANGUAGE_OPTIONS.map((lang) => {
+                        const checked = form.foreignLanguages.includes(lang);
+                        return (
+                          <label
+                            key={lang}
+                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer ${
+                              checked
+                                ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                                : 'border-slate-200 bg-white text-[#1E293B]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setForm((prev) => {
+                                  const next = checked
+                                    ? prev.foreignLanguages.filter((l) => l !== lang)
+                                    : [...prev.foreignLanguages, lang];
+                                  return {
+                                    ...prev,
+                                    foreignLanguages: next,
+                                    foreignLanguageCustom: next.includes('Lainnya')
+                                      ? prev.foreignLanguageCustom
+                                      : '',
+                                  };
+                                })
+                              }
+                            />
+                            <span>{lang}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {form.foreignLanguages.includes('Lainnya') && (
+                      <div className="pt-1">
+                        <FormField
+                          id="edit-lang-custom"
+                          label="Bahasa Asing Lainnya (Manual) *"
+                          value={form.foreignLanguageCustom}
+                          onChange={(v) => setField('foreignLanguageCustom', v)}
+                          placeholder="Sebutkan bahasa asing lainnya"
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <FormField
+                    id="edit-sports"
+                    label="Bidang Olahraga (Manual)"
+                    value={form.sportsInterest}
+                    onChange={(v) => setField('sportsInterest', v)}
+                    placeholder="Contoh: Futsal, Bulu Tangkis, Panahan"
+                  />
                 </div>
               </>
             ) : (

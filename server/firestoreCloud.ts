@@ -1,3 +1,4 @@
+import { deduplicateUsers } from '../src/lib/dataProtection.ts';
 import { normalizeIdentityCode } from '../src/lib/staffRoles.ts';
 import type {
   Activity,
@@ -552,11 +553,20 @@ export async function syncStudentToCloud(
     city: (stu.city || '').slice(0, 100),
     province: (stu.province || '').slice(0, 100),
     fatherName: (stu.fatherName || '').slice(0, 120),
+    fatherPhone: (stu.fatherPhone || '').slice(0, 30),
     motherName: (stu.motherName || '').slice(0, 120),
+    motherPhone: (stu.motherPhone || '').slice(0, 30),
     guardianName: (stu.guardianName || '').slice(0, 120),
     guardianPhone: (stu.guardianPhone || '').slice(0, 30),
     guardianContact: (stu.guardianContact || '').slice(0, 160),
     emergencyContact: (stu.emergencyContact || '').slice(0, 140),
+    quranMemorizationCategory: (stu.quranMemorizationCategory || '').slice(0, 40),
+    quranMemorizationCustom: (stu.quranMemorizationCustom || '').slice(0, 120),
+    hadithMemorizationCategory: (stu.hadithMemorizationCategory || '').slice(0, 40),
+    hadithMemorizationCustom: (stu.hadithMemorizationCustom || '').slice(0, 120),
+    foreignLanguages: Array.isArray(stu.foreignLanguages) ? stu.foreignLanguages.slice(0, 10) : [],
+    foreignLanguageCustom: (stu.foreignLanguageCustom || '').slice(0, 160),
+    sportsInterest: (stu.sportsInterest || '').slice(0, 200),
     profileCompleted: Boolean(stu.profileCompleted),
   };
   return upsertFirestoreDoc(cfg, idToken, `students/${stu.id}`, payload, { hasCreatedAt: true });
@@ -931,6 +941,7 @@ export async function hydrateFullStateFromCloud(
     }
     hydratedUsers += 1;
   }
+  dataset.users = deduplicateUsers(dataset.users);
 
   // 3. Dormitories (preserve custom uploaded dorm photos)
   const cloudDorms = await listFirestoreCollection(cfg, idToken, 'dormitories');

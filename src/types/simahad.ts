@@ -238,6 +238,14 @@ export interface Student {
   guardianAddress?: string;
   emergencyContact: string;
   guardianContact: string;
+  // Identifikasi Minat & Bakat (Khusus Mahasantri)
+  quranMemorizationCategory?: string;
+  quranMemorizationCustom?: string;
+  hadithMemorizationCategory?: string;
+  hadithMemorizationCustom?: string;
+  foreignLanguages?: string[];
+  foreignLanguageCustom?: string;
+  sportsInterest?: string;
   profileCompleted?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -585,7 +593,7 @@ export interface AccountRegistrationRequest {
   nip?: string;
   phone: string;
   gender: GenderType;
-  requestedRole: 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH';
+  requestedRole: 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH' | 'PIMPINAN';
   facultyId?: string;
   studyProgramId?: string;
   note?: string;

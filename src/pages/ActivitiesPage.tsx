@@ -1,18 +1,20 @@
 import React, { useState } from 'react';
-import { CalendarDays, Plus, Tag } from 'lucide-react';
+import { CalendarDays, Info, Plus, Tag } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { todayWitaDate } from '../lib/religiousCoaching';
+import { filterActivitiesForView } from '../lib/studentCoachingHelpers';
 
 export default function ActivitiesPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
-  const [viewMode, setViewMode] = useState<'HARIAN' | 'MINGGUAN' | 'BULANAN'>('HARIAN');
+  const [viewMode, setViewMode] = useState<'SEMUA' | 'HARIAN' | 'MINGGUAN' | 'BULANAN'>('SEMUA');
   const [catFilter, setCatFilter] = useState('ALL');
   const [addOpen, setAddOpen] = useState(false);
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayWitaDate();
   const [form, setForm] = useState({
     title: '',
     categoryId: 'cat_tahsin',
@@ -22,6 +24,7 @@ export default function ActivitiesPage() {
     endTime: '20:00',
     location: 'Masjid Baitul Hikmah UIN Kendari',
     targetScope: 'SEMUA',
+    targetFloorId: '',
     mandatory: true,
     recurrence: 'TUNGGAL',
     attendanceMethod: 'QR_DINAMIS',
@@ -31,21 +34,17 @@ export default function ActivitiesPage() {
 
   const canCreate = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user.role);
   const canAddCategory = ['SUPER_ADMIN', 'ADMIN_OPERATOR'].includes(user.role);
+  const myStudent =
+    user.role === 'MAHASANTRI'
+      ? dataset.students.find((s) => s.id === user.studentId || s.userId === user.id) ?? dataset.students[0]
+      : null;
 
-  const filteredActivities = dataset.activities.filter((a) => {
-    if (catFilter !== 'ALL' && a.categoryId !== catFilter) return false;
-    if (viewMode === 'HARIAN') {
-      return a.recurrence === 'HARIAN' || a.date === today;
-    }
-    if (viewMode === 'MINGGUAN') {
-      if (a.recurrence === 'HARIAN' || a.recurrence === 'MINGGUAN') return true;
-      const diffDays = Math.abs(
-        (new Date(a.date).getTime() - new Date(today).getTime()) / (1000 * 60 * 60 * 24)
-      );
-      return Number.isFinite(diffDays) && diffDays <= 7;
-    }
-    return true;
-  });
+  const filteredActivities = filterActivitiesForView(
+    dataset.activities,
+    viewMode,
+    myStudent,
+    today
+  ).filter((a) => catFilter === 'ALL' || a.categoryId === catFilter);
 
   async function handleStatusChange(id: string, status: 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN') {
     try {
@@ -64,10 +63,16 @@ export default function ActivitiesPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(form) });
+      await apiFetch('/api/activities', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
+        }),
+      });
       await refreshState();
       setAddOpen(false);
-      setForm({ ...form, title: '', description: '' });
+      setForm({ ...form, title: '', description: '', targetFloorId: '' });
       pushToast('success', 'Jadwal kegiatan pembinaan berhasil ditambahkan.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menambah kegiatan.');
@@ -128,19 +133,31 @@ export default function ActivitiesPage() {
         </div>
       </div>
 
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-start gap-3 text-xs text-[#334155]">
+        <Info className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          <strong>Alur Pengabsenan Kegiatan:</strong> Item kegiatan yang dijadwalkan menjadi <strong>dasar presensi</strong>. Untuk kegiatan dengan metode <em>QR Code Dinamis</em>, pemindaian QR aktif pada akun mahasantri setelah <strong>Mudabbir/Mudabbirah</strong> (lantai binaan) atau <strong>Musyrif/Musyrifah &amp; Pengasuh</strong> membuka sesi QR di menu <strong>Presensi QR Digital</strong>.
+        </p>
+      </div>
+
       {/* Calendar View Toggle + Category Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-          {(['HARIAN', 'MINGGUAN', 'BULANAN'] as const).map((m) => (
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+          {([
+            { id: 'SEMUA', label: 'Semua Jadwal' },
+            { id: 'HARIAN', label: 'Harian' },
+            { id: 'MINGGUAN', label: 'Mingguan' },
+            { id: 'BULANAN', label: 'Bulanan' },
+          ] as const).map((m) => (
             <button
-              key={m}
+              key={m.id}
               type="button"
-              onClick={() => setViewMode(m)}
+              onClick={() => setViewMode(m.id)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                viewMode === m ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
+                viewMode === m.id ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
               }`}
             >
-              Tampilan {m.charAt(0) + m.slice(1).toLowerCase()}
+              {m.label}
             </button>
           ))}
         </div>
@@ -173,12 +190,22 @@ export default function ActivitiesPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredActivities.map((act) => {
             const cat = dataset.activityCategories.find((c) => c.id === act.categoryId);
+            const scopeFloor = act.targetFloorId ? dataset.floors.find((f) => f.id === act.targetFloorId) : null;
+            const scopeLabel =
+              act.targetScope === 'PUTRA'
+                ? 'Asrama Putra'
+                : act.targetScope === 'PUTRI'
+                ? 'Asrama Putri'
+                : act.targetScope === 'LANTAI'
+                ? scopeFloor?.name || 'Lantai Tertentu'
+                : 'Seluruh Mahasantri';
+            const hasOpenQr = dataset.attendanceSessions.some((s) => s.activityId === act.id && s.status === 'OPEN');
             return (
               <div key={act.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <p className="text-xs text-[#64748B]">
-                      {cat?.name || 'Kegiatan'} · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence}
+                      {cat?.name || 'Kegiatan'} · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence} · Sasaran: {scopeLabel}
                     </p>
                     <h2 className="text-base font-semibold text-[#1E293B]">{act.title}</h2>
                   </div>
@@ -192,7 +219,9 @@ export default function ActivitiesPage() {
                   </p>
                   <p className="truncate text-right">{act.location}</p>
                   <p className="truncate">PJ: {act.picName}</p>
-                  <p className="text-right">Metode: {act.attendanceMethod === 'QR_DINAMIS' ? 'QR Code Dinamis' : 'Manual'}</p>
+                  <p className="text-right">
+                    Metode: {act.attendanceMethod === 'QR_DINAMIS' ? (hasOpenQr ? 'QR Sedang Dibuka' : 'QR Dinamis (Menunggu Sesi)') : 'Manual'}
+                  </p>
                 </div>
                 {canCreate && act.status !== 'SELESAI' && act.status !== 'DIBATALKAN' && (
                   <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1.5">
@@ -308,7 +337,49 @@ export default function ActivitiesPage() {
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
             </div>
+            <div>
+              <label className="block font-medium mb-1">Sasaran Peserta</label>
+              <select
+                value={form.targetScope}
+                onChange={(e) => setForm({ ...form, targetScope: e.target.value, targetFloorId: '' })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="SEMUA">Seluruh Mahasantri (Putra &amp; Putri)</option>
+                <option value="PUTRA">Khusus Ma’had Putra</option>
+                <option value="PUTRI">Khusus Ma’had Putri</option>
+                <option value="LANTAI">Khusus Lantai Tertentu</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Metode Presensi</label>
+              <select
+                value={form.attendanceMethod}
+                onChange={(e) => setForm({ ...form, attendanceMethod: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="QR_DINAMIS">QR Code Dinamis</option>
+                <option value="MANUAL">Presensi Manual Petugas</option>
+              </select>
+            </div>
           </div>
+          {form.targetScope === 'LANTAI' && (
+            <div>
+              <label className="block font-medium mb-1">Pilih Lantai Sasaran</label>
+              <select
+                required
+                value={form.targetFloorId}
+                onChange={(e) => setForm({ ...form, targetFloorId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="">-- Pilih Lantai Asrama --</option>
+                {dataset.floors.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block font-medium mb-1">Deskripsi Kegiatan</label>
             <textarea

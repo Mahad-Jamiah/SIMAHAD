@@ -11,8 +11,8 @@
  *  - Pengasuh merekomendasikan      → Mudir & Sekretaris (mahasantri cukup di aplikasi)
  *  - Pimpinan menyetujui/menolak    → Mahasantri & Pengasuh perekomendasi
  */
-import type { PermissionRequest } from '../types/simahad.ts';
-import { formatDateTimeWita } from './domainLogic.ts';
+import type { PermissionRequest, Student } from '../types/simahad.ts';
+import { formatDateTimeWita, formatDateWita } from './domainLogic.ts';
 
 export type PermitWaEvent = 'DIAJUKAN' | 'REKOMENDASI' | 'DISETUJUI' | 'DITOLAK';
 export type PermitWaRecipientKind = 'PENGASUH' | 'PIMPINAN' | 'MAHASANTRI';
@@ -142,3 +142,86 @@ export function buildPermitWaMessage(
   lines.push('', `Selengkapnya di SIMA’HAD: ${link}`, '', `— ${plan.actorName}`);
   return lines.filter((l): l is string => l !== null).join('\n');
 }
+
+export type ParentCoachingCategory = 'JURNAL' | 'EVALUASI' | 'KEDISIPLINAN' | 'PRESTASI';
+
+export interface ParentWaRecipient {
+  relation: 'AYAH' | 'IBU';
+  name: string;
+  roleLabel: string;
+  phone: string | null;
+}
+
+export interface ParentCoachingWaPlan {
+  category: ParentCoachingCategory;
+  studentId: string;
+  studentName: string;
+  nim: string;
+  actorName: string;
+  actorRoleLabel: string;
+  title: string;
+  note: string;
+  recommendation?: string;
+  dateLabel: string;
+  recipients: ParentWaRecipient[];
+}
+
+export function buildParentWaRecipientsFromStudent(
+  student: Pick<Student, 'fatherName' | 'fatherPhone' | 'motherName' | 'motherPhone'>
+): ParentWaRecipient[] {
+  return [
+    {
+      relation: 'AYAH',
+      name: student.fatherName?.trim() || 'Ayah Kandung',
+      roleLabel: 'Ayah Kandung Mahasantri',
+      phone: normalizeWhatsappNumber(student.fatherPhone),
+    },
+    {
+      relation: 'IBU',
+      name: student.motherName?.trim() || 'Ibu Kandung',
+      roleLabel: 'Ibu Kandung Mahasantri',
+      phone: normalizeWhatsappNumber(student.motherPhone),
+    },
+  ];
+}
+
+const PARENT_COACHING_HEADING: Record<ParentCoachingCategory, string> = {
+  JURNAL: 'Laporan Catatan Pembinaan & Pengasuhan',
+  EVALUASI: 'Laporan Evaluasi Pembinaan Mahasantri (LHPM)',
+  KEDISIPLINAN: 'Laporan Pembinaan Kedisiplinan Edukatif',
+  PRESTASI: 'Kabar Prestasi & Apresiasi Mahasantri',
+};
+
+export function buildParentCoachingWaMessage(
+  plan: ParentCoachingWaPlan,
+  recipient: ParentWaRecipient,
+  appOrigin: string
+): string {
+  const greeting =
+    recipient.relation === 'AYAH'
+      ? `Assalamu’alaikum Warahmatullahi Wabarakatuh, Bapak ${recipient.name}`
+      : `Assalamu’alaikum Warahmatullahi Wabarakatuh, Ibu ${recipient.name}`;
+  const lines: Array<string | null> = [
+    greeting,
+    '',
+    `Kami dari UPT. Ma’had Al-Jami’ah UIN Kendari menyampaikan *${PARENT_COACHING_HEADING[plan.category]}* ananda:`,
+    `• Nama Mahasantri: ${plan.studentName}`,
+    `• NIM: ${plan.nim}`,
+    `• Tanggal: ${plan.dateLabel || formatDateWita(new Date().toISOString())}`,
+    `• Topik / Agenda: ${plan.title}`,
+    '',
+    `*Catatan Pembina:*`,
+    plan.note.trim() || '-',
+    plan.recommendation && plan.recommendation.trim() && plan.recommendation.trim() !== '-'
+      ? `\n*Rekomendasi / Tindak Lanjut:*\n${plan.recommendation.trim()}`
+      : null,
+    '',
+    'Mohon doa, dukungan, serta pendampingan orang tua demi keberhasilan pembinaan ananda selama berada di asrama.',
+    appOrigin ? `Portal SIMA’HAD: ${appOrigin}` : null,
+    '',
+    `Hormat kami,`,
+    `${plan.actorName} (${plan.actorRoleLabel})`,
+  ];
+  return lines.filter((l): l is string => l !== null).join('\n');
+}
+

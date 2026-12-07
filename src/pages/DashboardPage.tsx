@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
 import { todayWitaDate } from '../lib/religiousCoaching';
 import { countAttendances } from '../lib/attendanceStats';
+import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -193,13 +194,14 @@ export default function DashboardPage() {
   // MAHASANTRI MOBILE-OPTIMIZED PERSONAL DASHBOARD
   // =========================================================================
   if (user.role === 'MAHASANTRI') {
-    const me = dataset.students[0];
+    const me = dataset.students.find((s) => s.id === user.studentId || s.userId === user.id) ?? dataset.students[0];
     const dorm = dataset.dormitories.find((d) => d.id === me?.dormitoryId);
     const room = dataset.rooms.find((r) => r.id === me?.roomId);
     const fac = dataset.faculties.find((f) => f.id === me?.facultyId);
     const prodi = dataset.studyPrograms.find((p) => p.id === me?.studyProgramId);
     const publishedEval = dataset.evaluationRecords.find((e) => e.status === 'DIPUBLIKASIKAN');
     const openSessions = dataset.attendanceSessions.filter((s) => s.status === 'OPEN');
+    const mahasantriActivities = getAttendanceBasisActivitiesForStudent(dataset.activities, me).slice(0, 4);
 
     return (
       <div className="space-y-6">
@@ -277,23 +279,27 @@ export default function DashboardPage() {
           {/* Today's Schedule */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#1E293B]">Jadwal Pembinaan Hari Ini</h2>
+              <h2 className="text-sm font-semibold text-[#1E293B]">Jadwal Pembinaan &amp; Dasar Presensi</h2>
               <Link to="/app/kegiatan" className="text-xs font-medium text-[#0075BA] hover:underline">
                 Lihat semua
               </Link>
             </div>
             <div className="divide-y divide-slate-100">
-              {dataset.activities.slice(0, 4).map((act) => (
-                <div key={act.id} className="py-3 flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#1E293B] truncate">{act.title}</p>
-                    <p className="text-xs text-[#64748B] tabular-nums">
-                      {act.startTime}–{act.endTime} WITA · {act.location}
-                    </p>
+              {mahasantriActivities.length === 0 ? (
+                <p className="py-4 text-xs text-[#64748B]">Belum ada jadwal pembinaan aktif untuk asrama Anda.</p>
+              ) : (
+                mahasantriActivities.map((act) => (
+                  <div key={act.id} className="py-3 flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#1E293B] truncate">{act.title}</p>
+                      <p className="text-xs text-[#64748B] tabular-nums">
+                        {act.date} · {act.startTime}–{act.endTime} WITA · {act.location}
+                      </p>
+                    </div>
+                    <StatusText status={act.status} />
                   </div>
-                  <StatusText status={act.status} />
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
