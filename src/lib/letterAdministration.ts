@@ -16,7 +16,7 @@ export type OfficialLetterLayout = 'DINAS' | 'KETERANGAN';
 
 export interface OfficialLetterType {
   type: string;
-  group: 'PERINGATAN' | 'KIP_EVALUASI' | 'KETERANGAN' | 'PEMBINAAN_LAINNYA';
+  group: 'PERINGATAN' | 'KIP_EVALUASI' | 'PEMBINAAN_LAINNYA';
   layout: OfficialLetterLayout;
   /** Surat ini menyangkut satu mahasantri tertentu. */
   requiresStudent: boolean;
@@ -36,7 +36,6 @@ const CAMPUS = 'Universitas Islam Negeri Kendari';
 export const LETTER_GROUP_LABELS: Record<OfficialLetterType['group'], string> = {
   PERINGATAN: 'Surat Peringatan',
   KIP_EVALUASI: 'Evaluasi & Tindak Lanjut',
-  KETERANGAN: 'Surat Keterangan',
   PEMBINAAN_LAINNYA: 'Surat Resmi Pembinaan Lainnya',
 };
 
@@ -128,36 +127,6 @@ export const OFFICIAL_LETTER_TYPES: OfficialLetterType[] = [
     defaultRecipient: { to: 'Rektor', institution: CAMPUS, place: 'Kendari' },
     bodyTemplate:
       'Berdasarkan rangkaian pembinaan, Surat Peringatan, dan evaluasi yang telah dilaksanakan, mahasantri atas nama {NAMA} (NIM {NIM}) tidak menunjukkan perbaikan sebagaimana diharapkan.\n\nSehubungan dengan hal tersebut, Ma’had Al-Jami’ah merekomendasikan pemberhentian pembinaan mahasiswa yang bersangkutan untuk ditindaklanjuti sesuai ketentuan yang berlaku.',
-  },
-  {
-    type: 'Surat Keterangan Aktif Pembinaan',
-    group: 'KETERANGAN',
-    layout: 'KETERANGAN',
-    requiresStudent: true,
-    visibleToStudent: true,
-    notifyAllStaff: false,
-    studentCanRequest: true,
-    bodyTemplate: 'Adalah benar mahasantri aktif yang sedang mengikuti program pembinaan di Ma’had Al-Jami’ah.',
-  },
-  {
-    type: 'Surat Keterangan Selesai Pembinaan',
-    group: 'KETERANGAN',
-    layout: 'KETERANGAN',
-    requiresStudent: true,
-    visibleToStudent: true,
-    notifyAllStaff: false,
-    studentCanRequest: true,
-    bodyTemplate: 'Adalah benar telah menyelesaikan program pembinaan di Ma’had Al-Jami’ah dengan baik.',
-  },
-  {
-    type: 'Surat Keterangan Tinggal di Asrama',
-    group: 'KETERANGAN',
-    layout: 'KETERANGAN',
-    requiresStudent: true,
-    visibleToStudent: true,
-    notifyAllStaff: false,
-    studentCanRequest: true,
-    bodyTemplate: 'Adalah benar bertempat tinggal di asrama Ma’had Al-Jami’ah.',
   },
   {
     type: 'Surat Pengantar Pembinaan',
@@ -324,17 +293,24 @@ export function eligiblePermitReviewers(users: UserAccount[], gender: UserAccoun
 export type PermitAction = 'DISETUJUI' | 'DITOLAK' | 'REKOMENDASI' | 'SELESAI';
 
 /**
- * Menentukan aksi yang boleh dilakukan pengguna terhadap pengajuan izin.
- * Mudabbir/Mudabbirah tidak lagi memverifikasi; mereka hanya boleh mengonfirmasi kepulangan.
+ * Menentukan aksi yang boleh dilakukan pengguna terhadap pengajuan izin:
+ * - Admin Operator & Super Admin tidak memutus perizinan (fokus tata usaha & sistem).
+ * - Mudabbir/Mudabbirah hanya boleh mengonfirmasi kepulangan di lantainya.
+ * - Musyrif/Musyrifah memutus izin singkat (≤ 24 jam) & memberi rekomendasi/tolak untuk izin > 24 jam.
+ * - Pengasuh senior memutus izin asrama / memberi rekomendasi atau persetujuan.
+ * - Pimpinan (Mudir & Sekretaris) memberi keputusan akhir (Setujui / Tolak).
  */
 export function allowedPermitActions(
-  actor: Pick<UserAccount, 'id' | 'role' | 'scopeDormitoryId' | 'scopeFloorId'>,
+  actor: Pick<UserAccount, 'id' | 'role' | 'staffCategory' | 'scopeDormitoryId' | 'scopeFloorId'>,
   perm: Pick<PermissionRequest, 'status' | 'requiresLeaderApproval' | 'reviewerId' | 'dormitoryId' | 'floorId'>
 ): PermitAction[] {
+  if (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_OPERATOR') {
+    return [];
+  }
   if (perm.status === 'DISETUJUI') {
     if (actor.role === 'MUDABBIR') return actor.scopeFloorId === perm.floorId ? ['SELESAI'] : [];
     if (actor.role === 'PENGASUH' && actor.scopeDormitoryId && actor.scopeDormitoryId !== perm.dormitoryId) return [];
-    return ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'].includes(actor.role) ? ['SELESAI'] : [];
+    return actor.role === 'PIMPINAN' || actor.role === 'PENGASUH' ? ['SELESAI'] : [];
   }
   const pending = perm.status === 'MENUNGGU_VERIFIKASI' || perm.status === 'DIAJUKAN';
   const recommended = perm.status === 'MENUNGGU_PERSETUJUAN';
@@ -343,22 +319,22 @@ export function allowedPermitActions(
   if (actor.role === 'PIMPINAN') return ['DISETUJUI', 'DITOLAK'];
 
   if (!perm.requiresLeaderApproval) {
-    // Izin singkat (≤ 24 jam): diputuskan Pengasuh/Musyrif asrama terkait atau admin.
+    // Izin singkat (≤ 24 jam): diputuskan Pengasuh/Musyrif(ah) asrama terkait.
     if (actor.role === 'PENGASUH') {
       return !actor.scopeDormitoryId || actor.scopeDormitoryId === perm.dormitoryId ? ['DISETUJUI', 'DITOLAK'] : [];
     }
-    if (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_OPERATOR') return ['DISETUJUI', 'DITOLAK'];
     return [];
   }
 
-  // Izin > 24 jam: hanya Pengasuh/Musyrif yang dituju (atau pengasuh asrama bila data lama tanpa tujuan).
+  // Izin > 24 jam: hanya Pengasuh/Musyrif(ah) yang dituju (atau pengasuh asrama bila data lama tanpa tujuan).
   if (actor.role === 'PENGASUH' && pending) {
     const isReviewer = perm.reviewerId
       ? perm.reviewerId === actor.id
       : !actor.scopeDormitoryId || actor.scopeDormitoryId === perm.dormitoryId;
-    return isReviewer ? ['DISETUJUI', 'DITOLAK', 'REKOMENDASI'] : [];
+    if (!isReviewer) return [];
+    const isMusyrif = actor.staffCategory === 'MUSYRIF' || actor.staffCategory === 'MUSYRIFAH';
+    return isMusyrif ? ['REKOMENDASI', 'DITOLAK'] : ['DISETUJUI', 'DITOLAK', 'REKOMENDASI'];
   }
-  if ((actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_OPERATOR') && pending) return ['DITOLAK'];
   return [];
 }
 
@@ -393,9 +369,21 @@ export function signerTitleFor(user: Pick<UserAccount, 'staffCategory' | 'gender
   }
 }
 
-/** Siapa yang boleh menerbitkan (dan menandatangani) surat resmi. */
-export function canSignLetters(role: UserAccount['role']): boolean {
-  return role === 'PIMPINAN' || role === 'PENGASUH';
+/** Siapa yang boleh menerbitkan (dan menandatangani) surat resmi: Pimpinan (Mudir/Sekretaris) & Pengasuh senior. */
+export function canSignLetters(userOrRole: Pick<UserAccount, 'role' | 'staffCategory'> | UserAccount['role']): boolean {
+  if (typeof userOrRole === 'string') {
+    return userOrRole === 'PIMPINAN' || userOrRole === 'PENGASUH';
+  }
+  if (userOrRole.role === 'PIMPINAN') return true;
+  if (userOrRole.role === 'PENGASUH') {
+    return userOrRole.staffCategory !== 'MUSYRIF' && userOrRole.staffCategory !== 'MUSYRIFAH';
+  }
+  return false;
+}
+
+/** Penomoran surat izin & pengisian nomor surat tata usaha dikelola oleh Admin Operator / Super Admin. */
+export function canManageLetterNumbering(role: UserAccount['role']): boolean {
+  return role === 'ADMIN_OPERATOR' || role === 'SUPER_ADMIN';
 }
 
 export function isValidSignatureImage(value: string): boolean {

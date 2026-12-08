@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Archive, Download, FileText, Lock, MessageCircle, Printer, Save, Search } from 'lucide-react';
+import { Archive, Download, FileText, LockOpen, MessageCircle, Printer, Save, Search } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
-import { canEditEvaluationRecord, formatDateWita } from '../lib/domainLogic';
+import {
+  canEditEvaluationRecord,
+  canTransitionEvaluationStatus,
+  canUnlockEvaluationRecord,
+  formatDateWita,
+} from '../lib/domainLogic';
 import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
 import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
 import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
@@ -47,7 +52,7 @@ export default function EvaluationsPage() {
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
-  const isStaffEvaluator = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
+  const isCoachingEvaluator = user.role === 'PENGASUH' || user.role === 'PIMPINAN';
   const totalWeight = dataset.evaluationIndicators.filter((i) => i.active).reduce((a, b) => a + b.weight, 0);
   const selectedStudentHistory = selectedEval
     ? getStudentCrossSemesterHistory(dataset.evaluationRecords, selectedEval.studentId)
@@ -341,7 +346,7 @@ export default function EvaluationsPage() {
                     <td className="py-2.5 px-3"><StatusText status={ev.status} /></td>
                     <td className="py-2.5 px-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {isStaffEvaluator && editable && (
+                        {isCoachingEvaluator && editable && (
                           <button
                             type="button"
                             onClick={() => openEditModal(ev)}
@@ -350,7 +355,7 @@ export default function EvaluationsPage() {
                             Input Nilai
                           </button>
                         )}
-                        {isStaffEvaluator && ev.status === 'DRAFT' && ev.finalScore !== null && (
+                        {canTransitionEvaluationStatus(user, ev.status, 'TERVERIFIKASI') && ev.finalScore !== null && (
                           <button
                             type="button"
                             disabled={submitting}
@@ -360,7 +365,7 @@ export default function EvaluationsPage() {
                             Verifikasi
                           </button>
                         )}
-                        {isStaffEvaluator && ev.status === 'TERVERIFIKASI' && (
+                        {canTransitionEvaluationStatus(user, ev.status, 'FINAL') && (
                           <button
                             type="button"
                             disabled={submitting}
@@ -370,7 +375,7 @@ export default function EvaluationsPage() {
                             Finalisasi
                           </button>
                         )}
-                        {isStaffEvaluator && ev.status === 'FINAL' && (
+                        {canTransitionEvaluationStatus(user, ev.status, 'DIPUBLIKASIKAN') && (
                           <button
                             type="button"
                             disabled={submitting}
@@ -380,7 +385,7 @@ export default function EvaluationsPage() {
                             Publikasikan
                           </button>
                         )}
-                        {isStaffEvaluator && ev.status === 'DIPUBLIKASIKAN' && (
+                        {canTransitionEvaluationStatus(user, ev.status, 'ARSIP') && (
                           <button
                             type="button"
                             disabled={submitting}
@@ -391,19 +396,18 @@ export default function EvaluationsPage() {
                             <Archive className="w-3.5 h-3.5" /> Arsipkan
                           </button>
                         )}
-                        {(user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR') &&
-                          (ev.status === 'FINAL' || ev.status === 'DIPUBLIKASIKAN' || ev.status === 'ARSIP') && (
-                            <button
-                              type="button"
-                              disabled={submitting}
-                              onClick={() => void handleTransition(ev, 'DRAFT')}
-                              title="Buka kembali kunci evaluasi (khusus Administrator)"
-                              className="px-2 py-1.5 text-xs text-[#D97706] border border-amber-200 rounded-lg hover:bg-amber-50"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        {isStaffEvaluator && (
+                        {canUnlockEvaluationRecord(user.role, ev.status) && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleTransition(ev, 'DRAFT')}
+                            title="Buka kembali kunci evaluasi ke status Draf (khusus Admin & Super Admin)"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#B45309] border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+                          >
+                            <LockOpen className="w-3.5 h-3.5" /> Buka Kunci ke Draf
+                          </button>
+                        )}
+                        {isCoachingEvaluator && (
                           <button
                             type="button"
                             onClick={() => openWaPlanFromEvaluation(ev)}
@@ -524,7 +528,7 @@ export default function EvaluationsPage() {
             )}
 
             <div className="flex flex-wrap justify-end gap-2 no-print">
-              {isStaffEvaluator && (
+              {isCoachingEvaluator && (
                 <button
                   type="button"
                   onClick={() => openWaPlanFromEvaluation(selectedEval)}

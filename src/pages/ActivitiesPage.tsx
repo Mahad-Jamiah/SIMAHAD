@@ -18,6 +18,7 @@ export default function ActivitiesPage() {
   const [form, setForm] = useState({
     title: '',
     categoryId: 'cat_tahsin',
+    customCategoryName: '',
     description: '',
     date: today,
     startTime: '18:30',
@@ -61,18 +62,23 @@ export default function ActivitiesPage() {
 
   async function handleCreateActivity(e: React.FormEvent) {
     e.preventDefault();
+    if (form.categoryId === 'cat_lain' && form.customCategoryName.trim().length < 3) {
+      pushToast('error', 'Mohon isi nama kategori kegiatan secara manual minimal 3 karakter.');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiFetch('/api/activities', {
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          customCategoryName: form.categoryId === 'cat_lain' ? form.customCategoryName.trim() : undefined,
           targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
         }),
       });
       await refreshState();
       setAddOpen(false);
-      setForm({ ...form, title: '', description: '', targetFloorId: '' });
+      setForm({ ...form, title: '', customCategoryName: '', description: '', targetFloorId: '' });
       pushToast('success', 'Jadwal kegiatan pembinaan berhasil ditambahkan.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menambah kegiatan.');
@@ -136,7 +142,7 @@ export default function ActivitiesPage() {
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-start gap-3 text-xs text-[#334155]">
         <Info className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          <strong>Alur Pengabsenan Kegiatan:</strong> Item kegiatan yang dijadwalkan menjadi <strong>dasar presensi</strong>. Untuk kegiatan dengan metode <em>QR Code Dinamis</em>, pemindaian QR aktif pada akun mahasantri setelah <strong>Mudabbir/Mudabbirah</strong> (lantai binaan) atau <strong>Musyrif/Musyrifah &amp; Pengasuh</strong> membuka sesi QR di menu <strong>Presensi QR Digital</strong>.
+          <strong>Aktivasi Presensi Otomatis Sesuai Jadwal:</strong> Item kegiatan yang dijadwalkan menjadi <strong>dasar presensi</strong>. Untuk metode <em>QR Code Dinamis</em>, sistem otomatis mengaktifkan sesi presensi begitu memasuki tanggal dan jam WITA yang ditentukan (atau dapat dibuka langsung oleh <strong>Mudabbir/Mudabbirah</strong> lantai maupun <strong>Musyrif/Musyrifah &amp; Pengasuh</strong> di menu <strong>Presensi QR Digital</strong>).
         </p>
       </div>
 
@@ -205,7 +211,10 @@ export default function ActivitiesPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <p className="text-xs text-[#64748B]">
-                      {cat?.name || 'Kegiatan'} · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence} · Sasaran: {scopeLabel}
+                      {act.customCategoryName
+                        ? `${cat?.name || 'Kegiatan Lainnya'} (${act.customCategoryName})`
+                        : cat?.name || 'Kegiatan'}{' '}
+                      · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence} · Sasaran: {scopeLabel}
                     </p>
                     <h2 className="text-base font-semibold text-[#1E293B]">{act.title}</h2>
                   </div>
@@ -220,7 +229,12 @@ export default function ActivitiesPage() {
                   <p className="truncate text-right">{act.location}</p>
                   <p className="truncate">PJ: {act.picName}</p>
                   <p className="text-right">
-                    Metode: {act.attendanceMethod === 'QR_DINAMIS' ? (hasOpenQr ? 'QR Sedang Dibuka' : 'QR Dinamis (Menunggu Sesi)') : 'Manual'}
+                    Metode:{' '}
+                    {act.attendanceMethod === 'QR_DINAMIS'
+                      ? hasOpenQr
+                        ? 'QR Aktif Otomatis / Dibuka'
+                        : 'QR Dinamis (Aktif otomatis sesuai jadwal)'
+                      : 'Manual'}
                   </p>
                 </div>
                 {canCreate && act.status !== 'SELESAI' && act.status !== 'DIBATALKAN' && (
@@ -275,7 +289,13 @@ export default function ActivitiesPage() {
               <label className="block font-medium mb-1">Kategori</label>
               <select
                 value={form.categoryId}
-                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    categoryId: e.target.value,
+                    customCategoryName: e.target.value === 'cat_lain' ? form.customCategoryName : '',
+                  })
+                }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 {dataset.activityCategories.map((c) => (
@@ -362,6 +382,22 @@ export default function ActivitiesPage() {
               </select>
             </div>
           </div>
+          {form.categoryId === 'cat_lain' && (
+            <div>
+              <label className="block font-medium mb-1 text-[#093F69]">
+                Nama Kategori / Jenis Kegiatan (Isian Manual) <span className="text-red-600">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={form.customCategoryName}
+                onChange={(e) => setForm({ ...form, customCategoryName: e.target.value })}
+                placeholder="Contoh: Peringatan Hari Besar Islam, Pelatihan Kepemimpinan, atau Kunjungan Edukatif"
+                className="w-full px-3 py-2 border border-[#0075BA] rounded-lg bg-sky-50/30"
+              />
+            </div>
+          )}
           {form.targetScope === 'LANTAI' && (
             <div>
               <label className="block font-medium mb-1">Pilih Lantai Sasaran</label>

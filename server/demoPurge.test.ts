@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyDataset, createSyntheticDemoDataset } from './demoSeed.ts';
-import { countDemoUsers, purgeSyntheticDemoData } from './demoPurge.ts';
+import { countDemoUsers, mergeSyntheticDemoData, purgeSyntheticDemoData } from './demoPurge.ts';
 
 test('removes every demo account and its data while keeping real data', () => {
   const demo = createSyntheticDemoDataset('secret');
@@ -45,4 +45,33 @@ test('removes every demo account and its data while keeping real data', () => {
   const again = purgeSyntheticDemoData(ds, demo, empty);
   assert.equal(again.removedUsers + again.removedStudents + again.removedRecords, 0);
   assert.equal(countDemoUsers(ds, demo, empty), 0);
+});
+
+test('mergeSyntheticDemoData adds all simulation roles alongside real accounts and custom media without overwriting', () => {
+  const demo = createSyntheticDemoDataset('secret');
+  const ds = createEmptyDataset();
+  ds.institution.logoDataUrl = 'data:image/png;base64,CUSTOM_LOGO';
+  ds.institution.heroBannerDataUrl = 'data:image/jpeg;base64,CUSTOM_HERO';
+  ds.users.push({
+    ...demo.users.find((u) => u.role === 'PENGASUH')!,
+    id: 'usr_real_pengasuh',
+    email: 'pengasuh.nyata@uinkendari.ac.id',
+    fullName: 'Ust. Pengasuh Nyata',
+  });
+
+  const merged = mergeSyntheticDemoData(ds, demo);
+  assert.equal(ds.demoSeeded, true);
+  assert.equal(merged.addedUsers, 134);
+  assert.equal(merged.addedStudents, 120);
+  assert.ok(ds.users.some((u) => u.id === 'usr_real_pengasuh'));
+  assert.ok(ds.users.some((u) => u.id === 'usr_pimpinan_1'));
+  assert.ok(ds.users.some((u) => u.id === 'usr_stu_001'));
+  assert.equal(ds.institution.logoDataUrl, 'data:image/png;base64,CUSTOM_LOGO');
+  assert.equal(ds.institution.heroBannerDataUrl, 'data:image/jpeg;base64,CUSTOM_HERO');
+
+  // Calling purge afterwards removes ONLY synthetic demo entries and preserves real user + media
+  const purged = purgeSyntheticDemoData(ds, demo, createEmptyDataset());
+  assert.equal(purged.removedUsers, 134);
+  assert.deepEqual(ds.users.map((u) => u.id).sort(), ['usr_real_pengasuh', 'usr_super_admin']);
+  assert.equal(ds.institution.logoDataUrl, 'data:image/png;base64,CUSTOM_LOGO');
 });

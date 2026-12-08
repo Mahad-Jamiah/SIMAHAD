@@ -100,3 +100,76 @@ export function purgeSyntheticDemoData(
     removedRecords,
   };
 }
+
+/**
+ * Menambahkan akun dan data simulasi secara aman tanpa menimpa data nyata,
+ * akun terdaftar, atau logo/gambar lembaga yang sudah ada.
+ */
+export function mergeSyntheticDemoData(
+  dataset: SimahadDataset,
+  demoSeed: SimahadDataset
+): { addedUsers: number; addedStudents: number; addedRecords: number } {
+  const ds = dataset as unknown as Record<string, unknown>;
+  const demo = demoSeed as unknown as Record<string, unknown>;
+
+  const existingUserIds = new Set(dataset.users.map((u) => u.id));
+  const existingUserEmails = new Set(dataset.users.map((u) => u.email.trim().toLowerCase()).filter(Boolean));
+  const existingStudentIds = new Set(dataset.students.map((s) => s.id));
+  const existingStudentNims = new Set(dataset.students.map((s) => s.nim.trim().toLowerCase()).filter(Boolean));
+
+  let addedUsers = 0;
+  for (const demoUser of demoSeed.users) {
+    if (demoUser.id === PRIMARY_SUPER_ADMIN_ID) continue;
+    if (existingUserIds.has(demoUser.id)) continue;
+    const emailKey = demoUser.email.trim().toLowerCase();
+    if (emailKey && existingUserEmails.has(emailKey)) continue;
+    dataset.users.push({ ...demoUser });
+    existingUserIds.add(demoUser.id);
+    if (emailKey) existingUserEmails.add(emailKey);
+    addedUsers += 1;
+  }
+
+  let addedStudents = 0;
+  for (const demoStu of demoSeed.students) {
+    if (existingStudentIds.has(demoStu.id)) continue;
+    const nimKey = demoStu.nim.trim().toLowerCase();
+    if (nimKey && existingStudentNims.has(nimKey)) continue;
+    dataset.students.push({ ...demoStu });
+    existingStudentIds.add(demoStu.id);
+    if (nimKey) existingStudentNims.add(nimKey);
+    addedStudents += 1;
+  }
+
+  let addedRecords = 0;
+  for (const key of Object.keys(demo)) {
+    if (key === 'users' || key === 'students') continue;
+    // Jangan ubah indikator evaluasi bila sudah ada agar total bobot 100% tetap terjaga.
+    if (key === 'evaluationIndicators' && Array.isArray(ds[key]) && (ds[key] as unknown[]).length > 0) {
+      continue;
+    }
+    const demoList = demo[key];
+    const targetList = ds[key];
+    if (!Array.isArray(demoList) || !Array.isArray(targetList)) continue;
+    const existingIds = idsOf(targetList);
+    for (const item of demoList as AnyRecord[]) {
+      if (item && typeof item === 'object' && typeof item.id === 'string' && !existingIds.has(item.id)) {
+        targetList.push(item);
+        existingIds.add(item.id);
+        if (!REFERENCE_COLLECTIONS.has(key)) addedRecords += 1;
+      }
+    }
+  }
+
+  // Hitung ulang jumlah penghuni kamar secara akurat.
+  const roomCounts = new Map<string, number>();
+  for (const stu of dataset.students) {
+    if (stu.roomId) roomCounts.set(stu.roomId, (roomCounts.get(stu.roomId) ?? 0) + 1);
+  }
+  for (const room of dataset.rooms) {
+    room.occupiedCount = roomCounts.get(room.id) ?? 0;
+  }
+
+  dataset.demoSeeded = true;
+  return { addedUsers, addedStudents, addedRecords };
+}
+

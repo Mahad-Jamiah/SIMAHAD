@@ -26,16 +26,17 @@ interface DemoDirectoryItem {
   fullName: string;
   scope: string;
   identifier: string;
+  altIdentifier?: string;
 }
 
 type AuthViewMode = 'LOGIN' | 'REGISTER' | 'FORGOT';
 
 const ROLE_FILTERS = [
   { id: 'ALL', label: 'Semua' },
-  { id: 'MAHASANTRI', label: 'Mahasantri' },
-  { id: 'MUDABBIR', label: 'Mudabbir' },
-  { id: 'PENGASUH', label: 'Pengasuh' },
   { id: 'PIMPINAN', label: 'Pimpinan' },
+  { id: 'PENGASUH', label: 'Pengasuh' },
+  { id: 'MUDABBIR', label: 'Mudabbir' },
+  { id: 'MAHASANTRI', label: 'Mahasantri' },
   { id: 'ADMIN', label: 'Admin' },
 ] as const;
 
@@ -970,9 +971,11 @@ export default function LoginPage() {
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-bold text-[#093F69]">Akun Simulasi Pengujian (Mode Pengembangan)</p>
+                  <p className="text-xs font-bold text-[#093F69]">
+                    Akun Simulasi Pengujian Semua Portal ({demoAccounts.length} Akun)
+                  </p>
                   <p className="text-[11px] text-[#64748B]">
-                    Klik <strong>Masuk</strong> untuk uji langsung tiap peran, atau <strong>Isi</strong> untuk mengisi kolom form.
+                    Klik <strong>Masuk</strong> untuk uji langsung tiap portal tanpa kata sandi, atau <strong>Isi</strong> untuk mengisi kolom login manual.
                   </p>
                 </div>
               </div>
@@ -994,7 +997,7 @@ export default function LoginPage() {
                 ))}
               </div>
 
-              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
                 {filteredDemos.map((acc) => {
                   const isBusy = loadingDemoId === acc.userId;
                   return (
@@ -1002,11 +1005,15 @@ export default function LoginPage() {
                       key={acc.userId}
                       className="px-3.5 py-2.5 bg-white hover:bg-slate-50/70 flex items-center justify-between gap-3"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-0.5">
                         <p className="text-xs font-semibold text-[#093F69] truncate">{acc.label}</p>
-                        <p className="text-[11px] text-[#64748B] truncate">
+                        <p className="text-[11px] text-[#1E293B] truncate">
                           {acc.fullName} · <span className="font-mono text-[#0075BA]">{acc.identifier}</span>
+                          {acc.altIdentifier && (
+                            <span className="text-[#64748B] font-mono"> ({acc.altIdentifier})</span>
+                          )}
                         </p>
+                        <p className="text-[10px] text-[#64748B] truncate">{acc.scope}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button

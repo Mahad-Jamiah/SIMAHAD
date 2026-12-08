@@ -11,7 +11,7 @@
  *  - Pengasuh merekomendasikan      → Mudir & Sekretaris (mahasantri cukup di aplikasi)
  *  - Pimpinan menyetujui/menolak    → Mahasantri & Pengasuh perekomendasi
  */
-import type { PermissionRequest, Student } from '../types/simahad.ts';
+import type { LetterRecord, PermissionRequest, Student } from '../types/simahad.ts';
 import { formatDateTimeWita, formatDateWita } from './domainLogic.ts';
 
 export type PermitWaEvent = 'DIAJUKAN' | 'REKOMENDASI' | 'DISETUJUI' | 'DITOLAK';
@@ -105,7 +105,7 @@ export function buildPermitWaMessage(
   ]
     .filter(Boolean)
     .join('\n');
-  const link = `${appOrigin}/app/perizinan`;
+  const link = `${appOrigin}/app/persuratan?tab=perizinan`;
   const lastNote = perm.history[perm.history.length - 1]?.note;
   const lines: Array<string | null> = [`Assalamu’alaikum, ${recipient.name}`, ''];
 
@@ -143,7 +143,7 @@ export function buildPermitWaMessage(
   return lines.filter((l): l is string => l !== null).join('\n');
 }
 
-export type ParentCoachingCategory = 'JURNAL' | 'EVALUASI' | 'KEDISIPLINAN' | 'PRESTASI';
+export type ParentCoachingCategory = 'JURNAL' | 'EVALUASI' | 'KEDISIPLINAN' | 'PRESTASI' | 'SURAT_PEMBINAAN';
 
 export interface ParentWaRecipient {
   relation: 'AYAH' | 'IBU';
@@ -163,6 +163,9 @@ export interface ParentCoachingWaPlan {
   note: string;
   recommendation?: string;
   dateLabel: string;
+  letterNumber?: string;
+  letterType?: string;
+  verificationCode?: string;
   recipients: ParentWaRecipient[];
 }
 
@@ -185,11 +188,40 @@ export function buildParentWaRecipientsFromStudent(
   ];
 }
 
+export function buildParentLetterWaPlan(
+  letter: LetterRecord,
+  student: Pick<Student, 'id' | 'fullName' | 'nim' | 'fatherName' | 'fatherPhone' | 'motherName' | 'motherPhone'>,
+  actorFallback?: { fullName: string; roleLabel: string }
+): ParentCoachingWaPlan {
+  const signerName = letter.signer?.name || letter.approvedBy || actorFallback?.fullName || 'Pimpinan Ma’had';
+  const signerRole = letter.signer?.title || actorFallback?.roleLabel || 'UPT. Ma’had Al-Jami’ah';
+  const bodyPreview = (letter.body || '').trim();
+  const compactBody = bodyPreview.length > 650 ? `${bodyPreview.slice(0, 647).trim()}...` : bodyPreview;
+
+  return {
+    category: 'SURAT_PEMBINAAN',
+    studentId: student.id,
+    studentName: student.fullName,
+    nim: student.nim,
+    actorName: signerName,
+    actorRoleLabel: signerRole,
+    title: letter.subject || letter.type,
+    note: compactBody || letter.subject || '-',
+    recommendation: letter.dispositionNote?.trim() || undefined,
+    dateLabel: formatDateWita(letter.issuedAt || letter.createdAt),
+    letterNumber: letter.letterNumber || undefined,
+    letterType: letter.type,
+    verificationCode: letter.verificationCode || undefined,
+    recipients: buildParentWaRecipientsFromStudent(student),
+  };
+}
+
 const PARENT_COACHING_HEADING: Record<ParentCoachingCategory, string> = {
   JURNAL: 'Laporan Catatan Pembinaan & Pengasuhan',
   EVALUASI: 'Laporan Evaluasi Pembinaan Mahasantri (LHPM)',
   KEDISIPLINAN: 'Laporan Pembinaan Kedisiplinan Edukatif',
   PRESTASI: 'Kabar Prestasi & Apresiasi Mahasantri',
+  SURAT_PEMBINAAN: 'Pemberitahuan Surat Resmi Pembinaan Mahasantri',
 };
 
 export function buildParentCoachingWaMessage(
@@ -201,6 +233,36 @@ export function buildParentCoachingWaMessage(
     recipient.relation === 'AYAH'
       ? `Assalamu’alaikum Warahmatullahi Wabarakatuh, Bapak ${recipient.name}`
       : `Assalamu’alaikum Warahmatullahi Wabarakatuh, Ibu ${recipient.name}`;
+
+  if (plan.category === 'SURAT_PEMBINAAN') {
+    const verifyUrl =
+      plan.verificationCode && appOrigin ? `${appOrigin}/verifikasi/${plan.verificationCode}` : null;
+    const lines: Array<string | null> = [
+      greeting,
+      '',
+      `Kami dari UPT. Ma’had Al-Jami’ah UIN Kendari menyampaikan bahwa surat resmi pembinaan mahasantri berikut telah *DITERBITKAN*:`,
+      `• Jenis Surat: ${plan.letterType || plan.title}`,
+      plan.letterNumber ? `• Nomor Surat: ${plan.letterNumber}` : null,
+      `• Perihal: ${plan.title}`,
+      `• Nama Mahasantri: ${plan.studentName}`,
+      `• NIM: ${plan.nim}`,
+      `• Tanggal Terbit: ${plan.dateLabel || formatDateWita(new Date().toISOString())}`,
+      '',
+      `*Ringkasan Isi Surat:*`,
+      plan.note.trim() || '-',
+      plan.recommendation && plan.recommendation.trim() && plan.recommendation.trim() !== '-'
+        ? `\n*Catatan / Tindak Lanjut:*\n${plan.recommendation.trim()}`
+        : null,
+      '',
+      verifyUrl ? `Verifikasi keaslian surat resmi: ${verifyUrl}` : null,
+      'Mohon perhatian, doa, dan kerja sama Bapak/Ibu orang tua demi keberhasilan pembinaan ananda di Ma’had Al-Jami’ah.',
+      '',
+      `Hormat kami,`,
+      `${plan.actorName} (${plan.actorRoleLabel})`,
+    ];
+    return lines.filter((l): l is string => l !== null).join('\n');
+  }
+
   const lines: Array<string | null> = [
     greeting,
     '',
@@ -224,4 +286,5 @@ export function buildParentCoachingWaMessage(
   ];
   return lines.filter((l): l is string => l !== null).join('\n');
 }
+
 

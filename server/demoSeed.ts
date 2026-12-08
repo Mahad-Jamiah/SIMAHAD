@@ -9,6 +9,7 @@ import {
 } from '../src/lib/religiousCoaching.ts';
 import { SURAHS } from '../src/lib/quranCatalog.ts';
 import { buildDefaultPermitNumbering } from '../src/lib/letterAdministration.ts';
+import { DEFAULT_MAHAD_ACTIVITY_CATEGORIES } from '../src/lib/activitySchedule.ts';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
@@ -486,22 +487,8 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     }
   });
 
-  // 13 Dynamic Activity Categories
-  const activityCategories: ActivityCategory[] = [
-    { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
-    { id: 'cat_tahsin', name: 'Tahsin Al-Qur’an', mandatoryDefault: true, active: true },
-    { id: 'cat_tahfiz', name: 'Tahfiz Al-Qur’an', mandatoryDefault: true, active: true },
-    { id: 'cat_kajian', name: 'Kajian Keislaman', mandatoryDefault: true, active: true },
-    { id: 'cat_arab', name: 'Pembinaan Bahasa Arab', mandatoryDefault: true, active: true },
-    { id: 'cat_inggris', name: 'Pembinaan Bahasa Inggris', mandatoryDefault: true, active: true },
-    { id: 'cat_akhlak', name: 'Pembinaan Akhlak & Karakter', mandatoryDefault: true, active: true },
-    { id: 'cat_asrama', name: 'Kegiatan Keasramaan', mandatoryDefault: true, active: true },
-    { id: 'cat_bakti', name: 'Kerja Bakti', mandatoryDefault: true, active: true },
-    { id: 'cat_disiplin', name: 'Pembinaan Kedisiplinan', mandatoryDefault: true, active: true },
-    { id: 'cat_skill', name: 'Pengembangan Keterampilan', mandatoryDefault: false, active: true },
-    { id: 'cat_sosial', name: 'Kegiatan Sosial & Kemahasantrian', mandatoryDefault: false, active: true },
-    { id: 'cat_lain', name: 'Kegiatan Lainnya', mandatoryDefault: false, active: true },
-  ];
+  // Kategori Kegiatan Pembinaan Ma'had Lengkap
+  const activityCategories: ActivityCategory[] = DEFAULT_MAHAD_ACTIVITY_CATEGORIES.map((c) => ({ ...c }));
 
   const activities: Activity[] = [
     {
@@ -1097,33 +1084,47 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
   const letters: LetterRecord[] = [
     {
       id: 'ltr_001',
-      direction: 'PENGAJUAN_MAHASANTRI',
+      direction: 'KELUAR',
       letterNumber: 'B-041/Un.23/UPT.MA/PP.00.9/12/2026',
-      type: 'Surat Keterangan Tinggal di Asrama',
-      subject: 'Permohonan Surat Keterangan Domisili Asrama untuk Administrasi KIP Kuliah',
-      requesterId: students[0].userId,
-      requesterName: students[0].fullName,
+      type: 'Surat Pemberitahuan Hasil Evaluasi Pembinaan',
+      subject: 'Pemberitahuan Hasil Evaluasi Pembinaan Mahasantri Semester Ganjil 2025/2026',
+      requesterId: 'usr_admin_1',
+      requesterName: 'Andi Rahmatullah, S.Kom.',
       studentId: students[0].id,
       studentName: students[0].fullName,
       studentNim: students[0].nim,
+      recipient: { to: `Orang Tua/Wali dari ${students[0].fullName}`, institution: 'Mahasantri Ma’had Al-Jami’ah', place: 'Tempat' },
+      attachmentNote: '1 Lembar LHPM',
+      body: `Dengan hormat, bersama ini kami sampaikan hasil evaluasi pembinaan mahasantri atas nama ${students[0].fullName} (NIM ${students[0].nim}) selama mengikuti program pembinaan di Ma’had Al-Jami’ah dengan predikat Jayyid Jiddan (Baik Sekali).\n\nKami berharap hasil evaluasi ini dapat menjadi bahan koordinasi dan motivasi dalam pembinaan ananda bersama orang tua/wali.`,
       status: 'DITERBITKAN',
       approvedBy: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      signatureMode: 'QR',
+      signer: {
+        userId: 'usr_pimpinan_1',
+        name: 'Dr. H. Muh. Ikhsan, M.Ag.',
+        title: 'Mudir Ma’had Al-Jami’ah',
+        nip: '197605122005011004',
+      },
+      verificationCode: 'LTR-EVAL-2026-001',
       issuedAt: new Date(nowMs - 86400000 * 3).toISOString(),
       createdAt: new Date(nowMs - 86400000 * 4).toISOString(),
     },
     {
       id: 'ltr_002',
-      direction: 'PENGAJUAN_MAHASANTRI',
+      direction: 'KELUAR',
       letterNumber: '',
-      type: 'Surat Keterangan Aktif Pembinaan',
-      subject: 'Pengajuan Surat Keterangan Aktif Pembinaan Ma’had',
-      requesterId: students[60].userId,
-      requesterName: students[60].fullName,
+      type: 'Surat Pemanggilan Orang Tua/Wali Mahasantri',
+      subject: 'Undangan Koordinasi Pembinaan Mahasantri Asrama Putri',
+      requesterId: 'usr_pengasuh_3',
+      requesterName: 'Ustzh. Nurhayati, M.Ag.',
       studentId: students[60].id,
       studentName: students[60].fullName,
       studentNim: students[60].nim,
+      recipient: { to: `Orang Tua/Wali dari ${students[60].fullName}`, institution: '', place: 'Tempat' },
+      attachmentNote: '-',
+      body: `Dalam rangka pembinaan mahasantri, kami mengundang Bapak/Ibu selaku orang tua/wali dari ${students[60].fullName} (NIM ${students[60].nim}) untuk hadir di Kantor Ma’had Al-Jami’ah guna membicarakan perkembangan pembinaan putri Bapak/Ibu.`,
       status: 'DIVERIFIKASI',
-      dispositionNote: 'Berkas lengkap, menunggu persetujuan Kepala UPT.',
+      dispositionNote: 'Menunggu penomoran Admin dan persetujuan Pimpinan UPT.',
       createdAt: new Date(nowMs - 86400000).toISOString(),
     },
     {
@@ -1175,7 +1176,7 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     {
       id: 'ann_pub_002',
       title: 'Jadwal Layanan Administrasi & Verifikasi Perizinan Mahasantri',
-      content: 'Pengajuan izin keluar asrama, izin menginap, serta permohonan surat keterangan tinggal di asrama dilakukan secara digital melalui Portal Mahasantri SIMA’HAD maksimal 3 jam sebelum keberangkatan.',
+      content: 'Pengajuan izin keluar asrama, izin menginap, serta pemantauan surat pembinaan resmi dilakukan secara digital melalui Portal Mahasantri SIMA’HAD maksimal 3 jam sebelum keberangkatan.',
       category: 'UMUM',
       targetAudience: 'PUBLIK',
       isPublic: true,
@@ -1579,10 +1580,7 @@ export function createEmptyDataset(): SimahadDataset {
     roomTransfers: [],
     facilityReports: [],
     students: [],
-    activityCategories: [
-      { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
-      { id: 'cat_tahsin', name: 'Tahsin Al-Qur’an', mandatoryDefault: true, active: true },
-    ],
+    activityCategories: DEFAULT_MAHAD_ACTIVITY_CATEGORIES.map((c) => ({ ...c })),
     activities: [],
     attendanceSessions: [],
     attendances: [],

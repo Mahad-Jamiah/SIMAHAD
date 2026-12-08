@@ -7,6 +7,20 @@ import type {
   UserAccount,
 } from '../types/simahad.ts';
 
+export function isSystemAdminRole(role?: SystemRole | null): boolean {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN_OPERATOR';
+}
+
+export function isSeniorPengasuh(user?: Pick<UserAccount, 'role' | 'staffCategory'> | null): boolean {
+  if (!user || user.role !== 'PENGASUH') return false;
+  return user.staffCategory !== 'MUSYRIF' && user.staffCategory !== 'MUSYRIFAH';
+}
+
+export function isMusyrifRole(user?: Pick<UserAccount, 'role' | 'staffCategory'> | null): boolean {
+  if (!user || user.role !== 'PENGASUH') return false;
+  return user.staffCategory === 'MUSYRIF' || user.staffCategory === 'MUSYRIFAH';
+}
+
 export interface StaffPreset {
   category: StaffCategory;
   label: string;

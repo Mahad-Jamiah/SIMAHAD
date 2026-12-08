@@ -225,11 +225,11 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '06.',
         title: 'Mengajukan Perizinan Digital, Kirim WhatsApp & Unduh Surat Izin PDF',
-        menuPath: 'Menu Perizinan',
+        menuPath: 'Menu Administrasi Persuratan → Tab Perizinan Mahasantri',
         summary:
           'Ajukan izin secara resmi dengan bukti pendukung, pantau persetujuan berjenjang, dan unduh Surat Izin elektronik ber-QR.',
         details: [
-          'Klik tombol Ajukan Izin Digital lalu pilih jenis izin (Izin Keluar Asrama, Menginap di Luar Asrama, Pulang, Tidak Mengikuti Kegiatan, Sakit, Kepentingan Akademik, Keluarga, atau Lainnya).',
+          'Buka menu Administrasi Persuratan pada tab Perizinan Mahasantri, lalu klik Ajukan Izin Digital dan pilih jenis izin (Izin Keluar Asrama, Menginap di Luar Asrama, Pulang, Tidak Mengikuti Kegiatan, Sakit, Kepentingan Akademik, Keluarga, atau Lainnya).',
           'Isi alasan, tujuan, nomor kontak aktif selama izin, waktu mulai hingga selesai, kegiatan yang terdampak, serta unggah berkas bukti pendukung bila ada (foto surat dokter/surat tugas/PDF, maks. 1 MB).',
           'Untuk izin berdurasi lebih dari 24 jam atau menginap, wajib memilih Pengasuh/Musyrif(ah) sesuai asrama Anda pada kolom Ditujukan kepada.',
           'Setelah mengirim pengajuan, gunakan jendela Kirim Pemberitahuan WhatsApp (bila muncul) agar Pengasuh/pembina segera mengetahui permohonan Anda.',
@@ -252,13 +252,13 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '08.',
-        title: 'Permohonan Surat Resmi & Pemantauan Nilai Evaluasi / LHPM',
-        menuPath: 'Menu Administrasi Surat · Menu Evaluasi & LHPM',
+        title: 'Arsip Surat Terbitan Lembaga & Pemantauan Nilai Evaluasi / LHPM',
+        menuPath: 'Menu Administrasi Persuratan · Menu Evaluasi & LHPM',
         summary:
-          'Ajukan surat keterangan tinggal asrama, unduh surat PDF resmi, serta pantau rapor pembinaan (LHPM) lintas semester.',
+          'Unduh surat pembinaan resmi PDF yang diterbitkan Ma’had atas persetujuan Pimpinan, serta pantau rapor pembinaan (LHPM) lintas semester.',
         details: [
-          'Pada menu Administrasi Surat, klik Ajukan Surat Keterangan, pilih jenis surat yang dibutuhkan, dan tuliskan keperluannya secara jelas. Surat peringatan resmi (bila ada) juga tampil pada menu ini.',
-          'Ketika status surat berubah menjadi Diterbitkan, klik Pratinjau untuk melihat dokumen A4 resmi berkop UPT. Ma’had atau klik Unduh PDF untuk menyimpan dan mencetak.',
+          'Pada menu Administrasi Persuratan, pengajuan mandiri mahasantri difokuskan pada tab Perizinan Mahasantri. Adapun Surat Resmi & Pembinaan diterbitkan oleh Ma’had atas persetujuan Pimpinan dan surat yang ditujukan kepada Anda tampil di tab Surat Resmi & Pembinaan setelah diterbitkan.',
+          'Ketika status surat yang ditujukan kepada Anda sudah Diterbitkan, klik Lihat untuk meninjau dokumen A4 resmi berkop UPT. Ma’had atau klik Unduh PDF untuk menyimpan dan mencetak.',
           'Pada menu Evaluasi & LHPM, gunakan penyaring periode untuk melihat rincian nilai per indikator, predikat, catatan pembina, rekomendasi, serta riwayat lintas semester, lalu klik Cetak / Unduh PDF untuk menyimpan rapor LHPM resmi Anda.',
         ],
       },
@@ -316,12 +316,12 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '04.',
         title: 'Pemantauan Perizinan, Konfirmasi Kepulangan & Jurnal Pengasuhan',
-        menuPath: 'Menu Perizinan · Menu Jurnal Pengasuhan',
+        menuPath: 'Menu Administrasi Persuratan → Perizinan · Menu Jurnal Pengasuhan',
         summary:
           'Pantau izin aktif mahasantri lantai Anda, konfirmasi kedatangan kembali ke asrama, dan dokumentasikan perkembangan pembinaan harian.',
         details: [
           'Persetujuan izin dilakukan oleh Pengasuh/Musyrif(ah) dan Pimpinan. Mudabbir/Mudabbirah menerima notifikasi otomatis setiap kali izin mahasantri di lantainya disetujui.',
-          'Saat mahasantri tiba kembali di asrama, buka menu Perizinan, pilih izin terkait, lalu klik Konfirmasi Sudah Kembali agar status kepulangan tercatat tertib.',
+          'Saat mahasantri tiba kembali di asrama, buka menu Administrasi Persuratan (tab Perizinan Mahasantri), pilih izin terkait, lalu klik Konfirmasi Sudah Kembali agar status kepulangan tercatat tertib.',
           'Buka menu Jurnal Pengasuhan lalu klik Tulis Jurnal untuk mencatat Jurnal Umum Kegiatan (agenda pembinaan, kondisi kamar/lantai) atau Catatan Pengasuhan Individual (bersifat rahasia) berisi hasil pengamatan, perkembangan, kendala, dan rekomendasi.',
         ],
       },
@@ -390,26 +390,26 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '04.',
         title: 'Memproses Perizinan, Merekomendasikan ke Pimpinan & Mengirim WhatsApp',
-        menuPath: 'Menu Perizinan',
+        menuPath: 'Menu Administrasi Persuratan → Tab Perizinan Mahasantri',
         summary:
           'Verifikasi izin mahasantri sesuai asrama, terbitkan Surat Izin elektronik bertanda tangan, atau teruskan rekomendasi kepada Mudir/Sekretaris.',
         details: [
-          'Buka menu Perizinan lalu saring status Menunggu Verifikasi untuk memeriksa detail pengajuan dan lampiran bukti pendukung (surat sakit/tugas).',
-          'Untuk izin yang menjadi kewenangan Anda, pilih Setujui atau Tolak disertai catatan. Khusus izin lebih dari 24 jam atau menginap yang ditujukan kepada Anda, Anda dapat langsung menyetujui, menolak, atau memilih Rekomendasikan ke Pimpinan (Mudir/Sekretaris).',
+          'Buka menu Administrasi Persuratan → Tab Perizinan Mahasantri lalu saring status Menunggu Verifikasi untuk memeriksa detail pengajuan dan lampiran bukti pendukung (surat sakit/tugas).',
+          'Untuk izin singkat (≤ 24 jam), Musyrif/Musyrifah maupun Pengasuh asrama terkait berwenang menyetujui atau menolak. Untuk izin > 24 jam atau menginap, Musyrif/Musyrifah memberikan Rekomendasi ke Pimpinan atau Menolak, sementara Pengasuh/Pimpinan (Mudir & Sekretaris) berwenang memutus final.',
           'Saat menyetujui, pilih mode Tanda Tangan QR Code atau Tanda Tangan Asli agar Surat Izin elektronik bernomor resmi Ma’had langsung diterbitkan.',
-          'Gunakan jendela Kirim WhatsApp yang muncul (atau tombol WhatsApp pada detail izin) untuk langsung mengabarkan keputusan atau rekomendasi kepada mahasantri maupun Pimpinan.',
+          'Gunakan jendela Kirim WhatsApp yang muncul (atau tombol WhatsApp pada detail izin) untuk langsung mengabarkan keputusan atau rekomendasi kepada mahasantri maupun Pimpinan, serta kirim laporan pembinaan ke WhatsApp Orang Tua bila diperlukan.',
         ],
       },
       {
         number: '05.',
-        title: 'Verifikasi Jurnal Pengasuhan, Tindak Lanjut Disiplin & Administrasi Surat',
-        menuPath: 'Menu Jurnal Pengasuhan · Kedisiplinan & Prestasi · Administrasi Surat',
+        title: 'Verifikasi Jurnal Pengasuhan, Tindak Lanjut Disiplin & Administrasi Persuratan',
+        menuPath: 'Menu Jurnal Pengasuhan · Kedisiplinan & Prestasi · Administrasi Persuratan',
         summary:
-          'Verifikasi laporan harian pendamping lantai, tetapkan pembinaan kedisiplinan edukatif, serta susun draf surat pembinaan.',
+          'Verifikasi laporan harian pendamping lantai (khusus Pengasuh Senior), tetapkan pembinaan kedisiplinan edukatif, serta susun draf surat pembinaan.',
         details: [
-          'Pada menu Jurnal Pengasuhan, klik Verifikasi Jurnal untuk mengesahkan jurnal yang ditulis Mudabbir/Mudabbirah, atau klik Tulis Jurnal untuk mencatat hasil pengasuhan individual yang bersifat rahasia.',
-          'Pada menu Kedisiplinan & Prestasi, lakukan klarifikasi terhadap kejadian pelanggaran lalu isi Keputusan Tindak Lanjut Pembinaan dan status pembinaan. Anda juga dapat mencatat prestasi mahasantri.',
-          'Pada menu Administrasi Surat, proses permohonan surat keterangan mahasantri atau buat draf surat resmi pembinaan (seperti SP-1/SP-2/SP-3, evaluasi KIP Kuliah, dan surat keterangan) untuk diteruskan ke tahap penerbitan.',
+          'Pada menu Jurnal Pengasuhan, klik Tulis Jurnal untuk mencatat pengamatan maupun pengasuhan individual rahasia. Pengasuh Senior juga berwenang menekan Verifikasi Jurnal atas laporan harian Mudabbir/Musyrif.',
+          'Pada menu Kedisiplinan & Prestasi, catat prestasi/pelanggaran dan bagi Pengasuh Senior lakukan klarifikasi serta isi Keputusan Tindak Lanjut Pembinaan resmi.',
+          'Pada menu Administrasi Persuratan, buat draf surat resmi pembinaan (seperti SP-1/SP-2/SP-3, evaluasi KIP Kuliah, pemanggilan orang tua, dsb.) untuk dinomori Admin dan disetujui/ditandatangani Pimpinan atau Pengasuh Senior. Setelah surat pembinaan mahasantri terbit, gunakan tab Kirim WhatsApp Orang Tua untuk menyampaikannya ke nomor WA Ayah/Ibu.',
         ],
       },
       {
@@ -451,25 +451,25 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '02.',
         title: 'Keputusan Rekomendasi Perizinan (> 24 Jam / Menginap)',
-        menuPath: 'Menu Perizinan',
+        menuPath: 'Menu Administrasi Persuratan → Tab Perizinan Mahasantri',
         summary:
-          'Berikan keputusan final atas izin berdurasi panjang atau menginap yang direkomendasikan Pengasuh/Musyrif(ah).',
+          'Berikan keputusan final atas izin berdurasi panjang atau menginap yang direkomendasikan Pengasuh/Musyrif(ah). Mudir dan Sekretaris memiliki kewenangan identik.',
         details: [
-          'Buka menu Perizinan untuk meninjau permohonan berstatus Menunggu Persetujuan yang telah direkomendasikan oleh Pengasuh/Musyrif(ah), lengkap dengan alasan, lampiran bukti, dan catatan rekomendasi.',
-          'Cukup salah satu Pimpinan (Mudir atau Sekretaris) yang menekan Setujui atau Tolak agar alur cepat dan tidak menghambat mahasantri.',
-          'Saat menyetujui, pilih mode Tanda Tangan QR Code atau Tanda Tangan Asli. Surat Izin elektronik bernomor Ma’had langsung diterbitkan dan notifikasi WhatsApp siap dikirimkan kepada mahasantri.',
+          'Buka menu Administrasi Persuratan → Tab Perizinan Mahasantri untuk meninjau permohonan berstatus Menunggu Persetujuan yang telah direkomendasikan oleh Pengasuh/Musyrif(ah), lengkap dengan alasan, lampiran bukti, dan catatan rekomendasi.',
+          'Mudir dan Sekretaris memiliki hak keputusan yang sama: cukup salah satu Pimpinan yang menekan Setujui atau Tolak agar alur cepat dan tidak menghambat mahasantri.',
+          'Saat menyetujui, pilih mode Tanda Tangan QR Code atau Tanda Tangan Asli. Surat Izin elektronik bernomor Ma’had langsung diterbitkan (menggunakan format nomor yang dikelola Admin) dan notifikasi WhatsApp siap dikirimkan kepada mahasantri.',
         ],
       },
       {
         number: '03.',
-        title: 'Penerbitan Surat Resmi A4 & Pengaturan Format Nomor Surat Izin',
-        menuPath: 'Menu Administrasi Surat → Tab Surat Resmi · Tab Surat Izin Ma’had',
+        title: 'Persetujuan, Penandatanganan & Kirim WA Orang Tua Surat Resmi A4',
+        menuPath: 'Menu Administrasi Persuratan → Tab Surat Resmi & Pembinaan · Arsip Surat Izin',
         summary:
-          'Verifikasi, tandatangani, dan terbitkan surat dinas/pembinaan berkop resmi serta kelola pola nomor otomatis Surat Izin.',
+          'Setujui, tandatangani, dan terbitkan surat dinas/pembinaan berkop resmi lalu teruskan ke WhatsApp Orang Tua mahasantri.',
         details: [
-          'Pada tab Surat Resmi, buat atau proses surat pembinaan (SP-1/SP-2/SP-3, permohonan evaluasi KIP Kuliah, surat keterangan, dan surat dinas lainnya) lengkap dengan tujuan surat dan perihal.',
-          'Saat menerbitkan surat resmi, masukkan nomor surat resmi dari Kampus secara manual, pilih mode tanda tangan (QR Code atau Tanda Tangan Asli), lalu terbitkan agar dokumen PDF A4 berkop UPT. Ma’had siap diunduh dan diverifikasi via QR.',
-          'Pada tab Surat Izin Ma’had, pantau seluruh arsip Surat Izin yang telah terbit dan atur Format Penomoran Surat Izin (pola format nomor, nomor urut selanjutnya, jumlah digit, dan opsi reset otomatis tiap tahun).',
+          'Pada tab Surat Resmi & Pembinaan, Pimpinan meninjau draf surat yang diajukan/dinomori oleh Admin, menekan Setujui, lalu memilih mode tanda tangan (QR Code atau Tanda Tangan Asli) untuk menerbitkan dokumen PDF A4 berkop UPT. Ma’had.',
+          'Khusus surat yang berkaitan dengan pembinaan mahasantri, begitu surat diterbitkan tersedia tab Kirim WhatsApp Orang Tua (dan tombol WA Orang Tua pada tabel) yang langsung memuat nomor WA Ayah/Ibu dari formulir profil awal mahasantri beserta nomor surat dan tautan verifikasi.',
+          'Pengaturan penomoran surat resmi dan Format Penomoran Surat Izin dikelola sepenuhnya oleh Admin Operator / Super Admin; Pimpinan berfokus pada persetujuan substansi dan pengesahan dokumen.',
         ],
       },
       {
@@ -536,27 +536,27 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '03.',
-        title: 'Manajemen Asrama, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan',
+        title: 'Manajemen Asrama, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan Otomatis',
         menuPath: 'Menu Manajemen Asrama · Menu Jadwal Kegiatan',
         summary:
-          'Kelola hunian Ma’had Putra & Putri, proses mutasi kamar aman, tindak lanjuti kerusakan kamar, dan tambah kategori kegiatan dinamis.',
+          'Kelola hunian Ma’had Putra & Putri, proses mutasi kamar aman, tindak lanjuti kerusakan kamar, serta kelola 16+ kategori kegiatan dan jadwal presensi otomatis.',
         details: [
           'Pada menu Manajemen Asrama, pantau okupansi kamar pada tab Okupansi. Gunakan tombol Mutasi Kamar untuk memindahkan mahasantri ke kamar lain yang masih tersedia pada gedung sejenis kelamin (riwayat penempatan lama tetap tersimpan utuh).',
           'Buka tab Laporan Fasilitas untuk memeriksa keluhan kerusakan inventaris kamar, melihat pratinjau foto bukti kerusakan, dan memperbarui status penanganannya.',
-          'Pada menu Jadwal Kegiatan, klik Tambah Kategori untuk menambah jenis program pembinaan baru tanpa perlu mengubah kode aplikasi, serta klik Jadwalkan Kegiatan untuk menyusun jadwal rutin maupun insidental.',
+          'Pada menu Jadwal Kegiatan, tersedia 16 kategori kegiatan baku Ma’had dan Anda dapat menambah kategori baru. Ketika kegiatan dijadwalkan dengan tanggal & jam (WITA), sistem mengaktifkan status Berlangsung dan membuka sesi QR presensi secara otomatis saat waktu pelaksanaan tiba.',
         ],
       },
       {
         number: '04.',
-        title: 'Administrasi Surat, Pengumuman, Ekspor Laporan & Jejak Audit',
-        menuPath: 'Menu Administrasi Surat · Pengumuman · Monitoring & Laporan · Audit Log',
+        title: 'Tata Usaha Persuratan, Penomoran Surat, Pembukaan Kunci Evaluasi & Audit',
+        menuPath: 'Menu Administrasi Persuratan · Evaluasi & LHPM · Pengumuman · Monitoring & Laporan',
         summary:
-          'Kelola surat masuk/keluar, publikasikan atau hapus pengumuman, unduh arsip presensi lintas rentang tanggal, dan audit sistem.',
+          'Kelola tata usaha surat dan penomoran resmi, buka kunci evaluasi jika terjadi kekeliruan input, publikasikan pengumuman, dan unduh laporan.',
         details: [
-          'Di menu Administrasi Surat, catat surat masuk, proses pengajuan surat keterangan mahasantri, atur Format Penomoran Surat Izin Ma’had, dan terbitkan surat resmi PDF A4.',
+          'Di menu Administrasi Persuratan, catat surat masuk, susun draf surat resmi & pembinaan atas persetujuan Pimpinan, isi/perbarui Nomor Surat Resmi melalui tombol Input Nomor, kirim surat pembinaan terbit ke WA Orang Tua, serta atur Format Penomoran Surat Izin Ma’had. (Keputusan persetujuan izin tetap berada pada Pengasuh & Pimpinan).',
+          'Di menu Evaluasi & LHPM, apabila ada evaluasi berstatus Terverifikasi/Final/Dipublikasikan yang keliru, Admin dan Super Admin memiliki tombol khusus Buka Kunci ke Draf agar pembina dapat merevisi nilai.',
           'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, serta hapus pengumuman lama melalui ikon tempat sampah (dengan dialog konfirmasi).',
           'Di menu Monitoring & Laporan, unduh laporan rekap PDF/Excel serta gunakan Riwayat Presensi per Rentang Tanggal untuk mengambil rincian presensi periode lama (lebih dari 60 hari) ke Excel.',
-          'Di menu Audit Log, pantau seluruh catatan aktivitas pengguna dan sistem untuk keperluan pengawasan dan pelaporan.',
         ],
       },
       {

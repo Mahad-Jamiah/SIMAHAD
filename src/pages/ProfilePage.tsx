@@ -320,12 +320,12 @@ const KIP_LABELS: Record<string, string> = {
 };
 
 const ROLE_RIGHTS_SUMMARY: Record<string, string> = {
-  SUPER_ADMIN: 'Kendali Penuh Sistem, Master Data, RBAC, Konfigurasi Lembaga & Audit Trail',
-  ADMIN_OPERATOR: 'Pengelolaan Master Data Mahasantri, Asrama, Jadwal Kegiatan, Persuratan & Laporan',
-  PIMPINAN: 'Executive Dashboard, Persetujuan Disposisi, Pengesahan LHPM & Pemantauan Laporan',
-  PENGASUH: 'Pembinaan & Pengasuhan Wilayah Asrama Binaan, Verifikasi Perizinan, Jurnal & Evaluasi',
-  MUDABBIR: 'Pendampingan Lantai Binaan, Pembukaan Presensi QR Dinamis, Jurnal Harian & Verifikasi Awal Izin',
-  MAHASANTRI: 'Jadwal Pembinaan, Pemindaian Presensi QR, Pengajuan Izin & Surat, serta Akses LHPM Pribadi',
+  SUPER_ADMIN: 'Kendali Teknis Sistem, RBAC, Keamanan Data, Backup/Restore, Media Web & Pembuka Kunci Evaluasi',
+  ADMIN_OPERATOR: 'Tata Usaha, Verifikasi Akun, Master Mahasantri/Asrama, Jadwal Kegiatan, Penomoran Surat & Pembuka Kunci Evaluasi',
+  PIMPINAN: 'Executive Dashboard, Persetujuan Akhir Izin & Surat, Tanda Tangan Resmi, Pengesahan LHPM & Pemantauan Laporan',
+  PENGASUH: 'Pembinaan Asrama Binaan, Verifikasi Jurnal, Tindak Lanjut Disiplin, Persetujuan Izin, Presensi & Evaluasi',
+  MUDABBIR: 'Pendampingan Lantai Binaan, Pembukaan Presensi QR Dinamis, Jurnal Harian & Konfirmasi Kepulangan Izin',
+  MAHASANTRI: 'Jadwal Pembinaan, Pemindaian Presensi QR, Pengajuan Perizinan, Unduh Surat & Akses LHPM Pribadi',
 };
 
 const BLOOD_TYPES = ['A', 'B', 'AB', 'O', 'Belum Diketahui'];

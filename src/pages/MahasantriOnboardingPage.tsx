@@ -113,7 +113,7 @@ export default function MahasantriOnboardingPage() {
     guardianPhone: '',
     guardianAddress: '',
     emergencyContact: '',
-    // Identifikasi Minat & Bakat (Khusus Mahasantri)
+    // Identifikasi Minat & Bakat Mahasantri
     quranMemorizationCategory: '',
     quranMemorizationCustom: '',
     hadithMemorizationCategory: '',
@@ -1155,12 +1155,13 @@ export default function MahasantriOnboardingPage() {
         </section>
 
         {/* BAGIAN 6: IDENTIFIKASI MINAT & BAKAT MAHASANTRI */}
+        {user.role === 'MAHASANTRI' && (
         <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
           <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200">
             <BookOpen className="w-4 h-4 text-[#005F99]" />
             <div>
               <h2 className="text-sm font-bold text-[#093F69]">
-                6. Identifikasi Minat &amp; Bakat Mahasantri (Khusus Mahasantri)
+                6. Identifikasi Minat &amp; Bakat Mahasantri
               </h2>
               <p className="text-xs text-[#64748B]">
                 Pendataan capaian dan minat mahasantri pada bidang Keagamaan, Penguasaan Bahasa Asing, serta Olahraga untuk pemetaan pembinaan Ma’had.
@@ -1344,6 +1345,7 @@ export default function MahasantriOnboardingPage() {
             </div>
           </div>
         </section>
+        )}
 
         {/* Submit Bar */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

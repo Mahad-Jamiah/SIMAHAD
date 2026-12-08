@@ -13,6 +13,7 @@ before(async () => {
   tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simahad-pimpinan-test-'));
   process.env.SIMAHAD_DATA_DIR = tmpDataDir;
   process.env.SIMAHAD_NO_LISTEN = '1';
+  process.env.SIMAHAD_DEMO_DATA = '0';
   process.env.FIREBASE_API_KEY = '';
 
   const { createApiApp } = await import('../server.ts');

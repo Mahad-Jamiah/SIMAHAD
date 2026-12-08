@@ -4,6 +4,8 @@ import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
   canOpenQrSessionForFloor,
+  canTransitionEvaluationStatus,
+  canUnlockEvaluationRecord,
   canUserAccessStudent,
   formatDateWita,
   getOccupancyStatus,
@@ -12,6 +14,11 @@ import {
   validateRoomPlacement,
   validateStudentImportRows,
 } from './domainLogic';
+import {
+  DEFAULT_MAHAD_ACTIVITY_CATEGORIES,
+  mergeDefaultActivityCategories,
+  syncScheduledActivitiesAndSessions,
+} from './activitySchedule';
 import {
   generateDynamicQrToken,
   QR_ROTATION_TTL_MS,
@@ -374,7 +381,17 @@ test('Evaluation weights enforce 100%, distinguish null from 0, and lock finaliz
 
   assert.equal(canEditEvaluationRecord('PENGASUH', 'DRAFT'), true);
   assert.equal(canEditEvaluationRecord('PENGASUH', 'FINAL'), false);
-  assert.equal(canEditEvaluationRecord('SUPER_ADMIN', 'FINAL'), true);
+  assert.equal(canEditEvaluationRecord('PIMPINAN', 'DRAFT'), true);
+  assert.equal(canEditEvaluationRecord('SUPER_ADMIN', 'DRAFT'), false);
+  assert.equal(canEditEvaluationRecord('SUPER_ADMIN', 'FINAL'), false);
+  assert.equal(canUnlockEvaluationRecord('SUPER_ADMIN', 'FINAL'), true);
+  assert.equal(canUnlockEvaluationRecord('ADMIN_OPERATOR', 'TERVERIFIKASI'), true);
+  assert.equal(canUnlockEvaluationRecord('ADMIN_OPERATOR', 'DRAFT'), false);
+  assert.equal(canUnlockEvaluationRecord('PIMPINAN', 'FINAL'), false);
+  assert.equal(canTransitionEvaluationStatus({ role: 'PENGASUH', staffCategory: 'PENGASUH' }, 'DRAFT', 'TERVERIFIKASI'), true);
+  assert.equal(canTransitionEvaluationStatus({ role: 'PENGASUH', staffCategory: 'MUSYRIF' }, 'DRAFT', 'TERVERIFIKASI'), false);
+  assert.equal(canTransitionEvaluationStatus({ role: 'PIMPINAN', staffCategory: 'SEKRETARIS' }, 'TERVERIFIKASI', 'FINAL'), true);
+  assert.equal(canTransitionEvaluationStatus({ role: 'SUPER_ADMIN' }, 'FINAL', 'DRAFT'), true);
 });
 
 test('Session reconciliation grants IZIN only for approved permissions and ALPA for unapproved', () => {
@@ -1328,4 +1345,56 @@ test('deduplicateUsers and eligiblePermitReviewers eliminate duplicate usr_2f3e4
   assert.match(summary, /INVALID_LOGIN_CREDENTIALS/);
 });
 
+test('16 Ma’had activity categories merge cleanly into legacy datasets and scheduled activities auto-open/close QR sessions in WITA window', () => {
+  assert.equal(DEFAULT_MAHAD_ACTIVITY_CATEGORIES.length, 16);
 
+  const empty = createEmptyDataset();
+  assert.equal(empty.activityCategories.length, 16);
+
+  const merged = mergeDefaultActivityCategories([
+    { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
+    { id: 'cat_custom', name: 'Kajian Khusus', mandatoryDefault: false, active: true },
+  ]);
+  assert.equal(merged.length, 17);
+  assert.equal(merged.some((c) => c.id === 'cat_custom'), true);
+  assert.equal(merged.some((c) => c.id === 'cat_muhadhoroh'), true);
+
+  empty.activities.push({
+    id: 'act_auto_test',
+    title: 'Tahfidz Subuh',
+    categoryId: 'cat_tahfiz',
+    description: 'Setoran hafalan',
+    date: '2026-12-08',
+    startTime: '05:00',
+    endTime: '06:30',
+    location: 'Masjid Ma’had',
+    picName: 'Musyrif Putra',
+    targetScope: 'PUTRA',
+    mandatory: true,
+    recurrence: 'TUNGGAL',
+    attendanceMethod: 'QR_DINAMIS',
+    status: 'TERJADWAL',
+    createdAt: '2026-12-07T00:00:00.000Z',
+  });
+
+  // Before start (04:30 WITA = 20:30 UTC Dec 7)
+  const beforeMs = Date.parse('2026-12-08T04:30:00+08:00');
+  assert.equal(syncScheduledActivitiesAndSessions(empty, TEST_SECRET, beforeMs), false);
+  assert.equal(empty.activities[0].status, 'TERJADWAL');
+  assert.equal(empty.attendanceSessions.length, 0);
+
+  // Inside window (05:15 WITA) -> auto BERLANGSUNG & auto OPEN QR session
+  const duringMs = Date.parse('2026-12-08T05:15:00+08:00');
+  assert.equal(syncScheduledActivitiesAndSessions(empty, TEST_SECRET, duringMs), true);
+  assert.equal(empty.activities[0].status, 'BERLANGSUNG');
+  assert.equal(empty.attendanceSessions.length, 1);
+  assert.equal(empty.attendanceSessions[0].openedBy, 'system_scheduler');
+  assert.equal(empty.attendanceSessions[0].scopeDormitoryId, 'dorm_putra');
+  assert.equal(empty.attendanceSessions[0].status, 'OPEN');
+
+  // After end (06:35 WITA) -> auto SELESAI & auto CLOSED session
+  const afterMs = Date.parse('2026-12-08T06:35:00+08:00');
+  assert.equal(syncScheduledActivitiesAndSessions(empty, TEST_SECRET, afterMs), true);
+  assert.equal(empty.activities[0].status, 'SELESAI');
+  assert.equal(empty.attendanceSessions[0].status, 'CLOSED');
+});

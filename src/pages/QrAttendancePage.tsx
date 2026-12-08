@@ -10,8 +10,10 @@ import {
   Plus,
   QrCode as QrIcon,
   RefreshCw,
+  Search,
   ShieldCheck,
   UserPlus,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
@@ -39,7 +41,7 @@ export default function QrAttendancePage() {
   const isPimpinan = user?.role === 'PIMPINAN';
   const isPengasuh = user?.role === 'PENGASUH';
   const canOpenSession = ['PENGASUH', 'MUDABBIR'].includes(user?.role || '');
-  const canApproveCorrection = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user?.role || '');
+  const canApproveCorrection = user?.role === 'PENGASUH';
 
   const [tab, setTab] = useState<'LIVE' | 'RIWAYAT' | 'KOREKSI'>('LIVE');
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
@@ -56,6 +58,8 @@ export default function QrAttendancePage() {
   // Correction modal
   const [corrModal, setCorrModal] = useState(false);
   const [corrForm, setCorrForm] = useState({ attendanceId: '', newStatus: 'HADIR', reason: '' });
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('ALL');
 
   // Close session confirm dialog
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
@@ -458,7 +462,7 @@ export default function QrAttendancePage() {
               <div className="space-y-1">
                 <h2 className="text-base font-bold text-[#1E293B]">Agenda Kegiatan Dasar Pengabsenan</h2>
                 <p className="text-xs text-[#64748B]">
-                  Kegiatan yang telah dijadwalkan Admin/Pengasuh untuk Anda. Pemindaian QR terbuka setelah Mudabbir atau Musyrif/Pengasuh membuka sesi.
+                  Presensi QR aktif secara otomatis sesuai tanggal dan rentang waktu WITA yang diatur pada jadwal kegiatan (atau saat dibuka langsung oleh Mudabbir/Pengasuh).
                 </p>
               </div>
               {basisActivities.length === 0 ? (
@@ -478,9 +482,9 @@ export default function QrAttendancePage() {
                         </p>
                         <p className="text-[11px] font-medium text-[#005F99]">
                           {sessionOpen
-                            ? 'Sesi QR sedang dibuka — silakan pindai QR Code dari pembina Anda.'
+                            ? 'Sesi QR sedang aktif — silakan pindai QR Code pada layar pembina atau masukkan token.'
                             : act.attendanceMethod === 'QR_DINAMIS'
-                            ? 'Menunggu Mudabbir/Pengasuh membuka sesi QR saat kegiatan berlangsung.'
+                            ? `Aktif otomatis pada ${act.date} pukul ${act.startTime}–${act.endTime} WITA.`
                             : 'Dicatat secara manual oleh petugas pembina.'}
                         </p>
                       </div>
@@ -625,55 +629,121 @@ export default function QrAttendancePage() {
       )}
 
       {/* TAB 2: ATTENDANCE HISTORY */}
-      {tab === 'RIWAYAT' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[760px] text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[#64748B]">
-                <th className="py-2.5 px-3">Waktu Server</th>
-                <th className="py-2.5 px-3">NIM / Mahasantri</th>
-                <th className="py-2.5 px-3">Kegiatan</th>
-                <th className="py-2.5 px-3">Metode</th>
-                <th className="py-2.5 px-3">Status</th>
-                {canOpenSession && <th className="py-2.5 px-3 text-right">Aksi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {dataset.attendances.slice(0, 40).map((att) => {
-                const act = dataset.activities.find((a) => a.id === att.activityId);
-                return (
-                  <tr key={att.id}>
-                    <td className="py-2.5 px-3 text-[#64748B] whitespace-nowrap tabular-nums">
-                      {formatDateTimeWita(att.recordedAt)}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <p className="font-semibold text-[#1E293B]">{att.studentName}</p>
-                      <p className="font-mono text-[11px] text-[#64748B]">{att.nim}</p>
-                    </td>
-                    <td className="py-2.5 px-3 text-[#1E293B]">{act?.title || att.activityId}</td>
-                    <td className="py-2.5 px-3 text-[#64748B]">{att.method.replace(/_/g, ' ')}</td>
-                    <td className="py-2.5 px-3"><StatusText status={att.status} /></td>
-                    {canOpenSession && (
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCorrForm({ attendanceId: att.id, newStatus: 'HADIR', reason: '' });
-                            setCorrModal(true);
-                          }}
-                          className="text-xs font-medium text-[#0075BA] hover:underline"
-                        >
-                          Ajukan Koreksi
-                        </button>
-                      </td>
-                    )}
+      {tab === 'RIWAYAT' && (() => {
+        const q = historySearch.trim().toLowerCase();
+        const filteredHistory = dataset.attendances.filter((att) => {
+          if (historyStatusFilter !== 'ALL' && att.status !== historyStatusFilter) return false;
+          if (!q) return true;
+          const act = dataset.activities.find((a) => a.id === att.activityId);
+          return (
+            att.studentName.toLowerCase().includes(q) ||
+            att.nim.toLowerCase().includes(q) ||
+            (act?.title || '').toLowerCase().includes(q)
+          );
+        });
+        const shownHistory = q ? filteredHistory.slice(0, 120) : filteredHistory.slice(0, 60);
+        return (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Cari Nama Mahasantri, NIM, atau nama kegiatan..."
+                  aria-label="Cari Nama atau NIM pada Rekap Kehadiran"
+                  className="w-full pl-9 pr-8 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#0075BA]"
+                />
+                {historySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setHistorySearch('')}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={historyStatusFilter}
+                  onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                  aria-label="Filter status kehadiran"
+                  className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Status</option>
+                  <option value="HADIR">HADIR</option>
+                  <option value="TERLAMBAT">TERLAMBAT</option>
+                  <option value="IZIN">IZIN</option>
+                  <option value="SAKIT">SAKIT</option>
+                  <option value="ALPA">ALPA</option>
+                </select>
+                <span className="text-[11px] text-[#64748B] tabular-nums whitespace-nowrap">
+                  Menampilkan {shownHistory.length} dari {filteredHistory.length} catatan
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[760px] text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[#64748B]">
+                    <th className="py-2.5 px-3">Waktu Server</th>
+                    <th className="py-2.5 px-3">NIM / Mahasantri</th>
+                    <th className="py-2.5 px-3">Kegiatan</th>
+                    <th className="py-2.5 px-3">Metode</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    {canOpenSession && <th className="py-2.5 px-3 text-right">Aksi</th>}
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shownHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={canOpenSession ? 6 : 5} className="py-8 text-center text-[#64748B]">
+                        Tidak ada catatan presensi yang cocok dengan pencarian &ldquo;{historySearch}&rdquo;.
+                      </td>
+                    </tr>
+                  ) : (
+                    shownHistory.map((att) => {
+                      const act = dataset.activities.find((a) => a.id === att.activityId);
+                      return (
+                        <tr key={att.id}>
+                          <td className="py-2.5 px-3 text-[#64748B] whitespace-nowrap tabular-nums">
+                            {formatDateTimeWita(att.recordedAt)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <p className="font-semibold text-[#1E293B]">{att.studentName}</p>
+                            <p className="font-mono text-[11px] text-[#64748B]">{att.nim}</p>
+                          </td>
+                          <td className="py-2.5 px-3 text-[#1E293B]">{act?.title || att.activityId}</td>
+                          <td className="py-2.5 px-3 text-[#64748B]">{att.method.replace(/_/g, ' ')}</td>
+                          <td className="py-2.5 px-3"><StatusText status={att.status} /></td>
+                          {canOpenSession && (
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCorrForm({ attendanceId: att.id, newStatus: 'HADIR', reason: '' });
+                                  setCorrModal(true);
+                                }}
+                                className="text-xs font-medium text-[#0075BA] hover:underline whitespace-nowrap"
+                              >
+                                Ajukan Koreksi
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB 3: ATTENDANCE CORRECTIONS */}
       {tab === 'KOREKSI' && (

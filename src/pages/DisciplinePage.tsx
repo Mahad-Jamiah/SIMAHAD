@@ -5,6 +5,7 @@ import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
+import { isSeniorPengasuh } from '../lib/staffRoles';
 import type { Achievement, ViolationRecord } from '../types/simahad';
 
 export default function DisciplinePage() {
@@ -22,9 +23,9 @@ export default function DisciplinePage() {
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
-  const canRecord = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
-  const canDecide = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'].includes(user.role);
-  const canNotifyParents = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'].includes(user.role);
+  const canRecord = ['PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
+  const canDecide = user.role === 'PIMPINAN' || isSeniorPengasuh(user);
+  const canNotifyParents = user.role === 'PIMPINAN' || user.role === 'PENGASUH';
 
   function openWaForViolation(v: ViolationRecord) {
     const stu = dataset!.students.find((s) => s.id === v.studentId);

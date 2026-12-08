@@ -475,6 +475,7 @@ export function SettingsPage() {
   const {
     user,
     dataset,
+    publicOverview,
     loading,
     apiFetch,
     refreshState,
@@ -801,6 +802,25 @@ export function SettingsPage() {
       pushToast('success', `Status akun diperbarui menjadi ${next}.`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memperbarui status akun.');
+    }
+  }
+
+  async function handleSeedDemo() {
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ addedUsers: number; addedStudents: number; addedRecords: number }>('/api/admin/seed-demo', {
+        method: 'POST',
+      });
+      await refreshState();
+      await refreshPublicOverview();
+      pushToast(
+        'success',
+        `Mode simulasi aktif: ${res.addedUsers} akun & ${res.addedStudents} mahasantri contoh ditambahkan tanpa mengubah data nyata.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengaktifkan akun simulasi.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -1881,21 +1901,22 @@ export function SettingsPage() {
               <div className="flex items-start gap-3">
                 <Database className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <h2 className="text-sm font-bold text-[#1E293B]">Akun &amp; Data Demonstrasi</h2>
+                  <h2 className="text-sm font-bold text-[#1E293B]">Akun &amp; Data Simulasi / Demonstrasi</h2>
                   {demoUserCount > 0 ? (
                     <p className="text-[#64748B] leading-relaxed">
-                      Masih ada <strong>{demoUserCount} akun demo/simulasi</strong> beserta data contohnya. Menghapusnya hanya
-                      menghapus data contoh bawaan; akun yang terdaftar, data yang Anda masukkan, identitas lembaga, logo, dan
-                      foto gedung tetap utuh. Data demo juga terhapus otomatis setiap server menyala.
+                      Saat ini aktif <strong>{demoUserCount} akun demo/simulasi</strong> beserta data contohnya untuk pengujian
+                      seluruh portal. Menghapusnya hanya membersihkan data contoh bawaan; akun yang terdaftar, data yang Anda
+                      masukkan, identitas lembaga, logo, dan foto gedung tetap utuh.
                     </p>
                   ) : (
                     <p className="text-[#64748B] leading-relaxed">
-                      Tidak ada akun demo atau simulasi. Login simulasi nonaktif dan server tidak lagi membuat data contoh.
+                      Tidak ada akun demo atau simulasi yang aktif. Anda dapat mengaktifkannya kembali kapan saja di mode
+                      pengembangan untuk menguji seluruh portal (Pimpinan hingga Mahasantri) tanpa menimpa data nyata.
                     </p>
                   )}
                 </div>
               </div>
-              {demoUserCount > 0 && (
+              {demoUserCount > 0 ? (
                 <button
                   type="button"
                   disabled={submitting}
@@ -1904,7 +1925,16 @@ export function SettingsPage() {
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Hapus Semua Akun &amp; Data Demo
                 </button>
-              )}
+              ) : !publicOverview?.isProduction ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSeedDemo()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-45"
+                >
+                  <Database className="w-3.5 h-3.5" /> Aktifkan Akun &amp; Data Simulasi
+                </button>
+              ) : null}
             </div>
           )}
         </div>

@@ -5,7 +5,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSeed.ts';
 import { CloudSnapshotService } from './server/cloudSnapshot.ts';
-import { purgeSyntheticDemoData } from './server/demoPurge.ts';
+import { mergeSyntheticDemoData, purgeSyntheticDemoData } from './server/demoPurge.ts';
 import {
   DEFAULT_DORM_PUTRA_IMAGE_URL,
   DEFAULT_DORM_PUTRI_IMAGE_URL,
@@ -44,6 +44,8 @@ import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
   canOpenQrSessionForFloor,
+  canTransitionEvaluationStatus,
+  canUnlockEvaluationRecord,
   canUserAccessStudent,
   formatDateTimeWita,
   reconcileUnmarkedStudentStatus,
@@ -57,10 +59,14 @@ import {
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
+import { mergeDefaultActivityCategories, syncScheduledActivitiesAndSessions } from './src/lib/activitySchedule.ts';
+import { buildGraduationOutputRecord, validateGraduationOutputInput } from './src/lib/alumniOutput.ts';
 import { NightlyBackupService } from './server/nightlyBackup.ts';
 import { NOTIFICATION_RETENTION_DAYS, pruneOldNotifications } from './server/retention.ts';
 import { DEFAULT_ATTENDANCE_WINDOW_DAYS, splitAttendanceForState } from './src/lib/attendanceStats.ts';
 import {
+  isSeniorPengasuh,
+  isSystemAdminRole,
   matchesLoginIdentifier,
   normalizeIdentityCode,
   validatePengurusAccountInput,
@@ -91,6 +97,7 @@ import { getSurah, validateAyahRange } from './src/lib/quranCatalog.ts';
 import {
   allocatePermitNumber,
   allowedPermitActions,
+  canManageLetterNumbering,
   canSignLetters,
   eligiblePermitReviewers,
   getOfficialLetterType,
@@ -103,6 +110,7 @@ import {
   type PermitAction,
 } from './src/lib/letterAdministration.ts';
 import {
+  buildParentLetterWaPlan,
   buildParentWaRecipientsFromStudent,
   lastPermitWaEvent,
   normalizeWhatsappNumber,
@@ -221,8 +229,11 @@ const localPersisted = loadPersistedStore();
 let bootHydrationSettled = false;
 let bootHydrationPromise: Promise<void> | null = null;
 
-// Akun & data demonstrasi hanya dipakai bila diaktifkan sengaja (SIMAHAD_DEMO_DATA=1) untuk pengujian.
-const DEMO_DATA_ENABLED = process.env.SIMAHAD_DEMO_DATA === '1';
+// Di pengembangan (!IS_PROD), akun & data simulasi aktif secara bawaan agar semua portal dapat diuji
+// (dapat dimatikan via SIMAHAD_DEMO_DATA=0). Di produksi, nonaktif kecuali SIMAHAD_DEMO_DATA=1.
+const DEMO_DATA_ENABLED = IS_PROD
+  ? process.env.SIMAHAD_DEMO_DATA === '1'
+  : process.env.SIMAHAD_DEMO_DATA !== '0';
 
 // Kunci penandatangan (tidak pernah ditulis di kode): dari env, atau dari data tersimpan agar
 // sesi login dan QR presensi tetap berlaku setelah deploy ulang; dibuat acak pada pemakaian pertama.
@@ -346,6 +357,10 @@ let dataset: SimahadDataset = enforceCoreProtectionInvariants(
   localPersisted?.dataset ?? (DEMO_DATA_ENABLED ? createSyntheticDemoDataset(QR_TOKEN_SECRET) : createEmptyDataset()),
   BOOTSTRAP_SUPER_ADMIN_EMAIL
 );
+dataset.activityCategories = mergeDefaultActivityCategories(dataset.activityCategories);
+if (syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET) && !cloudStore.blocksWrites) {
+  // Persisted below on normal schedule
+}
 
 function buildPersistPayload() {
   return {
@@ -443,8 +458,27 @@ function applyRetention(): number {
   }
   setInterval(() => {
     if (cloudStore.blocksWrites) return;
-    if (applyRetention()) persistAllState();
-  }, 6 * 3600 * 1000).unref();
+    const pruned = applyRetention();
+    const synced = syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET);
+    if (pruned || synced) persistAllState();
+  }, 60 * 1000).unref();
+}
+
+function ensureDevSimulationIfUnseeded(): void {
+  if (
+    DEMO_DATA_ENABLED &&
+    !dataset.demoSeeded &&
+    !dataset.auditLogs.some((a) => a.action === 'RESET_DEMO_DATA') &&
+    dataset.users.length <= 1 &&
+    dataset.students.length === 0
+  ) {
+    const merged = mergeSyntheticDemoData(dataset, createSyntheticDemoDataset(QR_TOKEN_SECRET));
+    dataset = enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    console.log(
+      `[SIMA’HAD Store] Mode simulasi pengembangan aktif (${merged.addedUsers} akun, ${merged.addedStudents} mahasantri contoh; logo & media lembaga dipertahankan).`
+    );
+    if (!cloudStore.blocksWrites) persistAllState();
+  }
 }
 
 if (!DEMO_DATA_ENABLED) {
@@ -455,6 +489,8 @@ if (!DEMO_DATA_ENABLED) {
     );
     persistAllState();
   }
+} else {
+  ensureDevSimulationIfUnseeded();
 }
 
 /** Ganti seluruh data di memori dengan payload yang dipulihkan (dipakai saat cloud baru terbaca). */
@@ -472,6 +508,7 @@ function applyPersistedPayload(p: PersistedStorePayload): void {
   pendingRegistrationPasswords.clear();
   for (const [k, v] of Object.entries(p.pendingRegistrationPasswords ?? {})) pendingRegistrationPasswords.set(k, v);
   if (!DEMO_DATA_ENABLED) removeDemoData();
+  else ensureDevSimulationIfUnseeded();
 }
 
 /** Saat data cloud belum terbaca (mis. kuota habis), coba lagi berkala; perubahan ditolak sampai berhasil. */
@@ -571,8 +608,6 @@ function appendAudit(actor: Pick<UserAccount, 'id' | 'fullName' | 'role'>, actio
 }
 
 const PARENT_WA_COACHING_ROLES: ReadonlySet<SystemRole> = new Set([
-  'SUPER_ADMIN',
-  'ADMIN_OPERATOR',
   'PENGASUH',
   'PIMPINAN',
 ]);
@@ -645,6 +680,10 @@ function requireRoles(...roles: SystemRole[]) {
  * Never leaks other students' PII, confidential individual journals, unpublished evaluations, or admin audit logs.
  */
 function buildScopedState(user: UserAccount): SimahadDataset {
+  dataset.activityCategories = mergeDefaultActivityCategories(dataset.activityCategories);
+  if (syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET) && !cloudStore.blocksWrites) {
+    persistAllState();
+  }
   const isGlobalViewer = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN';
 
   const visibleStudents = dataset.students.filter((stu) => canUserAccessStudent(user, stu));
@@ -667,7 +706,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     : dataset.permissionRequests.filter((p) => visibleStudentIds.has(p.studentId));
 
   const visibleViolations =
-    user.role === 'MAHASANTRI'
+    user.role === 'MAHASANTRI' || user.role === 'ALUMNI'
       ? dataset.violationRecords.filter((v) => visibleStudentIds.has(v.studentId))
       : isGlobalViewer
         ? dataset.violationRecords
@@ -678,7 +717,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     : dataset.achievements.filter((a) => visibleStudentIds.has(a.studentId));
 
   const visibleJournals = dataset.coachingJournals.filter((j) => {
-    if (user.role === 'MAHASANTRI') return false;
+    if (user.role === 'MAHASANTRI' || user.role === 'ALUMNI') return false;
     if (j.confidential) {
       return (
         user.role === 'SUPER_ADMIN' ||
@@ -698,7 +737,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
   });
 
   const visibleEvaluations = dataset.evaluationRecords.filter((ev) => {
-    if (user.role === 'MAHASANTRI') {
+    if (user.role === 'MAHASANTRI' || user.role === 'ALUMNI') {
       return ev.studentId === user.studentId && ev.status === 'DIPUBLIKASIKAN';
     }
     if (isGlobalViewer) return true;
@@ -718,11 +757,17 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     return false;
   });
 
-  // For Mahasantri, expose only non-secret metadata of currently open sessions (their floor OR global Pengasuh sessions)
+  // For Mahasantri, expose only non-secret metadata of currently open sessions (their floor OR global/dormitory sessions)
   const studentOpenSessionMeta: AttendanceSession[] =
     user.role === 'MAHASANTRI'
       ? dataset.attendanceSessions
-          .filter((s) => s.status === 'OPEN' && (s.scopeFloorId === 'ALL' || s.scopeFloorId === user.scopeFloorId))
+          .filter(
+            (s) =>
+              s.status === 'OPEN' &&
+              (s.scopeFloorId === 'ALL'
+                ? !s.scopeDormitoryId || s.scopeDormitoryId === 'ALL' || s.scopeDormitoryId === user.scopeDormitoryId
+                : s.scopeFloorId === user.scopeFloorId)
+          )
           .map((s) => ({
             ...s,
             activeToken: '',
@@ -730,9 +775,9 @@ function buildScopedState(user: UserAccount): SimahadDataset {
           }))
       : visibleSessions;
 
-  // Mahasantri: pengajuannya sendiri + surat resmi terbit yang ditujukan kepadanya (mis. Surat Peringatan).
+  // Mahasantri / Alumni: pengajuannya sendiri + surat resmi terbit yang ditujukan kepadanya.
   const visibleLetters =
-    user.role === 'MAHASANTRI'
+    user.role === 'MAHASANTRI' || user.role === 'ALUMNI'
       ? dataset.letters.filter(
           (l) =>
             l.requesterId === user.id ||
@@ -786,23 +831,24 @@ function buildScopedState(user: UserAccount): SimahadDataset {
   const visibleLanguageLevels = dataset.languageLevels.filter((l) => visibleStudentIds.has(l.studentId));
   const visibleMutabaah = dataset.mutabaahEntries.filter((m) => visibleStudentIds.has(m.studentId));
 
-  // Halaqah: Mahasantri hanya melihat kelompoknya sendiri dan hanya catatan dirinya (tanpa nilai teman).
+  // Halaqah: Mahasantri / Alumni hanya melihat kelompoknya sendiri dan hanya catatan dirinya.
+  const isStudentOrAlumni = user.role === 'MAHASANTRI' || user.role === 'ALUMNI';
   const visibleHalaqahGroups: HalaqahGroup[] = dataset.halaqahGroups
     .filter((g) => {
       if (isGlobalViewer) return true;
-      if (user.role === 'MAHASANTRI') return g.members.some((m) => visibleStudentIds.has(m.studentId));
+      if (isStudentOrAlumni) return g.members.some((m) => visibleStudentIds.has(m.studentId));
       if (g.teacherId === user.id) return true;
       if (user.role === 'PENGASUH') return !user.scopeDormitoryId || g.dormitoryId === user.scopeDormitoryId;
       return g.members.some((m) => visibleStudentIds.has(m.studentId));
     })
     .map((g) =>
-      user.role === 'MAHASANTRI' ? { ...g, members: g.members.filter((m) => visibleStudentIds.has(m.studentId)) } : g
+      isStudentOrAlumni ? { ...g, members: g.members.filter((m) => visibleStudentIds.has(m.studentId)) } : g
     );
   const visibleHalaqahGroupIds = new Set(visibleHalaqahGroups.map((g) => g.id));
   const visibleHalaqahMeetings: HalaqahMeeting[] = dataset.halaqahMeetings
     .filter((m) => visibleHalaqahGroupIds.has(m.groupId))
     .map((m) =>
-      user.role === 'MAHASANTRI' ? { ...m, entries: m.entries.filter((e) => visibleStudentIds.has(e.studentId)) } : m
+      isStudentOrAlumni ? { ...m, entries: m.entries.filter((e) => visibleStudentIds.has(e.studentId)) } : m
     );
 
   return {
@@ -826,7 +872,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     attendances: attendanceSplit.recent,
     attendanceStats: attendanceSplit.stats,
     attendanceCorrections:
-      user.role === 'MAHASANTRI'
+      isStudentOrAlumni
         ? dataset.attendanceCorrections.filter((c) => visibleStudentIds.has(c.studentId))
         : dataset.attendanceCorrections,
     permissionRequests: visiblePermissions,
@@ -958,8 +1004,106 @@ export function createApiApp(): express.Express {
     const putraFloor = dataset.floors.find((f) => f.id === putraStudent?.floorId);
     const putriFloor = dataset.floors.find((f) => f.id === putriStudent?.floorId);
 
+    const findStaff = (id: string) => dataset.users.find((u) => u.id === id && u.status === 'ACTIVE');
+
+    const staffEntry = (
+      userId: string,
+      portal: 'PIMPINAN' | 'PENGASUH' | 'MUDABBIR' | 'ADMIN',
+      label: string,
+      scope: string,
+      fallbackFullName: string,
+      fallbackIdentifier: string
+    ) => {
+      const acc = findStaff(userId);
+      if (!acc) return null;
+      const loginId = acc.nip || acc.identityNumber || acc.email || fallbackIdentifier;
+      const altIdentifier = acc.email && loginId !== acc.email ? acc.email : undefined;
+      return {
+        portal,
+        userId: acc.id,
+        role: acc.role,
+        label,
+        fullName: acc.fullName || fallbackFullName,
+        scope,
+        identifier: loginId,
+        ...(altIdentifier ? { altIdentifier } : {}),
+      };
+    };
+
     const items = [
-      putraStudentUser
+      staffEntry(
+        'usr_pimpinan_1',
+        'PIMPINAN',
+        'Kepala UPT. Ma’had Al-Jami’ah (Mudir)',
+        'Executive Dashboard Seluruh Ma’had, Evaluasi & Tanda Tangan Surat',
+        'Dr. H. Muh. Ikhsan, M.Ag.',
+        'kepala.mahad@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_pimpinan_2',
+        'PIMPINAN',
+        'Sekretaris UPT. Ma’had Al-Jami’ah',
+        'Executive Dashboard & Disposisi Persuratan',
+        'Dra. Hj. St. Halimah, M.Pd.I.',
+        'sekretaris.mahad@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_pengasuh_1',
+        'PENGASUH',
+        'Pengasuh Putra (ASN)',
+        'Wilayah Ma’had Putra · Persetujuan Izin, Jurnal & Pembinaan Keagamaan',
+        'Ust. Abdul Karim, Lc., M.H.',
+        'musyrif.1@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_pengasuh_2',
+        'PENGASUH',
+        'Musyrif (Pengasuh Putra Non-ASN)',
+        'Wilayah Ma’had Putra · Penguji Tahfidz & Halaqah Tahsin',
+        'Ust. Ahmad Syafii, M.Pd.',
+        'musyrif.2@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_pengasuh_3',
+        'PENGASUH',
+        'Pengasuh Putri (Non-ASN)',
+        'Wilayah Ma’had Putri · Persetujuan Izin, Jurnal & Pembinaan Keagamaan',
+        'Ustzh. Nurhayati, M.Ag.',
+        'musyrifah.1@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_pengasuh_4',
+        'PENGASUH',
+        'Musyrifah (Pengasuh Putri)',
+        'Wilayah Ma’had Putri · Penguji Tahfidz & Kajian Kitab',
+        'Ustzh. Rahmawati Hasan, M.Pd.I.',
+        'musyrifah.2@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_mudabbir_1',
+        'MUDABBIR',
+        'Mudabbir Lantai 1 Putra',
+        'Ma’had Putra · Lantai 1 Putra (Kamar 1–13) · QR Presensi & Mufradat',
+        'Muhammad Farhan Al-Azhar',
+        'mudabbir.p1@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_mudabbir_4',
+        'MUDABBIR',
+        'Mudabbirah Lantai 1 Putri',
+        'Ma’had Putri · Lantai 1 Putri (Kamar 103–118) · QR Presensi & Mufradat',
+        'Aisyah Khairunnisa',
+        'mudabbirah.i1@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_mudabbir_7',
+        'MUDABBIR',
+        'Mudabbirah Lantai 4 Putri',
+        'Ma’had Putri · Lantai 4 Putri (Kamar 403–413) · QR Presensi & Harian',
+        'Siti Rahmawati Azzahra',
+        'mudabbirah.i4@simahad.uinkendari.test'
+      ),
+      putraStudentUser && putraStudentUser.status === 'ACTIVE'
         ? {
             portal: 'MAHASANTRI',
             userId: putraStudentUser.id,
@@ -968,9 +1112,10 @@ export function createApiApp(): express.Express {
             fullName: putraStudentUser.fullName,
             scope: `Ma’had Putra · ${putraFloor?.name || 'Lantai 1 Putra'} · Kamar ${putraRoom?.roomNumber || '1'}`,
             identifier: putraStudentUser.nim || putraStudentUser.email,
+            ...(putraStudentUser.nim && putraStudentUser.email ? { altIdentifier: putraStudentUser.email } : {}),
           }
         : null,
-      putriStudentUser
+      putriStudentUser && putriStudentUser.status === 'ACTIVE'
         ? {
             portal: 'MAHASANTRI',
             userId: putriStudentUser.id,
@@ -979,89 +1124,43 @@ export function createApiApp(): express.Express {
             fullName: putriStudentUser.fullName,
             scope: `Ma’had Putri · ${putriFloor?.name || 'Lantai 1 Putri'} · Kamar ${putriRoom?.roomNumber || '103'}`,
             identifier: putriStudentUser.nim || putriStudentUser.email,
+            ...(putriStudentUser.nim && putriStudentUser.email ? { altIdentifier: putriStudentUser.email } : {}),
           }
         : null,
-      {
-        portal: 'MUDABBIR',
-        userId: 'usr_mudabbir_1',
-        role: 'MUDABBIR',
-        label: 'Mudabbir Lantai 1 Putra',
-        fullName: 'Muhammad Farhan Al-Azhar',
-        scope: 'Ma’had Putra · Lantai 1 Putra (Kamar 1–13)',
-        identifier: 'mudabbir.p1@simahad.uinkendari.test',
-      },
-      {
-        portal: 'MUDABBIR',
-        userId: 'usr_mudabbir_4',
-        role: 'MUDABBIR',
-        label: 'Mudabbirah Lantai 1 Putri',
-        fullName: 'Aisyah Khairunnisa',
-        scope: 'Ma’had Putri · Lantai 1 Putri (Kamar 103–118)',
-        identifier: 'mudabbirah.i1@simahad.uinkendari.test',
-      },
-      {
-        portal: 'MUDABBIR',
-        userId: 'usr_mudabbir_7',
-        role: 'MUDABBIR',
-        label: 'Mudabbirah Lantai 4 Putri',
-        fullName: 'Siti Rahmawati Azzahra',
-        scope: 'Ma’had Putri · Lantai 4 Putri (Kamar 403–413)',
-        identifier: 'mudabbirah.i4@simahad.uinkendari.test',
-      },
-      {
-        portal: 'PENGASUH',
-        userId: 'usr_pengasuh_1',
-        role: 'PENGASUH',
-        label: 'Musyrif (Pengasuh Putra)',
-        fullName: 'Ust. Abdul Karim, Lc., M.H.',
-        scope: 'Wilayah Ma’had Putra (QR Seluruh Mahasantri)',
-        identifier: 'musyrif.1@simahad.uinkendari.test',
-      },
-      {
-        portal: 'PENGASUH',
-        userId: 'usr_pengasuh_3',
-        role: 'PENGASUH',
-        label: 'Musyrifah (Pengasuh Putri)',
-        fullName: 'Ustzh. Nurhayati, M.Ag.',
-        scope: 'Wilayah Ma’had Putri (QR Seluruh Mahasantri)',
-        identifier: 'musyrifah.1@simahad.uinkendari.test',
-      },
-      {
-        portal: 'PIMPINAN',
-        userId: 'usr_pimpinan_1',
-        role: 'PIMPINAN',
-        label: 'Kepala UPT. Ma’had Al-Jami’ah',
-        fullName: 'Dr. H. Muh. Ikhsan, M.Ag.',
-        scope: 'Executive Dashboard Seluruh Ma’had',
-        identifier: 'kepala.mahad@simahad.uinkendari.test',
-      },
-      {
-        portal: 'PIMPINAN',
-        userId: 'usr_pimpinan_2',
-        role: 'PIMPINAN',
-        label: 'Sekretaris UPT. Ma’had Al-Jami’ah',
-        fullName: 'Dra. Hj. St. Halimah, M.Pd.I.',
-        scope: 'Executive Dashboard & Disposisi Persuratan',
-        identifier: 'sekretaris.mahad@simahad.uinkendari.test',
-      },
-      {
-        portal: 'ADMIN',
-        userId: 'usr_admin_op',
-        role: 'ADMIN_OPERATOR',
-        label: 'Administrator / Operator',
-        fullName: 'Andi Rahmatullah, S.Kom.',
-        scope: 'Operasional Master Data, Asrama, Kegiatan & Surat',
-        identifier: 'operator@simahad.uinkendari.test',
-      },
-      {
-        portal: 'ADMIN',
-        userId: 'usr_super_admin',
-        role: 'SUPER_ADMIN',
-        label: 'Super Admin',
-        fullName: 'Administrator Utama SIMA’HAD',
-        scope: 'Kendali Penuh Sistem, RBAC & Konfigurasi Lembaga',
-        identifier: BOOTSTRAP_SUPER_ADMIN_EMAIL,
-      },
+      (() => {
+        const alumniUser = dataset.users.find((u) => u.role === 'ALUMNI' && u.status === 'ACTIVE');
+        const alumniStudent = alumniUser
+          ? dataset.students.find((s) => s.id === alumniUser.studentId || s.userId === alumniUser.id)
+          : undefined;
+        return alumniUser
+          ? {
+              portal: 'ALUMNI' as const,
+              userId: alumniUser.id,
+              role: 'ALUMNI',
+              label: 'Alumni Ma’had (Baca-Saja)',
+              fullName: alumniUser.fullName,
+              scope: `Alumni Lulus ${alumniStudent?.graduationYear || '2025'} · Akses arsip output pembinaan & LHPM`,
+              identifier: alumniUser.nim || alumniUser.email,
+              ...(alumniUser.nim && alumniUser.email ? { altIdentifier: alumniUser.email } : {}),
+            }
+          : null;
+      })(),
+      staffEntry(
+        'usr_admin_op',
+        'ADMIN',
+        'Administrator / Operator',
+        'Operasional Master Data, Asrama, Kegiatan, Verifikasi Akun & Surat',
+        'Andi Rahmatullah, S.Kom.',
+        'operator@simahad.uinkendari.test'
+      ),
+      staffEntry(
+        'usr_super_admin',
+        'ADMIN',
+        'Super Admin',
+        'Kendali Penuh Sistem, RBAC, Media Website & Backup/Restore',
+        'Administrator Utama SIMA’HAD',
+        BOOTSTRAP_SUPER_ADMIN_EMAIL
+      ),
     ].filter((item): item is NonNullable<typeof item> => Boolean(item));
 
     const seenIds = new Set<string>();
@@ -3152,6 +3251,184 @@ export function createApiApp(): express.Express {
     res.json({ student: stu });
   });
 
+  // Kontrol Akses Formulir Output Pembinaan & Kelulusan (Khusus Admin & Super Admin)
+  app.post('/api/admin/graduation-access', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const b = req.body ?? {};
+    const unlocked = Boolean(b.unlocked);
+    const studentIds: string[] = Array.isArray(b.studentIds)
+      ? b.studentIds.map((id: unknown) => sanitizePlainText(id ?? '', 80)).filter(Boolean)
+      : [];
+    const cohort = b.cohort ? sanitizePlainText(b.cohort, 20) : '';
+
+    if (studentIds.length === 0 && !cohort) {
+      res.status(400).json({ error: 'Pilih minimal satu mahasantri atau satu angkatan.' });
+      return;
+    }
+
+    const idSet = new Set(studentIds);
+    const targets = dataset.students.filter((s) => {
+      if (s.coachingStatus === 'SELESAI') return false;
+      if (idSet.size > 0 && idSet.has(s.id)) return true;
+      if (cohort && s.cohort === cohort) return true;
+      return false;
+    });
+
+    if (targets.length === 0) {
+      res.status(404).json({ error: 'Tidak ditemukan mahasantri aktif yang sesuai kriteria.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+
+    for (const stu of targets) {
+      stu.graduationFormUnlocked = unlocked;
+      stu.graduationFormUnlockedAt = unlocked ? nowIso : undefined;
+      stu.graduationFormUnlockedBy = unlocked ? req.currentUser!.fullName : undefined;
+      stu.updatedAt = nowIso;
+
+      if (unlocked) {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: stu.userId,
+          title: 'Akses Formulir Output Pembinaan & Kelulusan Dibuka',
+          message: `Admin UPT. Ma’had telah membuka akses Formulir Output Pembinaan & Kelulusan untuk Anda. Silakan isi capaian akhir pembinaan pada menu Kelulusan & Output Pembinaan.`,
+          type: 'EVALUASI',
+          read: false,
+          createdAt: nowIso,
+        });
+      }
+      if (fbToken) {
+        runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+      }
+    }
+
+    appendAudit(
+      req.currentUser!,
+      unlocked ? 'UNLOCK_GRADUATION_FORM' : 'LOCK_GRADUATION_FORM',
+      'STUDENT',
+      `${unlocked ? 'Membuka' : 'Mengunci'} akses Formulir Output Pembinaan & Kelulusan untuk ${targets.length} mahasantri${cohort ? ` (Angkatan ${cohort})` : ''}.`
+    );
+
+    res.json({
+      updatedCount: targets.length,
+      unlocked,
+      studentIds: targets.map((s) => s.id),
+    });
+  });
+
+  // Pengisian Formulir Output Pembinaan & Kelulusan oleh Mahasantri -> Konversi Otomatis Akun Alumni
+  app.post('/api/student/graduation-output', requireAuth, requireRoles('MAHASANTRI'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const stu = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
+    if (!stu) {
+      res.status(404).json({ error: 'Profil mahasantri tidak ditemukan.' });
+      return;
+    }
+    if (stu.coachingStatus === 'SELESAI' || stu.graduationOutput) {
+      res.status(409).json({ error: 'Formulir kelulusan sudah pernah dikirim dan akun Anda telah berstatus Alumni.' });
+      return;
+    }
+    if (!stu.graduationFormUnlocked) {
+      res.status(403).json({
+        error: 'Formulir Output Pembinaan & Kelulusan belum dibuka oleh Admin. Mohon tunggu pembukaan akses pada masa akhir pembinaan Anda.',
+      });
+      return;
+    }
+
+    const validation = validateGraduationOutputInput(req.body ?? {});
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevDorm = dataset.dormitories.find((d) => d.id === stu.dormitoryId);
+    const prevFloor = dataset.floors.find((f) => f.id === stu.floorId);
+    const prevRoom = dataset.rooms.find((r) => r.id === stu.roomId);
+
+    const record = buildGraduationOutputRecord(
+      stu,
+      validation.data,
+      {
+        dormitoryName: prevDorm?.name,
+        floorName: prevFloor?.name,
+        roomNumber: prevRoom?.roomNumber,
+      },
+      nowIso
+    );
+
+    stu.graduationOutput = record;
+    stu.graduationFormUnlocked = false;
+    stu.coachingStatus = 'SELESAI';
+    stu.graduatedAt = nowIso;
+    stu.graduationYear = record.graduationYear;
+    if (record.postGradPhone) stu.phone = record.postGradPhone;
+    // Lepas kamar asrama agar kuota kamar langsung tersedia kembali untuk angkatan baru
+    const oldRoomId = stu.roomId;
+    stu.roomId = '';
+    stu.floorId = '';
+    stu.updatedAt = nowIso;
+
+    if (oldRoomId) {
+      const roomObj = dataset.rooms.find((r) => r.id === oldRoomId);
+      if (roomObj) {
+        roomObj.occupiedCount = dataset.students.filter(
+          (s) => s.roomId === oldRoomId && s.coachingStatus === 'AKTIF'
+        ).length;
+      }
+    }
+
+    // Konversi otomatis akun menjadi Akun Alumni (tidak lagi bisa melakukan aktivitas kemahasantrian)
+    const userAccount = dataset.users.find((u) => u.id === actor.id || u.studentId === stu.id);
+    if (userAccount) {
+      userAccount.role = 'ALUMNI';
+      userAccount.roleLabel = 'Alumni Ma’had';
+      userAccount.graduatedAt = nowIso;
+      userAccount.scopeFloorId = undefined;
+      userAccount.requiresProfileOnboarding = false;
+      userAccount.updatedAt = nowIso;
+    }
+
+    for (const staff of dataset.users) {
+      if (
+        staff.status === 'ACTIVE' &&
+        (staff.role === 'SUPER_ADMIN' || staff.role === 'ADMIN_OPERATOR' || staff.role === 'PIMPINAN')
+      ) {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: staff.id,
+          title: `Alumni Baru Tercatat: ${stu.fullName}`,
+          message: `${stu.fullName} (${stu.nim}) telah menyelesaikan Formulir Output Pembinaan Lulus ${record.graduationYear} (${record.quranDeltaLabel}) dan otomatis menjadi Alumni Ma’had.`,
+          type: 'EVALUASI',
+          read: false,
+          createdAt: nowIso,
+        });
+      }
+    }
+
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+      if (userAccount) {
+        runCloudSyncBg(() => syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, userAccount));
+      }
+    }
+
+    appendAudit(
+      userAccount || actor,
+      'GRADUATION_CONVERTED_TO_ALUMNI',
+      'STUDENT',
+      `${stu.fullName} (${stu.nim}) mengirim Formulir Output Pembinaan Lulus ${record.graduationYear} (${record.quranDeltaLabel}) dan otomatis berstatus Alumni Ma’had.`
+    );
+
+    res.status(201).json({
+      student: stu,
+      user: userAccount ? { ...userAccount, signatureDataUrl: undefined, hasSignature: Boolean(userAccount.signatureDataUrl) } : actor,
+      graduationOutput: record,
+    });
+  });
+
   app.post('/api/students/import', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     const existingNims = new Set(dataset.students.map((s) => s.nim));
@@ -3429,11 +3706,20 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const categoryId = sanitizePlainText(b.categoryId || dataset.activityCategories[0]?.id || 'cat_lain', 60);
+    const customCategoryName =
+      categoryId === 'cat_lain' ? sanitizePlainText(b.customCategoryName ?? '', 120) : undefined;
+    if (categoryId === 'cat_lain' && (!customCategoryName || customCategoryName.length < 3)) {
+      res.status(400).json({ error: 'Nama kategori kegiatan (isian manual) minimal 3 karakter saat memilih Kegiatan Lainnya.' });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const act: Activity = {
       id: `act_${crypto.randomBytes(5).toString('hex')}`,
       title,
-      categoryId: sanitizePlainText(b.categoryId || dataset.activityCategories[0]?.id || 'cat_lain', 60),
+      categoryId,
+      ...(customCategoryName ? { customCategoryName } : {}),
       description: sanitizePlainText(b.description || '', 500),
       date,
       startTime,
@@ -3482,6 +3768,8 @@ export function createApiApp(): express.Express {
         }
       }
     }
+
+    syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET);
 
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
@@ -3644,6 +3932,10 @@ export function createApiApp(): express.Express {
       res.status(403).json({ error: 'Akun Pimpinan tidak menggunakan fitur QR Presensi.' });
       return;
     }
+    if (actor.role === 'ALUMNI') {
+      res.status(403).json({ error: 'Akun Alumni Ma’had tidak lagi dapat melakukan presensi kegiatan kemahasantrian.' });
+      return;
+    }
     const rawToken = String(req.body?.token ?? '').trim();
     if (!rawToken) {
       res.status(400).json({ error: 'Token QR Code wajib dipindai atau dimasukkan.' });
@@ -3660,6 +3952,12 @@ export function createApiApp(): express.Express {
 
     if (!targetStudent) {
       res.status(400).json({ error: 'Data mahasantri tidak ditemukan untuk pemindaian QR.' });
+      return;
+    }
+    if (targetStudent.coachingStatus !== 'AKTIF') {
+      res.status(403).json({
+        error: 'Status pembinaan mahasantri sudah tidak aktif / Alumni sehingga tidak dapat melakukan presensi.',
+      });
       return;
     }
 
@@ -3797,7 +4095,11 @@ export function createApiApp(): express.Express {
     const activity = dataset.activities.find((a) => a.id === session.activityId);
     const activityDate = activity?.date || new Date().toISOString().slice(0, 10);
     const scopedStudents = dataset.students.filter(
-      (s) => s.coachingStatus === 'AKTIF' && (session.scopeFloorId === 'ALL' || s.floorId === session.scopeFloorId)
+      (s) =>
+        s.coachingStatus === 'AKTIF' &&
+        (session.scopeFloorId === 'ALL'
+          ? !session.scopeDormitoryId || session.scopeDormitoryId === 'ALL' || s.dormitoryId === session.scopeDormitoryId
+          : s.floorId === session.scopeFloorId)
     );
     const sessionRecords = dataset.attendances.filter((a) => a.sessionId === session.id);
 
@@ -3868,7 +4170,7 @@ export function createApiApp(): express.Express {
     res.status(201).json({ correction: corr });
   });
 
-  app.post('/api/qr/corrections/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/qr/corrections/:id/resolve', requireAuth, requireRoles('PENGASUH'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const corr = dataset.attendanceCorrections.find((c) => c.id === req.params.id);
     if (!corr || corr.status !== 'MENUNGGU') {
@@ -4201,7 +4503,7 @@ export function createApiApp(): express.Express {
     res.json({ permission: perm, whatsapp: buildPermitWaPlan(perm, actor) });
   });
 
-  app.put('/api/permit-numbering', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+  app.put('/api/permit-numbering', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const format = sanitizePlainText(req.body?.format ?? '', 120);
     const formatError = validatePermitNumberFormat(format);
@@ -4236,6 +4538,10 @@ export function createApiApp(): express.Express {
 
   app.put('/api/profile/signature', requireAuth, requireRoles('PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    if (!canSignLetters(actor)) {
+      res.status(403).json({ error: 'Tanda tangan resmi hanya dikelola oleh Pimpinan atau Pengasuh senior.' });
+      return;
+    }
     const raw = req.body?.signatureDataUrl;
     if (raw === null || raw === '') {
       actor.signatureDataUrl = null;
@@ -4300,7 +4606,7 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // DISCIPLINE (EDUCATIONAL) & ACHIEVEMENTS
   // =========================================================================
-  app.post('/api/discipline/violations', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/discipline/violations', requireAuth, requireRoles('PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student = dataset.students.find((s) => s.id === req.body?.studentId);
     const rule = dataset.disciplineRules.find((r) => r.id === req.body?.ruleId);
@@ -4340,8 +4646,12 @@ export function createApiApp(): express.Express {
     res.status(201).json({ violation: vio, parentWhatsapp });
   });
 
-  app.post('/api/discipline/violations/:id/followup', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/discipline/violations/:id/followup', requireAuth, requireRoles('PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
+    if (actor.role !== 'PIMPINAN' && !isSeniorPengasuh(actor)) {
+      res.status(403).json({ error: 'Tindak lanjut resmi pelanggaran hanya ditetapkan oleh Pengasuh senior atau Pimpinan.' });
+      return;
+    }
     const vio = dataset.violationRecords.find((v) => v.id === req.params.id);
     if (!vio) {
       res.status(404).json({ error: 'Catatan kedisiplinan tidak ditemukan.' });
@@ -4369,7 +4679,7 @@ export function createApiApp(): express.Express {
     res.json({ violation: vio, parentWhatsapp });
   });
 
-  app.post('/api/discipline/achievements', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/discipline/achievements', requireAuth, requireRoles('PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const student = dataset.students.find((s) => s.id === req.body?.studentId);
     const title = sanitizePlainText(req.body?.title ?? '', 180);
@@ -4403,7 +4713,7 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // COACHING JOURNALS (GENERAL VS CONFIDENTIAL INDIVIDUAL)
   // =========================================================================
-  app.post('/api/journals', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/journals', requireAuth, requireRoles('PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const journalType = req.body?.journalType === 'PENGASUHAN_INDIVIDUAL' ? 'PENGASUHAN_INDIVIDUAL' : 'UMUM_KEGIATAN';
     const topic = sanitizePlainText(req.body?.topic ?? '', 180);
@@ -4447,7 +4757,12 @@ export function createApiApp(): express.Express {
     res.status(201).json({ journal: jrn, parentWhatsapp });
   });
 
-  app.post('/api/journals/:id/verify', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/journals/:id/verify', requireAuth, requireRoles('PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    if (actor.role !== 'PIMPINAN' && !isSeniorPengasuh(actor)) {
+      res.status(403).json({ error: 'Verifikasi jurnal pembinaan hanya dilakukan oleh Pengasuh senior atau Pimpinan.' });
+      return;
+    }
     const jrn = dataset.coachingJournals.find((j) => j.id === req.params.id);
     if (!jrn) {
       res.status(404).json({ error: 'Jurnal tidak ditemukan.' });
@@ -4958,7 +5273,7 @@ export function createApiApp(): express.Express {
     res.json({ indicators: dataset.evaluationIndicators });
   });
 
-  app.post('/api/evaluations/save', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/evaluations/save', requireAuth, requireRoles('PENGASUH', 'PIMPINAN'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const studentId = String(req.body?.studentId ?? '');
     const student = dataset.students.find((s) => s.id === studentId);
@@ -4973,7 +5288,7 @@ export function createApiApp(): express.Express {
 
     let record = dataset.evaluationRecords.find((e) => e.studentId === studentId);
     if (record && !canEditEvaluationRecord(actor.role, record.status)) {
-      res.status(403).json({ error: 'Evaluasi telah difinalisasi/dipublikasikan dan terkunci. Diperlukan pembukaan resmi oleh Administrator.' });
+      res.status(403).json({ error: 'Evaluasi sudah diverifikasi/difinalisasi dan terkunci. Diperlukan pembukaan kembali oleh Admin/Super Admin.' });
       return;
     }
 
@@ -5059,23 +5374,14 @@ export function createApiApp(): express.Express {
       return;
     }
     const nextStatus = req.body?.nextStatus as EvaluationStatus;
-    const validFlow: Record<EvaluationStatus, EvaluationStatus[]> = {
-      DRAFT: ['TERVERIFIKASI'],
-      TERVERIFIKASI: ['FINAL', 'DRAFT'],
-      FINAL: ['DIPUBLIKASIKAN', 'DRAFT'],
-      DIPUBLIKASIKAN: ['ARSIP', 'DRAFT'],
-      ARSIP: ['DRAFT'],
-    };
-
-    if (!validFlow[ev.status]?.includes(nextStatus)) {
-      res.status(400).json({ error: `Transisi status dari ${ev.status} ke ${nextStatus} tidak diperbolehkan.` });
+    if (!canTransitionEvaluationStatus(actor, ev.status, nextStatus)) {
+      res.status(403).json({
+        error:
+          nextStatus === 'DRAFT'
+            ? 'Pembukaan kembali kunci evaluasi ke status Draf hanya dapat dilakukan oleh Admin Operator atau Super Admin.'
+            : `Anda tidak berwenang mengubah status evaluasi dari ${ev.status} menjadi ${nextStatus}.`,
+      });
       return;
-    }
-    if ((ev.status === 'FINAL' || ev.status === 'DIPUBLIKASIKAN' || ev.status === 'ARSIP') && nextStatus === 'DRAFT') {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_OPERATOR') {
-        res.status(403).json({ error: 'Pembukaan kembali evaluasi yang telah difinalisasi memerlukan otorisasi Administrator.' });
-        return;
-      }
     }
     if (nextStatus !== 'DRAFT' && ev.finalScore === null) {
       res.status(400).json({ error: 'Evaluasi yang belum dinilai tidak dapat diverifikasi atau dipublikasikan.' });
@@ -5103,7 +5409,14 @@ export function createApiApp(): express.Express {
     if (fbToken) {
       runCloudSyncBg(() => syncEvaluationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, ev));
     }
-    appendAudit(actor, `EVALUATION_${nextStatus}`, 'EVALUATION', `Status LHPM ${ev.studentName} diubah menjadi ${nextStatus}.`);
+    appendAudit(
+      actor,
+      nextStatus === 'DRAFT' ? 'EVALUATION_UNLOCKED_TO_DRAFT' : `EVALUATION_${nextStatus}`,
+      'EVALUATION',
+      nextStatus === 'DRAFT'
+        ? `Kunci evaluasi ${ev.studentName} dibuka kembali ke Draf oleh ${actor.fullName}.`
+        : `Status LHPM ${ev.studentName} diubah menjadi ${nextStatus}.`
+    );
     res.json({ evaluation: ev });
   });
 
@@ -5119,10 +5432,13 @@ export function createApiApp(): express.Express {
     };
   }
 
-  app.post('/api/letters', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/letters', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
-    const direction: LetterRecord['direction'] =
-      actor.role === 'MAHASANTRI' ? 'PENGAJUAN_MAHASANTRI' : req.body?.direction === 'MASUK' ? 'MASUK' : 'KELUAR';
+    if (!isSystemAdminRole(actor.role) && actor.role !== 'PIMPINAN' && !isSeniorPengasuh(actor)) {
+      res.status(403).json({ error: 'Pembuatan dan pencatatan surat resmi hanya dilakukan oleh Admin, Pimpinan, atau Pengasuh senior.' });
+      return;
+    }
+    const direction: LetterRecord['direction'] = req.body?.direction === 'MASUK' ? 'MASUK' : 'KELUAR';
     const type = direction === 'MASUK' ? INCOMING_LETTER_TYPE : sanitizePlainText(req.body?.type ?? '', 120);
     const subject = sanitizePlainText(req.body?.subject ?? '', 220);
     const catalog = getOfficialLetterType(type);
@@ -5131,19 +5447,13 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Jenis surat tidak dikenal.' });
       return;
     }
-    if (direction === 'PENGAJUAN_MAHASANTRI' && !catalog?.studentCanRequest) {
-      res.status(400).json({ error: 'Mahasantri hanya dapat mengajukan Surat Keterangan.' });
-      return;
-    }
     if (subject.length < 5) {
       res.status(400).json({ error: 'Perihal surat wajib diisi (minimal 5 karakter).' });
       return;
     }
 
     let student: Student | undefined;
-    if (direction === 'PENGAJUAN_MAHASANTRI') {
-      student = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
-    } else if (req.body?.studentId) {
+    if (req.body?.studentId) {
       student = dataset.students.find((s) => s.id === req.body.studentId);
       if (!student) {
         res.status(404).json({ error: 'Mahasantri tidak ditemukan.' });
@@ -5165,7 +5475,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const manualNumber = sanitizePlainText(req.body?.letterNumber ?? '', 120);
+    const rawManualNumber = sanitizePlainText(req.body?.letterNumber ?? '', 120);
+    const manualNumber = direction === 'MASUK' || canManageLetterNumbering(actor.role) ? rawManualNumber : '';
     if (direction === 'MASUK' && !isValidManualLetterNumber(manualNumber)) {
       res.status(400).json({ error: 'Nomor surat masuk wajib diisi sesuai surat aslinya.' });
       return;
@@ -5178,7 +5489,7 @@ export function createApiApp(): express.Express {
     const letter: LetterRecord = {
       id: `ltr_${crypto.randomBytes(5).toString('hex')}`,
       direction,
-      // Nomor surat resmi berasal dari Kampus dan diisi manual; boleh menyusul sebelum diterbitkan.
+      // Penomoran surat resmi dikelola oleh Admin Operator / Super Admin; boleh menyusul sebelum diterbitkan.
       letterNumber: manualNumber,
       type,
       subject,
@@ -5200,6 +5511,31 @@ export function createApiApp(): express.Express {
     res.status(201).json({ letter });
   });
 
+  app.patch('/api/letters/:id/number', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const letter = dataset.letters.find((l) => l.id === req.params.id);
+    if (!letter) {
+      res.status(404).json({ error: 'Dokumen surat tidak ditemukan.' });
+      return;
+    }
+    if (letter.status === 'DITERBITKAN' || letter.status === 'DIBATALKAN') {
+      res.status(400).json({ error: 'Nomor surat tidak dapat diubah setelah diterbitkan atau dibatalkan.' });
+      return;
+    }
+    const manualNumber = sanitizePlainText(req.body?.letterNumber ?? '', 120);
+    if (!isValidManualLetterNumber(manualNumber)) {
+      res.status(400).json({ error: 'Nomor surat tidak valid (minimal 3 karakter dan bukan nomor draf sistem).' });
+      return;
+    }
+    letter.letterNumber = manualNumber;
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncLetterToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, letter));
+    }
+    appendAudit(actor, 'LETTER_NUMBERED', 'LETTER', `Admin mengisi nomor surat ${manualNumber} pada ${letter.type}.`);
+    res.json({ letter });
+  });
+
   app.post('/api/letters/:id/status', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const letter = dataset.letters.find((l) => l.id === req.params.id);
@@ -5216,9 +5552,18 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Surat yang sudah diterbitkan/dibatalkan tidak dapat diubah lagi.' });
       return;
     }
+    if (!isSystemAdminRole(actor.role) && actor.role !== 'PIMPINAN' && !isSeniorPengasuh(actor)) {
+      res.status(403).json({ error: 'Anda tidak berwenang memproses status surat resmi.' });
+      return;
+    }
 
-    // Nomor surat dari Kampus boleh diisi/diperbarui pada setiap tahap sebelum terbit.
-    if (typeof req.body?.letterNumber === 'string' && req.body.letterNumber.trim()) {
+    if (status === 'DISETUJUI' && actor.role !== 'PIMPINAN') {
+      res.status(403).json({ error: 'Persetujuan surat resmi hanya dapat diberikan oleh Pimpinan (Mudir atau Sekretaris).' });
+      return;
+    }
+
+    // Nomor surat resmi dari Kampus hanya diisi/diperbarui oleh Admin Operator / Super Admin.
+    if (typeof req.body?.letterNumber === 'string' && req.body.letterNumber.trim() && canManageLetterNumbering(actor.role)) {
       const manualNumber = sanitizePlainText(req.body.letterNumber, 120);
       if (!isValidManualLetterNumber(manualNumber)) {
         res.status(400).json({ error: 'Nomor surat tidak valid (3–120 karakter).' });
@@ -5234,16 +5579,16 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Surat masuk cukup diverifikasi/didisposisikan, tidak diterbitkan.' });
         return;
       }
-      if (!canSignLetters(actor.role)) {
-        res.status(403).json({ error: 'Surat resmi hanya dapat diterbitkan dan ditandatangani oleh Pimpinan atau Pengasuh/Musyrif(ah).' });
+      if (!canSignLetters(actor)) {
+        res.status(403).json({ error: 'Surat resmi hanya dapat diterbitkan dan ditandatangani oleh Pimpinan atau Pengasuh senior.' });
         return;
       }
       if (letter.status !== 'DISETUJUI' && actor.role !== 'PIMPINAN') {
-        res.status(400).json({ error: 'Dokumen resmi hanya dapat diterbitkan setelah melalui persetujuan resmi.' });
+        res.status(400).json({ error: 'Dokumen resmi hanya dapat diterbitkan setelah melalui persetujuan Pimpinan.' });
         return;
       }
       if (!isValidManualLetterNumber(letter.letterNumber)) {
-        res.status(400).json({ error: 'Isi nomor surat dari Kampus terlebih dahulu sebelum menerbitkan surat.' });
+        res.status(400).json({ error: 'Nomor surat belum diisi oleh Admin. Minta akun Admin mengisi nomor surat terlebih dahulu sebelum diterbitkan.' });
         return;
       }
       const sig = resolveSignatureMode(actor, req.body?.signatureMode);
@@ -5263,15 +5608,22 @@ export function createApiApp(): express.Express {
       letter.approvedBy = actor.fullName;
     }
 
+    let parentWhatsapp: ParentCoachingWaPlan | null = null;
     if (status === 'DITERBITKAN') {
       const student = letter.studentId ? dataset.students.find((s) => s.id === letter.studentId) : undefined;
       if (student?.userId && (catalog?.visibleToStudent || letter.direction === 'PENGAJUAN_MAHASANTRI')) {
-        pushNotification(student.userId, `${letter.type} telah terbit`, `Nomor ${letter.letterNumber}. Surat dapat dibuka di menu Administrasi Surat.`, 'SURAT');
+        pushNotification(student.userId, `${letter.type} telah terbit`, `Nomor ${letter.letterNumber}. Surat dapat dibuka di menu Administrasi Persuratan.`, 'SURAT');
       }
       if (catalog?.notifyAllStaff) {
         for (const u of activeStaff((x) => x.id !== actor.id)) {
           pushNotification(u.id, `${letter.type}: ${letter.studentName ?? ''}`.trim(), `${letter.type} nomor ${letter.letterNumber} untuk ${letter.studentName ?? '-'} (${letter.studentNim ?? '-'}) telah diterbitkan oleh ${actor.fullName}.`, 'SURAT');
         }
+      }
+      if (student) {
+        parentWhatsapp = buildParentLetterWaPlan(letter, student, {
+          fullName: actor.fullName,
+          roleLabel: actor.roleLabel,
+        });
       }
     } else if (status === 'DIBATALKAN' && letter.direction === 'PENGAJUAN_MAHASANTRI' && letter.requesterId) {
       pushNotification(letter.requesterId, `Pengajuan ${letter.type} tidak dapat diproses`, letter.dispositionNote || 'Pengajuan surat dibatalkan oleh petugas.', 'SURAT');
@@ -5282,7 +5634,7 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncLetterToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, letter));
     }
     appendAudit(actor, `LETTER_${status}`, 'LETTER', `Surat ${letter.letterNumber || letter.type} → ${status}.`);
-    res.json({ letter });
+    res.json({ letter, parentWhatsapp });
   });
 
   // =========================================================================
@@ -5537,47 +5889,20 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/admin/seed-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
-    if (!DEMO_DATA_ENABLED) {
-      res.status(403).json({ error: 'Data demonstrasi dinonaktifkan di server ini.' });
+    if (!DEMO_DATA_ENABLED || IS_PROD) {
+      res.status(403).json({ error: 'Mode simulasi data demonstrasi hanya tersedia pada lingkungan pengembangan.' });
       return;
     }
-    if (isDataProtectionLocked(dataset)) {
-      res.status(403).json({
-        error:
-          'Kunci Proteksi Data Produksi aktif. Akun terdaftar, data pembinaan, serta logo/gambar tidak dapat ditimpa oleh data demo.',
-      });
-      return;
-    }
-    const prevInstitution = dataset.institution;
-    const prevDormMap = new Map(dataset.dormitories.map((d) => [d.id, d]));
-    const prevRealUsers = dataset.users.filter((u) => isProtectedPrimarySuperAdmin(u) || !isSyntheticDemoUserId(u.id));
-    const prevProtection = dataset.dataProtection;
-
-    dataset = createSyntheticDemoDataset(QR_TOKEN_SECRET);
-    const demoUserIds = new Set(dataset.users.map((u) => u.id));
-    const preservedExtraUsers = prevRealUsers.filter((u) => !demoUserIds.has(u.id));
-    const primaryExisting = prevRealUsers.find((u) => isProtectedPrimarySuperAdmin(u));
-    if (primaryExisting) {
-      const idx = dataset.users.findIndex((u) => isProtectedPrimarySuperAdmin(u));
-      if (idx >= 0) dataset.users[idx] = primaryExisting;
-    }
-    dataset.users = [...dataset.users, ...preservedExtraUsers];
-    dataset.institution = {
-      ...dataset.institution,
-      ...prevInstitution,
-      logoDataUrl: prevInstitution.logoDataUrl,
-      heroBannerDataUrl: prevInstitution.heroBannerDataUrl ?? null,
-    };
-    for (const d of dataset.dormitories) {
-      const prevDorm = prevDormMap.get(d.id);
-      if (prevDorm?.imageUrl) {
-        d.imageUrl = prevDorm.imageUrl;
-      }
-    }
-    dataset.dataProtection = prevProtection ?? buildDefaultDataProtection();
+    const demoSeed = createSyntheticDemoDataset(QR_TOKEN_SECRET);
+    const added = mergeSyntheticDemoData(dataset, demoSeed);
     dataset = enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
-    appendAudit(req.currentUser!, 'SEED_DEMO_DATA', 'SYSTEM', 'Data demonstrasi sintetis di-seed dengan tetap mempertahankan akun terdaftar & media lembaga.');
-    res.json({ ok: true, demoSeeded: true });
+    appendAudit(
+      req.currentUser!,
+      'SEED_DEMO_DATA',
+      'SYSTEM',
+      `Akun & data simulasi diaktifkan (${added.addedUsers} akun, ${added.addedStudents} mahasantri, ${added.addedRecords} data contoh) tanpa menimpa data nyata & media lembaga.`
+    );
+    res.json({ ok: true, demoSeeded: true, ...added });
   });
 
   app.post('/api/admin/reset-demo', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {

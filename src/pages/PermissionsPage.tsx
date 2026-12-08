@@ -31,7 +31,7 @@ const PERMISSION_TYPES = [
   'Izin Lainnya',
 ];
 
-export default function PermissionsPage() {
+export default function PermissionsPage({ embedded = false }: { embedded?: boolean }) {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [createOpen, setCreateOpen] = useState(false);
@@ -171,11 +171,11 @@ export default function PermissionsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#093F69]">Layanan Perizinan Mahasantri</h1>
+          {!embedded && <h1 className="text-xl font-bold text-[#093F69]">Layanan Perizinan Mahasantri</h1>}
           <p className="text-xs text-[#64748B]">
-            Izin lebih dari 24 jam/menginap ditujukan ke Pengasuh/Musyrif(ah) pilihan mahasantri, yang dapat menyetujui, menolak, atau
-            merekomendasikannya ke Mudir/Sekretaris. Izin yang disetujui menerbitkan Surat Izin elektronik bertanda tangan. Izin singkat
-            (≤ 24 jam) diputuskan Pengasuh/Musyrif(ah) asrama.
+            Izin lebih dari 24 jam/menginap ditujukan ke Pengasuh/Musyrif(ah) pilihan mahasantri untuk dipertimbangkan atau
+            direkomendasikan ke Pimpinan (Mudir/Sekretaris). Izin singkat (≤ 24 jam) diputuskan Pengasuh/Musyrif(ah) asrama, sedangkan
+            Mudabbir/Mudabbirah mengonfirmasi kepulangan mahasantri di lantainya.
           </p>
         </div>
         {canSubmit && (

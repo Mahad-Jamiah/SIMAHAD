@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildParentCoachingWaMessage,
+  buildParentLetterWaPlan,
   buildParentWaRecipientsFromStudent,
   buildPermitWaMessage,
   buildWhatsappLink,
@@ -9,7 +10,7 @@ import {
   normalizeWhatsappNumber,
   permitWaRecipientIds,
 } from './whatsapp.ts';
-import type { PermissionRequest } from '../types/simahad.ts';
+import type { LetterRecord, PermissionRequest } from '../types/simahad.ts';
 
 const basePerm = {
   id: 'p1', code: 'IZN-1', userId: 'stu', studentId: 's1', studentName: 'Ahmad', nim: '123',
@@ -61,7 +62,7 @@ test('approval message includes the permit number and verification link', () => 
   assert.match(msg, /DISETUJUI oleh Mudir/);
   assert.match(msg, /001\/IZN/);
   assert.match(msg, /https:\/\/x\.id\/verifikasi\/ABC/);
-  assert.match(msg, /https:\/\/x\.id\/app\/perizinan/);
+  assert.match(msg, /https:\/\/x\.id\/app\/persuratan\?tab=perizinan/);
 });
 
 test('parent coaching WA recipients and message formatting include Ayah and Ibu notes', () => {
@@ -98,3 +99,46 @@ test('parent coaching WA recipients and message formatting include Ayah and Ibu 
   assert.match(msg, /Pertahankan murajaah ba’da Subuh\./);
   assert.match(msg, /Ust\. Abdul Hakim \(Musyrif \/ Pengasuh\)/);
 });
+
+test('published coaching letter builds parent WA plan using Ayah/Ibu onboarding phone numbers and verification link', () => {
+  const letter = {
+    id: 'ltr_sp1',
+    direction: 'KELUAR',
+    letterNumber: 'B-099/Un.23/UPT.MA/PP.00.9/12/2026',
+    type: 'Surat Peringatan Pertama (SP-1)',
+    subject: 'Peringatan Pertama atas Pelanggaran Tata Tertib',
+    requesterName: 'Ust. Abdul Karim',
+    studentId: 'stu_001',
+    studentName: 'Rizky Nugroho',
+    studentNim: '2025010001',
+    body: 'Saudara Rizky Nugroho diberikan Surat Peringatan Pertama (SP-1).',
+    status: 'DITERBITKAN',
+    signer: { userId: 'usr_pimpinan_1', name: 'Dr. H. Muh. Ikhsan, M.Ag.', title: 'Mudir Ma’had Al-Jami’ah' },
+    verificationCode: 'VERIFY-SP1-2026',
+    issuedAt: '2026-12-08T02:00:00.000Z',
+    createdAt: '2026-12-08T01:00:00.000Z',
+  } as LetterRecord;
+
+  const plan = buildParentLetterWaPlan(letter, {
+    id: 'stu_001',
+    fullName: 'Rizky Nugroho',
+    nim: '2025010001',
+    fatherName: 'Budi Santoso',
+    fatherPhone: '081271000001',
+    motherName: 'Siti Rahma',
+    motherPhone: '085381000001',
+  });
+
+  assert.equal(plan.category, 'SURAT_PEMBINAAN');
+  assert.equal(plan.letterNumber, 'B-099/Un.23/UPT.MA/PP.00.9/12/2026');
+  assert.equal(plan.recipients[0].phone, '6281271000001');
+  assert.equal(plan.recipients[1].phone, '6285381000001');
+
+  const msg = buildParentCoachingWaMessage(plan, plan.recipients[0], 'https://simahad.uinkendari.ac.id');
+  assert.match(msg, /Bapak Budi Santoso/);
+  assert.match(msg, /Surat Peringatan Pertama \(SP-1\)/);
+  assert.match(msg, /B-099\/Un\.23\/UPT\.MA\/PP\.00\.9\/12\/2026/);
+  assert.match(msg, /https:\/\/simahad\.uinkendari\.ac\.id\/verifikasi\/VERIFY-SP1-2026/);
+  assert.match(msg, /Dr\. H\. Muh\. Ikhsan, M\.Ag\. \(Mudir Ma’had Al-Jami’ah\)/);
+});
+

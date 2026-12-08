@@ -4,6 +4,8 @@ import {
   allocatePermitNumber,
   allowedPermitActions,
   buildDefaultPermitNumbering,
+  canManageLetterNumbering,
+  canSignLetters,
   eligiblePermitReviewers,
   ensureLetterCollections,
   fillLetterTemplate,
@@ -61,25 +63,40 @@ test('pilihan Pengasuh/Musyrif sesuai jenis kelamin dan aktif', () => {
   assert.deepEqual(eligiblePermitReviewers(users, 'PUTRI').map((u) => u.id), ['b']);
 });
 
-test('kewenangan alur Surat Izin: pengasuh tujuan, pimpinan, mudabbir', () => {
+test('kewenangan alur Surat Izin: Admin diblokir, Musyrif rekomendasikan >24j, Pengasuh Senior & Pimpinan (Mudir/Sekretaris)', () => {
   const long = { status: 'MENUNGGU_VERIFIKASI', requiresLeaderApproval: true, reviewerId: 'usr_p1', dormitoryId: 'dorm_putra', floorId: 'fl1' } as const;
-  const reviewer = { id: 'usr_p1', role: 'PENGASUH', scopeDormitoryId: 'dorm_putra' } as const;
-  const otherPengasuh = { id: 'usr_p2', role: 'PENGASUH', scopeDormitoryId: 'dorm_putra' } as const;
-  const mudir = { id: 'usr_m', role: 'PIMPINAN' } as const;
+  const seniorPengasuh = { id: 'usr_p1', role: 'PENGASUH', staffCategory: 'PENGASUH', scopeDormitoryId: 'dorm_putra' } as const;
+  const musyrifReviewer = { id: 'usr_p1', role: 'PENGASUH', staffCategory: 'MUSYRIF', scopeDormitoryId: 'dorm_putra' } as const;
+  const otherPengasuh = { id: 'usr_p2', role: 'PENGASUH', staffCategory: 'MUSYRIF', scopeDormitoryId: 'dorm_putra' } as const;
+  const mudir = { id: 'usr_m', role: 'PIMPINAN', staffCategory: 'MUDIR' } as const;
+  const sekretaris = { id: 'usr_s', role: 'PIMPINAN', staffCategory: 'SEKRETARIS' } as const;
+  const adminOp = { id: 'usr_adm', role: 'ADMIN_OPERATOR' } as const;
+  const superAdmin = { id: 'usr_sa', role: 'SUPER_ADMIN' } as const;
   const mudabbir = { id: 'usr_md', role: 'MUDABBIR', scopeFloorId: 'fl1' } as const;
 
-  assert.deepEqual(allowedPermitActions(reviewer, long), ['DISETUJUI', 'DITOLAK', 'REKOMENDASI']);
+  // Admin & Super Admin tidak memutus izin
+  assert.deepEqual(allowedPermitActions(adminOp, long), []);
+  assert.deepEqual(allowedPermitActions(superAdmin, long), []);
+
+  // Pengasuh Senior vs Musyrif untuk izin > 24 jam
+  assert.deepEqual(allowedPermitActions(seniorPengasuh, long), ['DISETUJUI', 'DITOLAK', 'REKOMENDASI']);
+  assert.deepEqual(allowedPermitActions(musyrifReviewer, long), ['REKOMENDASI', 'DITOLAK']);
   assert.deepEqual(allowedPermitActions(otherPengasuh, long), []);
   assert.deepEqual(allowedPermitActions(mudabbir, long), []);
+
+  // Mudir & Sekretaris punya kewenangan final identik
   assert.deepEqual(allowedPermitActions(mudir, long), ['DISETUJUI', 'DITOLAK']);
+  assert.deepEqual(allowedPermitActions(sekretaris, long), ['DISETUJUI', 'DITOLAK']);
 
   const recommended = { ...long, status: 'MENUNGGU_PERSETUJUAN' } as const;
-  assert.deepEqual(allowedPermitActions(reviewer, recommended), []);
+  assert.deepEqual(allowedPermitActions(seniorPengasuh, recommended), []);
   assert.deepEqual(allowedPermitActions(mudir, recommended), ['DISETUJUI', 'DITOLAK']);
+  assert.deepEqual(allowedPermitActions(sekretaris, recommended), ['DISETUJUI', 'DITOLAK']);
 
   const approved = { ...long, status: 'DISETUJUI' } as const;
   assert.deepEqual(allowedPermitActions(mudabbir, approved), ['SELESAI']);
   assert.deepEqual(allowedPermitActions({ ...mudabbir, scopeFloorId: 'fl9' }, approved), []);
+  assert.deepEqual(allowedPermitActions(adminOp, approved), []);
 
   const short = { ...long, requiresLeaderApproval: false, reviewerId: undefined } as const;
   assert.deepEqual(allowedPermitActions(otherPengasuh, short), ['DISETUJUI', 'DITOLAK']);
@@ -87,14 +104,27 @@ test('kewenangan alur Surat Izin: pengasuh tujuan, pimpinan, mudabbir', () => {
   assert.deepEqual(allowedPermitActions(mudabbir, short), []);
 });
 
-test('katalog surat resmi: SP tampil ke mahasantri & semua pengurus, KIP tidak', () => {
+test('katalog surat resmi: mahasantri tidak mengajukan surat resmi sendiri, penomoran khusus Admin, penandatangan Pimpinan & Pengasuh Senior', () => {
   const sp1 = getOfficialLetterType('Surat Peringatan Pertama (SP-1)')!;
   assert.ok(sp1.requiresStudent && sp1.visibleToStudent && sp1.notifyAllStaff);
   const kip = getOfficialLetterType('Surat Permohonan Evaluasi dan Tindak Lanjut terhadap Mahasiswa Penerima KIP Kuliah')!;
   assert.equal(kip.visibleToStudent, false);
   assert.ok(kip.defaultRecipient?.to);
   assert.equal(new Set(OFFICIAL_LETTER_TYPES.map((t) => t.type)).size, OFFICIAL_LETTER_TYPES.length);
+  assert.equal(OFFICIAL_LETTER_TYPES.every((t) => !t.studentCanRequest), true);
   assert.equal(fillLetterTemplate('{NAMA} ({NIM})', { fullName: 'Ali', nim: '123' }), 'Ali (123)');
+
+  assert.equal(canManageLetterNumbering('ADMIN_OPERATOR'), true);
+  assert.equal(canManageLetterNumbering('SUPER_ADMIN'), true);
+  assert.equal(canManageLetterNumbering('PIMPINAN'), false);
+  assert.equal(canManageLetterNumbering('PENGASUH'), false);
+
+  assert.equal(canSignLetters({ role: 'PIMPINAN', staffCategory: 'MUDIR' }), true);
+  assert.equal(canSignLetters({ role: 'PIMPINAN', staffCategory: 'SEKRETARIS' }), true);
+  assert.equal(canSignLetters({ role: 'PENGASUH', staffCategory: 'PENGASUH' }), true);
+  assert.equal(canSignLetters({ role: 'PENGASUH', staffCategory: 'MUSYRIF' }), false);
+  assert.equal(canSignLetters({ role: 'PENGASUH', staffCategory: 'MUSYRIFAH' }), false);
+  assert.equal(canSignLetters({ role: 'ADMIN_OPERATOR' }), false);
 });
 
 test('nomor surat resmi manual dan jabatan penanda tangan', () => {

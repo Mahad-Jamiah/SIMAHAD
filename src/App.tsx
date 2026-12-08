@@ -12,7 +12,6 @@ import StudentsPage from './pages/StudentsPage';
 import DormitoryPage from './pages/DormitoryPage';
 import ActivitiesPage from './pages/ActivitiesPage';
 import QrAttendancePage from './pages/QrAttendancePage';
-import PermissionsPage from './pages/PermissionsPage';
 import DisciplinePage from './pages/DisciplinePage';
 import JournalsPage from './pages/JournalsPage';
 import EvaluationsPage from './pages/EvaluationsPage';
@@ -27,6 +26,8 @@ import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
 import AccountVerificationPage from './pages/AccountVerificationPage';
 import GuidePage from './pages/GuidePage';
+import GraduationAlumniPage from './pages/GraduationAlumniPage';
+import DatabaseAlumniPage from './pages/DatabaseAlumniPage';
 import { AuditLogsPage, ReportsPage, SettingsPage } from './pages/ReportsAuditSettingsPage';
 import type { SystemRole } from './types/simahad';
 
@@ -96,10 +97,47 @@ function SimahadRouter() {
               </ProtectedRoute>
             }
           />
-          <Route path="kegiatan" element={<ActivitiesPage />} />
-          <Route path="presensi" element={<QrAttendancePage />} />
-          <Route path="perizinan" element={<PermissionsPage />} />
-          <Route path="kedisiplinan" element={<DisciplinePage />} />
+          <Route
+            path="database-alumni"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN']}>
+                <DatabaseAlumniPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="kelulusan"
+            element={
+              <ProtectedRoute allowedRoles={['MAHASANTRI', 'ALUMNI']}>
+                <GraduationAlumniPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="kegiatan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
+                <ActivitiesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="presensi"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
+                <QrAttendancePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="perizinan" element={<Navigate to="/app/persuratan?tab=perizinan" replace />} />
+          <Route
+            path="kedisiplinan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
+                <DisciplinePage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="jurnal"
             element={
@@ -109,7 +147,14 @@ function SimahadRouter() {
             }
           />
           <Route path="evaluasi" element={<EvaluationsPage />} />
-          <Route path="pembinaan-keagamaan" element={<PembinaanKeagamaanPage />}>
+          <Route
+            path="pembinaan-keagamaan"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
+                <PembinaanKeagamaanPage />
+              </ProtectedRoute>
+            }
+          >
             <Route index element={<ReligiousProgramIndex />} />
             <Route path="tahfidz" element={<TahfidzPage />} />
             <Route path="halaqah" element={<HalaqahPage />} />
@@ -124,7 +169,7 @@ function SimahadRouter() {
           <Route
             path="persuratan"
             element={
-              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI']}>
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
                 <LettersPage />
               </ProtectedRoute>
             }

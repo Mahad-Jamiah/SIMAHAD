@@ -3,6 +3,7 @@ import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
 import { todayWitaDate } from '../lib/religiousCoaching';
 import { countAttendances } from '../lib/attendanceStats';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
+import { AlumniPortalView } from './GraduationAlumniPage';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -191,6 +192,17 @@ export default function DashboardPage() {
   );
 
   // =========================================================================
+  // ALUMNI READ-ONLY PORTAL
+  // =========================================================================
+  if (user.role === 'ALUMNI') {
+    const me = dataset.students.find((s) => s.id === user.studentId || s.userId === user.id) ?? null;
+    const evalCount = dataset.evaluationRecords.filter(
+      (ev) => ev.studentId === me?.id && ev.status === 'DIPUBLIKASIKAN'
+    ).length;
+    return <AlumniPortalView student={me} user={user} evaluationCount={evalCount} />;
+  }
+
+  // =========================================================================
   // MAHASANTRI MOBILE-OPTIMIZED PERSONAL DASHBOARD
   // =========================================================================
   if (user.role === 'MAHASANTRI') {
@@ -226,6 +238,25 @@ export default function DashboardPage() {
             Pindai QR Presensi
           </Link>
         </div>
+
+        {me?.graduationFormUnlocked && (
+          <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 text-xs">
+              <p className="font-bold text-[#15803D]">
+                Formulir Output Pembinaan &amp; Kelulusan Ma’had Telah Dibuka oleh Admin
+              </p>
+              <p className="text-[#334155]">
+                Silakan isi capaian akhir pembinaan Anda untuk mencatat peningkatan dari awal masuk hingga lulus dan beralih status ke Akun Alumni Ma’had.
+              </p>
+            </div>
+            <Link
+              to="/app/kelulusan"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-emerald-700 whitespace-nowrap text-center shrink-0"
+            >
+              Isi Formulir Kelulusan
+            </Link>
+          </div>
+        )}
 
         {/* Personal KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -511,7 +542,7 @@ export default function DashboardPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[#1E293B]">Antrean Perizinan Mahasantri</h2>
-            <Link to="/app/perizinan" className="text-xs font-medium text-[#0075BA] hover:underline">
+            <Link to="/app/persuratan?tab=perizinan" className="text-xs font-medium text-[#0075BA] hover:underline">
               Proses izin
             </Link>
           </div>

@@ -133,7 +133,7 @@ export function canUserAccessStudent(user: UserAccount, student: Student): boole
   if (user.role === 'MUDABBIR') {
     return Boolean(user.scopeFloorId && student.floorId === user.scopeFloorId);
   }
-  if (user.role === 'MAHASANTRI') {
+  if (user.role === 'MAHASANTRI' || user.role === 'ALUMNI') {
     return student.userId === user.id || student.id === user.studentId;
   }
   return false;
@@ -233,17 +233,56 @@ export function calculateWeightedEvaluation(
 }
 
 /**
- * Enforces evaluation workflow transitions and terminal state lock.
+ * Enforces evaluation scoring editability:
+ * - Only Pimpinan (Mudir/Sekretaris) and Pengasuh/Musyrif(ah) can score while status is DRAFT.
+ * - Super Admin & Admin Operator do NOT edit scores directly; they use Unlock back to DRAFT when revisions are needed.
  */
 export function canEditEvaluationRecord(
   role: SystemRole,
   currentStatus: EvaluationStatus
 ): boolean {
-  if (role === 'SUPER_ADMIN' || role === 'ADMIN_OPERATOR') return true;
-  if (currentStatus === 'FINAL' || currentStatus === 'DIPUBLIKASIKAN' || currentStatus === 'ARSIP') {
+  if (currentStatus !== 'DRAFT') {
     return false;
   }
   return role === 'PENGASUH' || role === 'PIMPINAN';
+}
+
+/**
+ * Only Super Admin & Admin Operator may unlock a verified/finalized/published/archived evaluation back to DRAFT.
+ */
+export function canUnlockEvaluationRecord(
+  role: SystemRole,
+  currentStatus: EvaluationStatus
+): boolean {
+  if (role !== 'SUPER_ADMIN' && role !== 'ADMIN_OPERATOR') return false;
+  return (
+    currentStatus === 'TERVERIFIKASI' ||
+    currentStatus === 'FINAL' ||
+    currentStatus === 'DIPUBLIKASIKAN' ||
+    currentStatus === 'ARSIP'
+  );
+}
+
+export function canTransitionEvaluationStatus(
+  user: Pick<UserAccount, 'role' | 'staffCategory'>,
+  currentStatus: EvaluationStatus,
+  nextStatus: EvaluationStatus
+): boolean {
+  if (nextStatus === 'DRAFT') {
+    return canUnlockEvaluationRecord(user.role, currentStatus);
+  }
+  if (currentStatus === 'DRAFT' && nextStatus === 'TERVERIFIKASI') {
+    if (user.role === 'PIMPINAN') return true;
+    return user.role === 'PENGASUH' && user.staffCategory !== 'MUSYRIF' && user.staffCategory !== 'MUSYRIFAH';
+  }
+  if (
+    (currentStatus === 'TERVERIFIKASI' && nextStatus === 'FINAL') ||
+    (currentStatus === 'FINAL' && nextStatus === 'DIPUBLIKASIKAN') ||
+    (currentStatus === 'DIPUBLIKASIKAN' && nextStatus === 'ARSIP')
+  ) {
+    return user.role === 'PIMPINAN';
+  }
+  return false;
 }
 
 /**

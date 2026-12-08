@@ -191,6 +191,18 @@ export function validateQrAttendanceScan(input: QrValidationInput): QrValidation
   }
 
   const isAllStudentsScope = payload.fid === 'ALL' && input.session.scopeFloorId === 'ALL';
+  if (
+    isAllStudentsScope &&
+    input.session.scopeDormitoryId &&
+    input.session.scopeDormitoryId !== 'ALL' &&
+    input.student.dormitoryId !== input.session.scopeDormitoryId
+  ) {
+    return {
+      ok: false,
+      code: 'SCOPE_MISMATCH',
+      message: 'Presensi ditolak: QR Code ini khusus untuk gedung asrama lain.',
+    };
+  }
   if (!isAllStudentsScope && (input.student.floorId !== payload.fid || input.student.floorId !== input.session.scopeFloorId)) {
     return {
       ok: false,

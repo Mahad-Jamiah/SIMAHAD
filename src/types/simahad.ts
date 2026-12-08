@@ -4,10 +4,12 @@ export type SystemRole =
   | 'PIMPINAN'
   | 'PENGASUH'
   | 'MUDABBIR'
-  | 'MAHASANTRI';
+  | 'MAHASANTRI'
+  | 'ALUMNI';
 
 export type PortalCategory =
   | 'MAHASANTRI'
+  | 'ALUMNI'
   | 'MUDABBIR'
   | 'PENGASUH'
   | 'PIMPINAN'
@@ -99,6 +101,7 @@ export interface UserAccount {
   scopeGroupIds?: string[];
   studentId?: string;
   requiresProfileOnboarding?: boolean;
+  graduatedAt?: string;
   lastLoginAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -247,8 +250,51 @@ export interface Student {
   foreignLanguageCustom?: string;
   sportsInterest?: string;
   profileCompleted?: boolean;
+  // Kontrol & Output Pembinaan Kelulusan (1–2 Tahun) -> Konversi Alumni
+  graduationFormUnlocked?: boolean;
+  graduationFormUnlockedAt?: string;
+  graduationFormUnlockedBy?: string;
+  graduationOutput?: GraduationOutputRecord;
+  graduatedAt?: string;
+  graduationYear?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type CoachingDurationOption = '1_TAHUN' | '1_5_TAHUN' | '2_TAHUN';
+
+export interface GraduationOutputRecord {
+  submittedAt: string;
+  graduationYear: string;
+  coachingDuration: CoachingDurationOption;
+  // Snapshot awal masuk (dari formulir profil awal)
+  entryQuranCategory: string;
+  entryQuranCustom?: string;
+  entryHadithCategory: string;
+  entryHadithCustom?: string;
+  entryForeignLanguages: string[];
+  entryForeignLanguageCustom?: string;
+  entrySportsInterest?: string;
+  // Capaian saat lulus dari Ma'had
+  exitQuranCategory: string;
+  exitQuranCustom?: string;
+  exitHadithCategory: string;
+  exitHadithCustom?: string;
+  exitForeignLanguages: string[];
+  exitForeignLanguageCustom?: string;
+  exitSportsInterest?: string;
+  // Indikator perbandingan output
+  quranDeltaLabel: string;
+  hadithDeltaLabel: string;
+  languageDeltaLabel: string;
+  // Informasi tambahan pasca-lulus
+  achievementsSummary?: string;
+  postGradPhone?: string;
+  postGradEmail?: string;
+  reflectionNote?: string;
+  releasedDormitoryName?: string;
+  releasedFloorName?: string;
+  releasedRoomNumber?: string;
 }
 
 export interface ActivityCategory {
@@ -262,6 +308,7 @@ export interface Activity {
   id: string;
   title: string;
   categoryId: string;
+  customCategoryName?: string;
   description: string;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:mm

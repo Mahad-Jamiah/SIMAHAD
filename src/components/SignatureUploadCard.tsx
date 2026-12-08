@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { PenLine, Trash2, Upload } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
+import { canSignLetters } from '../lib/letterAdministration';
 import type { UserAccount } from '../types/simahad';
 
 const MAX_BYTES = 290_000;
 
-/** Unggah tanda tangan asli untuk Surat Izin & surat resmi (khusus Pimpinan dan Pengasuh/Musyrif). */
+/** Unggah tanda tangan asli untuk Surat Izin & surat resmi (khusus Pimpinan dan Pengasuh senior). */
 export function SignatureUploadCard() {
   const { user, apiFetch, updateCurrentUser, pushToast } = useSimahad();
   const [saving, setSaving] = useState(false);
-  if (!user || (user.role !== 'PIMPINAN' && user.role !== 'PENGASUH')) return null;
+  if (!user || !canSignLetters(user)) return null;
 
   async function save(signatureDataUrl: string | null) {
     setSaving(true);

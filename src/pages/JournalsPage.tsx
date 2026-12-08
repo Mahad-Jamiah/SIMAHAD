@@ -4,6 +4,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal } from '../components/UiPrimitives';
 import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
 import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
+import { isSeniorPengasuh } from '../lib/staffRoles';
 import type { CoachingJournal } from '../types/simahad';
 
 export default function JournalsPage() {
@@ -27,9 +28,9 @@ export default function JournalsPage() {
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={5} />;
 
-  const canWrite = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
-  const canVerify = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
-  const canNotifyParents = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN'].includes(user.role);
+  const canWrite = ['PENGASUH', 'PIMPINAN', 'MUDABBIR'].includes(user.role);
+  const canVerify = user.role === 'PIMPINAN' || isSeniorPengasuh(user);
+  const canNotifyParents = user.role === 'PENGASUH' || user.role === 'PIMPINAN';
 
   const list = dataset.coachingJournals.filter((j) => filterType === 'ALL' || j.journalType === filterType);
 
