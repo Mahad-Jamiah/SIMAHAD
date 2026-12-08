@@ -4,6 +4,7 @@ import type {
   SimahadDataset,
   UserAccount,
 } from '../types/simahad.ts';
+import { deduplicateUsers } from './dataProtection.ts';
 
 /**
  * Administrasi Surat & Surat Izin Elektronik.
@@ -317,7 +318,7 @@ export function requiresPermitLetter(type: string, startIso: string, endIso: str
 
 /** Pengasuh/Musyrif(ah) yang boleh dipilih mahasantri: aktif dan sejenis kelamin. */
 export function eligiblePermitReviewers(users: UserAccount[], gender: UserAccount['gender']): UserAccount[] {
-  return users.filter((u) => u.role === 'PENGASUH' && u.status === 'ACTIVE' && u.gender === gender);
+  return deduplicateUsers(users).filter((u) => u.role === 'PENGASUH' && u.status === 'ACTIVE' && u.gender === gender);
 }
 
 export type PermitAction = 'DISETUJUI' | 'DITOLAK' | 'REKOMENDASI' | 'SELESAI';

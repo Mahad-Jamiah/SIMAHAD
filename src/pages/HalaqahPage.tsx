@@ -21,6 +21,7 @@ import {
   summarizeHalaqahForStudent,
   todayWitaDate,
 } from '../lib/religiousCoaching';
+import { deduplicateUsers } from '../lib/dataProtection';
 import type { HalaqahAttendance, HalaqahGroup, HalaqahProgramType } from '../types/simahad';
 
 const ATTENDANCE_OPTIONS: HalaqahAttendance[] = ['HADIR', 'IZIN', 'SAKIT', 'ALPA'];
@@ -78,7 +79,9 @@ export default function HalaqahPage() {
   const ownStudentId = isStudent ? dataset.students.find((s) => s.id === user.studentId || s.userId === user.id)?.id : undefined;
   const manageableDorms = dataset.dormitories.filter((d) => canManageHalaqahGroup(user, d.id));
   const canCreate = !isStudent && manageableDorms.length > 0 && ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user.role);
-  const teachers = dataset.users.filter((u) => u.status === 'ACTIVE' && (u.role === 'PENGASUH' || u.role === 'MUDABBIR'));
+  const teachers = deduplicateUsers(dataset.users).filter(
+    (u) => u.status === 'ACTIVE' && (u.role === 'PENGASUH' || u.role === 'MUDABBIR')
+  );
 
   const groups = dataset.halaqahGroups.filter((g) => programFilter === 'ALL' || g.programType === programFilter);
   const detail = detailId ? dataset.halaqahGroups.find((g) => g.id === detailId) ?? null : null;

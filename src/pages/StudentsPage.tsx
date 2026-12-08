@@ -1150,8 +1150,8 @@ export default function StudentsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {importValidation.validRows.slice(0, 10).map((r) => (
-                        <tr key={r.nim}>
+                      {importValidation.validRows.slice(0, 10).map((r, idx) => (
+                        <tr key={`${r.nim}-${idx}`}>
                           <td className="p-2 font-mono">{r.nim}</td>
                           <td className="p-2">{r.fullName}</td>
                           <td className="p-2">{r.gender}</td>

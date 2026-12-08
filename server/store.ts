@@ -8,6 +8,7 @@ import {
   buildOfficialRoomId,
   buildOfficialRooms,
   createMudabbirahLantai4User,
+  normalizeDefaultDormitoryImageUrl,
 } from '../src/lib/mahadDormitoryCatalog.ts';
 import { buildDefaultDataProtection, deduplicateUsers } from '../src/lib/dataProtection.ts';
 import type { SimahadDataset } from '../src/types/simahad.ts';
@@ -36,9 +37,7 @@ const DAILY_BACKUP_DIR = path.join(DATA_DIR, 'backups');
 function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
   const nowIso = new Date().toISOString();
   for (const dorm of dataset.dormitories ?? []) {
-    if (typeof dorm.imageUrl === 'string' && dorm.imageUrl.startsWith('/src/assets/images/')) {
-      dorm.imageUrl = dorm.imageUrl.replace('/src/assets/images/', '/assets/images/');
-    }
+    dorm.imageUrl = normalizeDefaultDormitoryImageUrl(dorm.id, dorm.category, dorm.imageUrl);
   }
   if (!Array.isArray(dataset.registrationRequests)) {
     dataset.registrationRequests = [];
@@ -65,7 +64,13 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
   const existingDormMap = new Map((dataset.dormitories ?? []).map((d) => [d.id, d]));
   const mergedDorms = officialDorms.map((d) => {
     const existing = existingDormMap.get(d.id);
-    return existing ? { ...d, status: existing.status, imageUrl: existing.imageUrl || d.imageUrl } : d;
+    return existing
+      ? {
+          ...d,
+          status: existing.status,
+          imageUrl: normalizeDefaultDormitoryImageUrl(d.id, d.category, existing.imageUrl),
+        }
+      : d;
   });
   const extraDorms = (dataset.dormitories ?? []).filter((d) => !officialDormIds.has(d.id));
   dataset.dormitories = [...mergedDorms, ...extraDorms];

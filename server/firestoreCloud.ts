@@ -1,5 +1,6 @@
 import { deduplicateUsers } from '../src/lib/dataProtection.ts';
 import { normalizeIdentityCode } from '../src/lib/staffRoles.ts';
+import { normalizeDefaultDormitoryImageUrl } from '../src/lib/mahadDormitoryCatalog.ts';
 import type {
   Activity,
   Announcement,
@@ -157,6 +158,22 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 8000
   }
 }
 
+export function extractGoogleErrorSummary(rawBody: string): string {
+  const trimmed = (rawBody || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as { error?: { message?: string; status?: string } | string };
+    if (typeof parsed?.error === 'string') return parsed.error.slice(0, 180);
+    if (parsed?.error && typeof parsed.error === 'object') {
+      const msg = [parsed.error.status, parsed.error.message].filter(Boolean).join(': ');
+      if (msg) return msg.slice(0, 180);
+    }
+  } catch {
+    // fallback to single-line text
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 180);
+}
+
 // ============================================================================
 // FIREBASE AUTH IDENTITY TOOLKIT REST (NO ADMIN SDK IAM REQUIRED)
 // ============================================================================
@@ -220,9 +237,10 @@ export async function provisionFirebaseManualCredentials(
   cfg: FirebaseRuntimeConfig,
   user: Pick<UserAccount, 'email' | 'nip' | 'nim' | 'identityNumber'>,
   password: string
-): Promise<{ uids: string[]; primaryUid?: string }> {
+): Promise<{ uids: string[]; primaryUid?: string; verifiedEmails: string[] }> {
   const uids: string[] = [];
-  if (!cfg.apiKey || password.length < 8) return { uids };
+  const verifiedEmails: string[] = [];
+  if (!cfg.apiKey || password.length < 8) return { uids, verifiedEmails };
   const emails = buildSyntheticAuthEmails(user);
 
   for (const email of emails) {
@@ -239,19 +257,21 @@ export async function provisionFirebaseManualCredentials(
       if (signUpRes.ok) {
         const created = (await signUpRes.json()) as { localId?: string };
         if (created.localId) uids.push(created.localId);
+        verifiedEmails.push(email);
         continue;
       }
       // If email already exists, verify if password matches so we know its Firebase UID
       const signedIn = await signInFirebaseEmailPassword(cfg, email, password);
       if (signedIn?.uid) {
         uids.push(signedIn.uid);
+        verifiedEmails.push(signedIn.email || email);
       }
     } catch {
       // Non-fatal; never break local account creation
     }
   }
 
-  return { uids, primaryUid: uids[0] };
+  return { uids, primaryUid: uids[0], verifiedEmails };
 }
 
 // ============================================================================
@@ -374,7 +394,7 @@ async function upsertFirestoreDoc(
     );
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      console.warn(`[SIMA’HAD Cloud] Gagal menyimpan ${relPath} (${res.status}): ${errBody.slice(0, 220)}`);
+      console.warn(`[SIMA’HAD Cloud] Gagal menyimpan ${relPath} (${res.status}): ${extractGoogleErrorSummary(errBody)}`);
       return false;
     }
     return true;
@@ -863,7 +883,8 @@ export async function hydrateFullStateFromCloud(
   idToken: string,
   dataset: SimahadDataset,
   userPasswordRecords: Map<string, PasswordHashRecord>,
-  currentAdminPasscode: PasswordHashRecord | null
+  currentAdminPasscode: PasswordHashRecord | null,
+  primarySuperAdminEmail?: string
 ): Promise<{
   hydratedUsers: number;
   hydratedStudents: number;
@@ -941,7 +962,7 @@ export async function hydrateFullStateFromCloud(
     }
     hydratedUsers += 1;
   }
-  dataset.users = deduplicateUsers(dataset.users);
+  dataset.users = deduplicateUsers(dataset.users, primarySuperAdminEmail);
 
   // 3. Dormitories (preserve custom uploaded dorm photos)
   const cloudDorms = await listFirestoreCollection(cfg, idToken, 'dormitories');
@@ -949,7 +970,11 @@ export async function hydrateFullStateFromCloud(
     const existing = dataset.dormitories.find((d) => d.id === item.docId);
     if (existing) {
       if (typeof item.data.imageUrl === 'string' && item.data.imageUrl.trim()) {
-        existing.imageUrl = item.data.imageUrl;
+        existing.imageUrl = normalizeDefaultDormitoryImageUrl(
+          existing.id,
+          existing.category,
+          item.data.imageUrl
+        );
       }
       if (item.data.status === 'AKTIF' || item.data.status === 'NONAKTIF') {
         existing.status = item.data.status;

@@ -18,6 +18,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { formatDateWita } from '../lib/domainLogic';
+import { DEFAULT_HERO_BANNER_URL } from '../lib/mahadDormitoryCatalog';
 
 const SERVICE_ITEMS = [
   {
@@ -164,7 +165,7 @@ export default function LandingPage() {
           <div className="lg:col-span-6">
             <div className="relative h-full min-h-[300px] lg:min-h-[400px] rounded-xl overflow-hidden border border-white/20 bg-[#093F69]">
               <img
-                src={inst.heroBannerDataUrl || '/assets/images/hero_campus_mahad_1796254993656.jpg'}
+                src={inst.heroBannerDataUrl || DEFAULT_HERO_BANNER_URL}
                 alt="Kompleks Asrama UPT. Ma’had Al-Jami’ah UIN Kendari"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

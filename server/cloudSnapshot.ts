@@ -228,15 +228,32 @@ class FirestoreRest {
   }
 }
 
+function summarizeFirestoreErrorBody(body: string): string {
+  const trimmed = (body || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as { error?: { message?: string; status?: string } | string };
+    if (typeof parsed?.error === 'string') return parsed.error.slice(0, 160);
+    if (parsed?.error && typeof parsed.error === 'object') {
+      const msg = [parsed.error.status, parsed.error.message].filter(Boolean).join(': ');
+      if (msg) return msg.slice(0, 160);
+    }
+  } catch {
+    // not JSON
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 160);
+}
+
 class FirestoreHttpError extends Error {
   readonly status: number;
   constructor(status: number, body: string) {
+    const summary = summarizeFirestoreErrorBody(body);
     super(
       status === 403 || status === 401
         ? `Akun layanan server tidak memiliki izin ke Firestore (HTTP ${status}).`
         : status === 429
           ? 'Kuota harian Firestore habis (HTTP 429). Kuota pulih setiap tengah malam waktu Pasifik (sekitar pukul 15.00–16.00 WITA).'
-          : `Firestore menjawab HTTP ${status}${body ? `: ${body.slice(0, 160)}` : ''}`
+          : `Firestore menjawab HTTP ${status}${summary ? `: ${summary}` : ''}`
     );
     this.status = status;
   }

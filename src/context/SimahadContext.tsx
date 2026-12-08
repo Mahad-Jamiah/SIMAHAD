@@ -18,6 +18,7 @@ import {
   uploadBackupSnapshotToDrive,
   type DriveBackupUploadResult,
 } from '../lib/googleDriveBackup';
+import { deduplicateUsers } from '../lib/dataProtection';
 import type { InstitutionSettings, SimahadDataset, UserAccount } from '../types/simahad';
 
 export interface ToastItem {
@@ -338,6 +339,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     setLoading(true);
     try {
       const data = await performRawFetch<SimahadDataset>('/api/state');
+      if (data && Array.isArray(data.users)) {
+        data.users = deduplicateUsers(data.users);
+      }
       setDataset(data);
     } finally {
       setLoading(false);

@@ -7,6 +7,10 @@ import { createEmptyDataset, createSyntheticDemoDataset } from './server/demoSee
 import { CloudSnapshotService } from './server/cloudSnapshot.ts';
 import { purgeSyntheticDemoData } from './server/demoPurge.ts';
 import {
+  DEFAULT_DORM_PUTRA_IMAGE_URL,
+  DEFAULT_DORM_PUTRI_IMAGE_URL,
+} from './src/lib/mahadDormitoryCatalog.ts';
+import {
   hydrateInstitutionFromFirestore,
   loadPersistedStore,
   normalizePersistedPayload,
@@ -16,7 +20,6 @@ import {
   type PersistedStorePayload,
 } from './server/store.ts';
 import {
-  buildSyntheticAuthEmails,
   hydrateFullStateFromCloud,
   hydrateSingleUserFromCloud,
   provisionFirebaseManualCredentials,
@@ -64,6 +67,7 @@ import {
 } from './src/lib/staffRoles.ts';
 import {
   buildDefaultDataProtection,
+  deduplicateUsers,
   enforceCoreProtectionInvariants,
   isDataProtectionLocked,
   isProtectedPrimarySuperAdmin,
@@ -745,10 +749,11 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     signatureDataUrl: u.id === user.id ? u.signatureDataUrl ?? null : undefined,
     hasSignature: Boolean(u.signatureDataUrl),
   });
+  const canonicalUsers = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
   const visibleUsers =
     user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR'
-      ? dataset.users.map(withoutSignature)
-      : dataset.users
+      ? canonicalUsers.map(withoutSignature)
+      : canonicalUsers
           .filter((u) => u.id === user.id || u.role === 'PIMPINAN' || u.role === 'PENGASUH' || u.role === 'MUDABBIR')
           .map((u) => ({
             ...withoutSignature(u),
@@ -943,10 +948,10 @@ export function createApiApp(): express.Express {
   // =========================================================================
   function getSimulationDirectory() {
     if (IS_PROD || !dataset.demoSeeded) return [];
-    const putraStudent = dataset.students.find((s) => s.gender === 'PUTRA' && s.coachingStatus === 'AKTIF') || dataset.students[0];
+    const putraStudent = dataset.students.find((s) => s.gender === 'PUTRA' && s.coachingStatus === 'AKTIF');
     const putriStudent = dataset.students.find((s) => s.gender === 'PUTRI' && s.coachingStatus === 'AKTIF');
-    const putraStudentUser = dataset.users.find((u) => u.studentId === putraStudent?.id);
-    const putriStudentUser = dataset.users.find((u) => u.studentId === putriStudent?.id);
+    const putraStudentUser = putraStudent ? dataset.users.find((u) => u.studentId === putraStudent.id) : undefined;
+    const putriStudentUser = putriStudent ? dataset.users.find((u) => u.studentId === putriStudent.id) : undefined;
 
     const putraRoom = dataset.rooms.find((r) => r.id === putraStudent?.roomId);
     const putriRoom = dataset.rooms.find((r) => r.id === putriStudent?.roomId);
@@ -1059,7 +1064,12 @@ export function createApiApp(): express.Express {
       },
     ].filter((item): item is NonNullable<typeof item> => Boolean(item));
 
-    return items.filter((item) => dataset.users.some((u) => u.id === item.userId && u.status === 'ACTIVE'));
+    const seenIds = new Set<string>();
+    return items.filter((item) => {
+      if (seenIds.has(item.userId)) return false;
+      seenIds.add(item.userId);
+      return dataset.users.some((u) => u.id === item.userId && u.status === 'ACTIVE');
+    });
   }
 
   app.get('/api/auth/bootstrap-status', (_req, res) => {
@@ -1120,7 +1130,7 @@ export function createApiApp(): express.Express {
         FIREBASE_RUNTIME_CONFIG,
         superAdmin,
         password
-      ).catch(() => ({ uids: [] as string[], primaryUid: undefined }));
+      ).catch(() => ({ uids: [] as string[], primaryUid: undefined, verifiedEmails: [] as string[] }));
       const fbToken = extractFirebaseIdToken(req);
       if (fbToken) {
         await syncSystemMetaToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset, adminPasscodeRecord).catch(() => false);
@@ -1140,7 +1150,7 @@ export function createApiApp(): express.Express {
         token,
         user: superAdmin,
         authMode: 'BOOTSTRAP_DEV',
-        firebaseAuthEmail: buildSyntheticAuthEmails(superAdmin)[0],
+        ...(provisioned.verifiedEmails[0] ? { firebaseAuthEmail: provisioned.verifiedEmails[0] } : {}),
       });
       return;
     }
@@ -1185,7 +1195,8 @@ export function createApiApp(): express.Express {
             fbSignIn.idToken,
             dataset,
             userPasswordRecords,
-            adminPasscodeRecord
+            adminPasscodeRecord,
+            BOOTSTRAP_SUPER_ADMIN_EMAIL
           );
           if (hydrated.adminPasscodeRecord) {
             adminPasscodeRecord = hydrated.adminPasscodeRecord;
@@ -1238,6 +1249,8 @@ export function createApiApp(): express.Express {
               dataset.users.push(restored.user);
               user = restored.user;
             }
+            dataset.users = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+            user = dataset.users.find((u) => u.id === user!.id) || user;
             userPasswordRecords.set(user.id, restored.passwordRecord ?? hashPassword(password));
             user.lastLoginAt = new Date().toISOString();
             persistAllState(true);
@@ -1355,7 +1368,6 @@ export function createApiApp(): express.Express {
       token,
       user,
       authMode: 'BOOTSTRAP_DEV',
-      firebaseAuthEmail: buildSyntheticAuthEmails(user)[0],
     });
   });
 
@@ -1714,6 +1726,7 @@ export function createApiApp(): express.Express {
     }
 
     dataset.users.unshift(newUser);
+    dataset.users = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
     reg.status = 'DISETUJUI';
     reg.reviewedBy = actor.fullName;
     reg.reviewNote = reviewNote || 'Diverifikasi dan diaktifkan oleh Administrator.';
@@ -1850,7 +1863,8 @@ export function createApiApp(): express.Express {
           idToken,
           dataset,
           userPasswordRecords,
-          adminPasscodeRecord
+          adminPasscodeRecord,
+          BOOTSTRAP_SUPER_ADMIN_EMAIL
         );
         if (hydrated.adminPasscodeRecord) {
           adminPasscodeRecord = hydrated.adminPasscodeRecord;
@@ -1869,12 +1883,30 @@ export function createApiApp(): express.Express {
     if (!user) {
       const restored = await hydrateSingleUserFromCloud(FIREBASE_RUNTIME_CONFIG, idToken, verified.uid);
       if (restored && restored.user.email.toLowerCase() === email) {
-        dataset.users.push(restored.user);
+        const existingIdx = dataset.users.findIndex(
+          (u) =>
+            u.id === restored.user.id ||
+            u.uid === restored.user.uid ||
+            u.email.toLowerCase() === email
+        );
+        if (existingIdx >= 0) {
+          dataset.users[existingIdx] = {
+            ...dataset.users[existingIdx],
+            ...restored.user,
+            id: dataset.users[existingIdx].id,
+            photoDataUrl: restored.user.photoDataUrl || dataset.users[existingIdx].photoDataUrl || null,
+          };
+          user = dataset.users[existingIdx];
+        } else {
+          dataset.users.push(restored.user);
+          user = restored.user;
+        }
+        dataset.users = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+        user = dataset.users.find((u) => u.id === user!.id || u.email.toLowerCase() === email) || user;
         if (restored.passwordRecord) {
-          userPasswordRecords.set(restored.user.id, restored.passwordRecord);
+          userPasswordRecords.set(user.id, restored.passwordRecord);
         }
         persistAllState();
-        user = restored.user;
       }
     }
 
@@ -2559,8 +2591,8 @@ export function createApiApp(): express.Express {
   // WEBSITE MEDIA MANAGER (SUPER ADMIN ONLY) — Logo, Hero Banner, Dorm Photos
   // =========================================================================
   const DEFAULT_DORM_IMAGES: Record<string, string> = {
-    dorm_putra: '/assets/images/dorm_putra_exterior_1796254993036.jpg',
-    dorm_putri: '/assets/images/dorm_putri_exterior_1796254994268.jpg',
+    dorm_putra: DEFAULT_DORM_PUTRA_IMAGE_URL,
+    dorm_putri: DEFAULT_DORM_PUTRI_IMAGE_URL,
   };
 
   app.put('/api/admin/media', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -2632,8 +2664,8 @@ export function createApiApp(): express.Express {
     const fallbackUrl =
       DEFAULT_DORM_IMAGES[dorm.id] ||
       (dorm.category === 'PUTRI'
-        ? '/assets/images/dorm_putri_exterior_1796254994268.jpg'
-        : '/assets/images/dorm_putra_exterior_1796254993036.jpg');
+        ? DEFAULT_DORM_PUTRI_IMAGE_URL
+        : DEFAULT_DORM_PUTRA_IMAGE_URL);
     dorm.imageUrl = isReset ? fallbackUrl : String(imageDataUrl);
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {
@@ -2751,6 +2783,7 @@ export function createApiApp(): express.Express {
       newUser.uid = provisioned.primaryUid;
     }
     dataset.users.unshift(newUser);
+    dataset.users = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
     if (fbToken) {
       await syncUserAccountToCloud(
         FIREBASE_RUNTIME_CONFIG,

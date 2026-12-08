@@ -1,6 +1,7 @@
 import type { DataProtectionState, SimahadDataset, UserAccount } from '../types/simahad.ts';
 import { ensureReligiousCollections } from './religiousCoaching.ts';
 import { ensureLetterCollections } from './letterAdministration.ts';
+import { normalizeDefaultDormitoryImageUrl } from './mahadDormitoryCatalog.ts';
 
 export const PRIMARY_SUPER_ADMIN_ID = 'usr_super_admin';
 
@@ -58,7 +59,7 @@ export function buildSafeResetDataset(
     return {
       ...d,
       status: prev.status || d.status,
-      imageUrl: prev.imageUrl || d.imageUrl,
+      imageUrl: normalizeDefaultDormitoryImageUrl(d.id, d.category, prev.imageUrl),
     };
   });
 
@@ -102,6 +103,7 @@ function mergeUserFields(primary: UserAccount, duplicate: UserAccount): UserAcco
           : primary.uid || duplicate.uid || primary.id,
     photoDataUrl: primary.photoDataUrl || duplicate.photoDataUrl,
     signatureDataUrl: primary.signatureDataUrl || duplicate.signatureDataUrl,
+    hasSignature: Boolean(primary.hasSignature || duplicate.hasSignature || primary.signatureDataUrl || duplicate.signatureDataUrl),
     updatedAt:
       (primary.updatedAt || '') >= (duplicate.updatedAt || '')
         ? primary.updatedAt || duplicate.updatedAt
@@ -129,7 +131,7 @@ export function deduplicateUsers(
       rawId === PRIMARY_SUPER_ADMIN_ID ||
       (normalizedSuperEmail && rawEmail === normalizedSuperEmail && rawUser.role === 'SUPER_ADMIN')
         ? PRIMARY_SUPER_ADMIN_ID
-        : rawId || rawEmail || `usr_dedup_${byId.size}`;
+        : rawId || (rawEmail ? `usr_email_${rawEmail}` : `usr_dedup_${byId.size}`);
 
     const candidate: UserAccount = canonicalId === rawUser.id ? rawUser : { ...rawUser, id: canonicalId };
     const existing = byId.get(canonicalId);

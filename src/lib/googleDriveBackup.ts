@@ -181,7 +181,15 @@ async function driveJsonFetch<T>(url: string, accessToken: string, init: Request
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Google Drive API gagal (${res.status}): ${errText.slice(0, 180)}`);
+    let cleanMsg = errText.replace(/\s+/g, ' ').trim();
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } | string };
+      if (typeof parsed?.error === 'string') cleanMsg = parsed.error;
+      else if (parsed?.error?.message) cleanMsg = parsed.error.message;
+    } catch {
+      // keep flattened text
+    }
+    throw new Error(`Google Drive API gagal (${res.status}): ${cleanMsg.slice(0, 180)}`);
   }
   if (res.status === 204) {
     return {} as T;

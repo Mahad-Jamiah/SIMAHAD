@@ -22,6 +22,9 @@ import {
   buildOfficialFloors,
   buildOfficialRooms,
   createMudabbirahLantai4User,
+  DEFAULT_DORM_PUTRA_IMAGE_URL,
+  DEFAULT_DORM_PUTRI_IMAGE_URL,
+  normalizeDefaultDormitoryImageUrl,
 } from './mahadDormitoryCatalog';
 import {
   inferNonAsnIdentityType,
@@ -41,9 +44,11 @@ import { createEmptyDataset } from '../../server/demoSeed';
 import {
   buildCandidateAuthEmailsForIdentifier,
   buildSyntheticAuthEmails,
+  extractGoogleErrorSummary,
   mapUserPrivateDoc,
   mapUserPublicDoc,
 } from '../../server/firestoreCloud';
+import { eligiblePermitReviewers } from './letterAdministration';
 import {
   buildAccountApprovalWaUrl,
   buildFirestoreActivityPayload,
@@ -1269,3 +1274,58 @@ test('normalizeIdentityCode and Firestore payload mappers handle punctuation NIP
   assert.equal(annEmpty.title, 'Pengumuman Ma’had');
   assert.equal(annEmpty.content, 'Informasi resmi UPT. Ma’had Al-Jami’ah UIN Kendari.');
 });
+
+test('Official dormitory primary images default to user-supplied campus photos and preserve custom uploads', () => {
+  const dorms = buildOfficialDormitories();
+  assert.equal(dorms.find((d) => d.id === 'dorm_putra')?.imageUrl, DEFAULT_DORM_PUTRA_IMAGE_URL);
+  assert.equal(dorms.find((d) => d.id === 'dorm_putri')?.imageUrl, DEFAULT_DORM_PUTRI_IMAGE_URL);
+
+  assert.equal(
+    normalizeDefaultDormitoryImageUrl('dorm_putra', 'PUTRA', '/assets/images/dorm_putra_exterior_1796254993036.jpg'),
+    DEFAULT_DORM_PUTRA_IMAGE_URL
+  );
+  assert.equal(
+    normalizeDefaultDormitoryImageUrl('dorm_putri', 'PUTRI', '/src/assets/images/dorm_putri_exterior_1796254994268.jpg'),
+    DEFAULT_DORM_PUTRI_IMAGE_URL
+  );
+  assert.equal(
+    normalizeDefaultDormitoryImageUrl('dorm_putra', 'PUTRA', 'data:image/jpeg;base64,CUSTOM_PHOTO'),
+    'data:image/jpeg;base64,CUSTOM_PHOTO'
+  );
+});
+
+test('deduplicateUsers and eligiblePermitReviewers eliminate duplicate usr_2f3e44d32057 keys and extractGoogleErrorSummary avoids raw JSON', () => {
+  const ds = createEmptyDataset();
+  const basePengasuh: UserAccount = {
+    id: 'usr_2f3e44d32057',
+    uid: 'usr_2f3e44d32057',
+    email: 'musyrif.test@uinkendari.ac.id',
+    fullName: 'Ust. Ahmad',
+    gender: 'PUTRA',
+    phone: '081234567890',
+    role: 'PENGASUH',
+    roleLabel: 'Musyrif (Pengasuh Putra)',
+    status: 'ACTIVE',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const duplicateEntry: UserAccount = {
+    ...basePengasuh,
+    uid: 'fb_uid_google_123',
+    updatedAt: '2026-12-08T00:00:00.000Z',
+  };
+  const deduped = deduplicateUsers([ds.users[0], basePengasuh, duplicateEntry]);
+  assert.equal(deduped.filter((u) => u.id === 'usr_2f3e44d32057').length, 1);
+  assert.equal(deduped.find((u) => u.id === 'usr_2f3e44d32057')?.uid, 'fb_uid_google_123');
+
+  const reviewers = eligiblePermitReviewers([basePengasuh, duplicateEntry], 'PUTRA');
+  assert.equal(reviewers.length, 1);
+  assert.equal(reviewers[0].id, 'usr_2f3e44d32057');
+
+  const rawGoogleErr = '{\n  "error": {\n    "code": 400,\n    "message": "INVALID_LOGIN_CREDENTIALS",\n    "status": "INVALID_ARGUMENT"\n  }\n}';
+  const summary = extractGoogleErrorSummary(rawGoogleErr);
+  assert.equal(summary.includes('"error": {'), false);
+  assert.match(summary, /INVALID_LOGIN_CREDENTIALS/);
+});
+
+

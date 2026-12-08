@@ -159,6 +159,15 @@ test('Pimpinan registration with formatted NIP, approval, and NIP login (plus Ad
   });
   assert.equal(mudirLogin.status, 200);
   assert.equal((mudirLogin.body.user as Record<string, unknown>).role, 'PIMPINAN');
+  assert.equal(mudirLogin.body.firebaseAuthEmail, undefined);
+  assert.equal(boot.body.firebaseAuthEmail, undefined);
+
+  const afterState = await apiJson('/api/state', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(afterState.status, 200);
+  const stateUsers = afterState.body.users as Array<{ id: string }>;
+  assert.equal(new Set(stateUsers.map((u) => u.id)).size, stateUsers.length);
 });
 
 test('Rejected registration yields clear rejection status on login attempt', async () => {

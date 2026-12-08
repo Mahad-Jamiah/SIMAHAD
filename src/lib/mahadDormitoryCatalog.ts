@@ -10,6 +10,33 @@ export interface FloorRoomSpec {
   roomNumbers: string[];
 }
 
+export const DEFAULT_HERO_BANNER_URL =
+  '/assets/aistudio/Vibrant_Blue-and-White_Campus_Courtyard_340c6a46.png';
+export const DEFAULT_DORM_PUTRA_IMAGE_URL =
+  '/assets/aistudio/Symmetrical_Blue-and-White_Campus_Building_276c6ca1.png';
+export const DEFAULT_DORM_PUTRI_IMAGE_URL =
+  '/assets/aistudio/Sunlit_Blue-Trimmed_Campus_Building_1cd3c30d.png';
+
+export function normalizeDefaultDormitoryImageUrl(
+  dormitoryId: string,
+  category: 'PUTRA' | 'PUTRI',
+  imageUrl?: string | null
+): string {
+  const trimmed = (imageUrl || '').trim();
+  const defaultUrl =
+    dormitoryId === 'dorm_putri' || category === 'PUTRI'
+      ? DEFAULT_DORM_PUTRI_IMAGE_URL
+      : DEFAULT_DORM_PUTRA_IMAGE_URL;
+  if (
+    !trimmed ||
+    trimmed.includes('/assets/images/dorm_putra_exterior_') ||
+    trimmed.includes('/assets/images/dorm_putri_exterior_')
+  ) {
+    return defaultUrl;
+  }
+  return trimmed;
+}
+
 export const OFFICIAL_FLOOR_SPECS: FloorRoomSpec[] = [
   // Ma’had Putra — 3 Lantai (43 kamar: 1..13, 14..28, 29..43)
   {
@@ -94,7 +121,7 @@ export function buildOfficialDormitories(): Dormitory[] {
       category: 'PUTRA',
       status: 'AKTIF',
       addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Gedung Putra (3 Lantai, 43 Kamar)',
-      imageUrl: '/assets/images/dorm_putra_exterior_1796254993036.jpg',
+      imageUrl: DEFAULT_DORM_PUTRA_IMAGE_URL,
     },
     {
       id: 'dorm_putri',
@@ -103,7 +130,7 @@ export function buildOfficialDormitories(): Dormitory[] {
       category: 'PUTRI',
       status: 'AKTIF',
       addressNote: 'Kompleks Ma’had Al-Jami’ah UIN Kendari — Gedung Putri (4 Lantai, 45 Kamar)',
-      imageUrl: '/assets/images/dorm_putri_exterior_1796254994268.jpg',
+      imageUrl: DEFAULT_DORM_PUTRI_IMAGE_URL,
     },
   ];
 }

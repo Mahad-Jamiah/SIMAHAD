@@ -27,6 +27,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { DEFAULT_HERO_BANNER_URL } from '../lib/mahadDormitoryCatalog';
 import {
   Bar,
   BarChart,
@@ -344,7 +345,7 @@ export function AuditLogsPage() {
 // ============================================================================
 // SYSTEM SETTINGS, OFFICIAL LOGO UPLOAD, RBAC & DEMO SEEDER PAGE
 // ============================================================================
-const DEFAULT_HERO_BANNER = '/assets/images/hero_campus_mahad_1796254993656.jpg';
+const DEFAULT_HERO_BANNER = DEFAULT_HERO_BANNER_URL;
 
 function compressImageToDataUrl(file: File, maxWidth: number, isLogo: boolean): Promise<string> {
   return new Promise((resolve, reject) => {

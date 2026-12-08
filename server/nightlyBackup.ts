@@ -142,12 +142,26 @@ function createDriveAuth(env: NodeJS.ProcessEnv, problems: string[]): DriveAuth 
   return null;
 }
 
+function summarizeDriveBody(body: string): string {
+  const trimmed = (body || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as { error?: { message?: string } | string };
+    if (typeof parsed?.error === 'string') return parsed.error.slice(0, 160);
+    if (parsed?.error?.message) return parsed.error.message.slice(0, 160);
+  } catch {
+    // not JSON
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 160);
+}
+
 async function driveJson<T>(auth: DriveAuth, url: string, init: RequestInit = {}): Promise<T> {
   const token = await auth.getToken();
   const res = await fetchWithTimeout(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${token}` } }, 120_000);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new Error(`Google Drive menjawab HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}`);
+    const summary = summarizeDriveBody(body);
+    throw new Error(`Google Drive menjawab HTTP ${res.status}${summary ? `: ${summary}` : ''}`);
   }
   const text = await res.text();
   return (text ? JSON.parse(text) : {}) as T;
@@ -173,10 +187,11 @@ async function uploadToDrive(auth: DriveAuth, folderId: string, name: string, da
   const location = start.headers.get('location');
   if (!start.ok || !location) {
     const body = await start.text().catch(() => '');
+    const summary = summarizeDriveBody(body);
     throw new Error(
       start.status === 404
         ? 'Folder Google Drive (DRIVE_BACKUP_FOLDER_ID) tidak ditemukan atau belum dibagikan ke akun pengunggah.'
-        : `Google Drive menolak unggahan (HTTP ${start.status}${body ? `: ${body.slice(0, 160)}` : ''}).`
+        : `Google Drive menolak unggahan (HTTP ${start.status}${summary ? `: ${summary}` : ''}).`
     );
   }
   const put = await fetchWithTimeout(
