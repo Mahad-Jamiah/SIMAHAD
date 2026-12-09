@@ -1,6 +1,7 @@
 import type { DataProtectionState, SimahadDataset, UserAccount } from '../types/simahad.ts';
 import { ensureReligiousCollections } from './religiousCoaching.ts';
 import { ensureLetterCollections } from './letterAdministration.ts';
+import { ensureFinalExamCollections } from './finalExam.ts';
 import { normalizeDefaultDormitoryImageUrl } from './mahadDormitoryCatalog.ts';
 
 export const PRIMARY_SUPER_ADMIN_ID = 'usr_super_admin';
@@ -164,6 +165,7 @@ export function enforceCoreProtectionInvariants(
   }
   ensureReligiousCollections(dataset, nowIso);
   ensureLetterCollections(dataset, nowIso);
+  ensureFinalExamCollections(dataset, nowIso);
 
   const normalizedEmail = primarySuperAdminEmail.trim().toLowerCase();
   dataset.users = deduplicateUsers(dataset.users, normalizedEmail);

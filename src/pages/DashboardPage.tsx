@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { ReligiousSummaryPanel } from '../components/ReligiousSummaryPanel';
-import { todayWitaDate } from '../lib/religiousCoaching';
 import { countAttendances } from '../lib/attendanceStats';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { AlumniPortalView } from './GraduationAlumniPage';
@@ -211,7 +210,7 @@ export default function DashboardPage() {
     const room = dataset.rooms.find((r) => r.id === me?.roomId);
     const fac = dataset.faculties.find((f) => f.id === me?.facultyId);
     const prodi = dataset.studyPrograms.find((p) => p.id === me?.studyProgramId);
-    const publishedEval = dataset.evaluationRecords.find((e) => e.status === 'DIPUBLIKASIKAN');
+    const myExamScore = (dataset.finalExamScores ?? []).find((e) => e.studentId === me?.id);
     const openSessions = dataset.attendanceSessions.filter((s) => s.status === 'OPEN');
     const mahasantriActivities = getAttendanceBasisActivitiesForStudent(dataset.activities, me).slice(0, 4);
 
@@ -264,9 +263,9 @@ export default function DashboardPage() {
           <StatCard label="Status Pembinaan" value={me?.coachingStatus || 'AKTIF'} sub={me?.kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Reguler'} />
           <StatCard label="Pengajuan Izin" value={dataset.permissionRequests.length} sub={`${metrics.pendingPermissions} menunggu proses`} />
           <StatCard
-            label="Nilai LHPM Terbaru"
-            value={publishedEval?.finalScore ?? '-'}
-            sub={publishedEval ? publishedEval.predicate : 'Belum dipublikasikan'}
+            label="Rata-Rata Ujian Akhir"
+            value={myExamScore?.averageScore !== null && myExamScore?.averageScore !== undefined ? myExamScore.averageScore : '-'}
+            sub={myExamScore?.predicate || 'Belum dinilai'}
           />
         </div>
 
@@ -284,22 +283,6 @@ export default function DashboardPage() {
               className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap text-center"
             >
               Buka Pemindai QR
-            </Link>
-          </div>
-        )}
-
-        {me && !dataset.mutabaahEntries.some((e) => e.studentId === me.id && e.date === todayWitaDate()) && (
-          <div className="bg-white border border-[#D97706]/40 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-[#D97706]">Pengingat Harian</p>
-              <p className="text-sm font-semibold text-[#1E293B]">Mutaba’ah yaumiyah hari ini belum diisi</p>
-              <p className="text-xs text-[#64748B]">Catat salat wajib, tilawah, dan amalan sunnah Anda hari ini.</p>
-            </div>
-            <Link
-              to="/app/pembinaan-keagamaan/mutabaah"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap text-center"
-            >
-              Isi Mutaba’ah
             </Link>
           </div>
         )}
@@ -453,15 +436,18 @@ export default function DashboardPage() {
             </div>
             <Building2 className="w-5 h-5 text-[#0075BA]" />
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex items-center justify-between">
+          <Link
+            to="/app/ujian-wisuda"
+            className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex items-center justify-between hover:border-[#0075BA]/50 transition-colors"
+          >
             <div>
-              <p className="text-xs text-[#64748B]">LHPM Dipublikasikan</p>
+              <p className="text-xs text-[#64748B]">Lulus Ujian Akhir</p>
               <p className="text-lg font-bold text-[#1E293B] tabular-nums">
-                {dataset.evaluationRecords.filter((e) => e.status === 'DIPUBLIKASIKAN').length}
+                {(dataset.finalExamScores ?? []).filter((e) => e.passedAll).length}
               </p>
             </div>
             <Award className="w-5 h-5 text-[#B48907]" />
-          </div>
+          </Link>
         </div>
       )}
 
@@ -603,10 +589,10 @@ export default function DashboardPage() {
             </div>
           </div>
           <Link
-            to="/app/evaluasi"
+            to="/app/ujian-wisuda"
             className="px-4 py-2 text-xs font-semibold text-[#005F99] border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
           >
-            Tinjau Evaluasi Pembinaan
+            Tinjau Ujian Akhir &amp; Wisuda
           </Link>
         </div>
       )}

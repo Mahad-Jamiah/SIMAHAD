@@ -22,6 +22,7 @@ const REFERENCE_COLLECTIONS = new Set([
   'activityCategories',
   'disciplineRules',
   'evaluationIndicators',
+  'finalExamSubjects',
 ]);
 
 export interface DemoPurgeResult {

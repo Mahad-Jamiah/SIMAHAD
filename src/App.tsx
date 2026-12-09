@@ -14,13 +14,12 @@ import ActivitiesPage from './pages/ActivitiesPage';
 import QrAttendancePage from './pages/QrAttendancePage';
 import DisciplinePage from './pages/DisciplinePage';
 import JournalsPage from './pages/JournalsPage';
-import EvaluationsPage from './pages/EvaluationsPage';
+import { FinalExamGraduationPage } from './pages/FinalExamGraduationPage';
 import LettersPage from './pages/LettersPage';
 import AnnouncementsPage from './pages/AnnouncementsPage';
 import TahfidzPage from './pages/TahfidzPage';
 import HalaqahPage from './pages/HalaqahPage';
 import LanguageProgramPage from './pages/LanguageProgramPage';
-import MutabaahPage from './pages/MutabaahPage';
 import PembinaanKeagamaanPage, { ReligiousProgramIndex } from './pages/PembinaanKeagamaanPage';
 import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
@@ -146,7 +145,15 @@ function SimahadRouter() {
               </ProtectedRoute>
             }
           />
-          <Route path="evaluasi" element={<EvaluationsPage />} />
+          <Route
+            path="ujian-wisuda"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI', 'ALUMNI']}>
+                <FinalExamGraduationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="evaluasi" element={<Navigate to="/app/ujian-wisuda" replace />} />
           <Route
             path="pembinaan-keagamaan"
             element={
@@ -159,13 +166,13 @@ function SimahadRouter() {
             <Route path="tahfidz" element={<TahfidzPage />} />
             <Route path="halaqah" element={<HalaqahPage />} />
             <Route path="program-bahasa" element={<LanguageProgramPage />} />
-            <Route path="mutabaah" element={<MutabaahPage />} />
+            <Route path="mutabaah" element={<Navigate to="/app/pembinaan-keagamaan/tahfidz" replace />} />
           </Route>
           {/* Alamat lama (sebelum digabung ke satu menu) tetap diarahkan ke tab yang sesuai */}
           <Route path="tahfidz" element={<Navigate to="/app/pembinaan-keagamaan/tahfidz" replace />} />
           <Route path="halaqah" element={<Navigate to="/app/pembinaan-keagamaan/halaqah" replace />} />
           <Route path="program-bahasa" element={<Navigate to="/app/pembinaan-keagamaan/program-bahasa" replace />} />
-          <Route path="mutabaah" element={<Navigate to="/app/pembinaan-keagamaan/mutabaah" replace />} />
+          <Route path="mutabaah" element={<Navigate to="/app/pembinaan-keagamaan/tahfidz" replace />} />
           <Route
             path="persuratan"
             element={

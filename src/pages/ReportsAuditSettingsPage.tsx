@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -8,6 +9,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  GraduationCap,
   HardDrive,
   Image as ImageIcon,
   KeyRound,
@@ -43,11 +45,6 @@ import { deduplicateUsers, isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { countAttendances, presentRate, sumCounts } from '../lib/attendanceStats';
-import {
-  exportCleanCsvFile,
-  exportStyledExcelWorkbook,
-  type ExcelColumnSpec,
-} from '../lib/excelExport';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
 import { isDataProtectionLocked, isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
 import {
@@ -111,66 +108,6 @@ export function ReportsPage() {
   if (loading || !dataset || !summary) return <LoadingSkeleton rows={6} />;
   const summaryStudentIds = new Set(summary.students.map((s) => s.id));
 
-  async function exportReportExcel(format: 'xlsx' | 'csv') {
-    const columns: ExcelColumnSpec[] = [
-      { header: 'No.', key: 'no', width: 6, align: 'center' },
-      { header: 'NIM', key: 'nim', width: 15, align: 'center' },
-      { header: 'Nama Mahasantri', key: 'nama', minWidth: 24, maxWidth: 34 },
-      { header: 'L/P', key: 'gender', width: 10, align: 'center' },
-      { header: 'Status Pembinaan', key: 'status', width: 16, align: 'center' },
-      { header: 'Status KIP', key: 'kip', width: 14, align: 'center' },
-      { header: 'Total Sesi', key: 'totalSesi', width: 12, align: 'center' },
-      { header: 'Hadir / Terlambat', key: 'hadirCount', width: 16, align: 'center' },
-      { header: 'Kehadiran (%)', key: 'kehadiranPct', width: 15, align: 'center' },
-    ];
-    const rows = summary!.students.map((s, idx) => {
-      const sAtt = summary!.byStudent[s.id] ?? { total: 0, HADIR: 0, TERLAMBAT: 0 };
-      const h = sAtt.HADIR + sAtt.TERLAMBAT;
-      const pct = sAtt.total > 0 ? Math.round((h / sAtt.total) * 100) : 0;
-      return {
-        no: idx + 1,
-        nim: s.nim,
-        nama: s.fullName,
-        gender: s.gender,
-        status: s.coachingStatus,
-        kip: s.kipStatus,
-        totalSesi: sAtt.total,
-        hadirCount: h,
-        kehadiranPct: `${pct}%`,
-      };
-    });
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    if (format === 'xlsx') {
-      await exportStyledExcelWorkbook({
-        fileName: `Laporan_SIMAHAD_${dateStamp}.xlsx`,
-        sheets: [
-          {
-            name: 'Rekap Pembinaan',
-            title: 'LAPORAN MONITORING & REKAPITULASI PEMBINAAN MAHASANTRI',
-            subtitle: `Periode: ${dataset!.institution.activePeriod} · Total Mahasantri Terfilter: ${rows.length} · Rata-rata Kehadiran: ${summary!.rate}%`,
-            columns,
-            rows,
-            summaryRow: {
-              no: '',
-              nim: 'TOTAL',
-              nama: `${rows.length} Mahasantri`,
-              totalSesi: summary!.totalRecords,
-              hadirCount: summary!.hadir + summary!.terlambat,
-              kehadiranPct: `${summary!.rate}%`,
-            },
-          },
-        ],
-      });
-    } else {
-      exportCleanCsvFile(`Laporan_SIMAHAD_${dateStamp}.csv`, columns, rows);
-    }
-    void apiFetch('/api/audit/export', {
-      method: 'POST',
-      body: JSON.stringify({ reportName: 'Laporan Monitoring Pembinaan', format: format.toUpperCase() }),
-    }).catch(() => {});
-    pushToast('success', `Laporan berhasil diekspor ke ${format.toUpperCase()} dengan layout rapi.`);
-  }
-
   function exportReportPdf() {
     const inst = dataset!.institution;
     const pdf = new jsPDF();
@@ -206,9 +143,9 @@ export function ReportsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 no-print">
         <div>
-          <h1 className="text-xl font-bold text-[#093F69]">Monitoring &amp; Pelaporan Terpadu</h1>
+          <h1 className="text-xl font-bold text-[#093F69]">Monitoring &amp; Statistik Pimpinan</h1>
           <p className="text-xs text-[#64748B]">
-            Seluruh total dan persentase dihitung langsung dari rekaman database aktual. Aktivitas ekspor tercatat pada Audit Log.
+            Fokus pada grafik statistik pimpinan, ringkasan PDF eksekutif, dan riwayat presensi berkala. Unduhan Excel database induk dan sertifikat wisuda terpusat di Database &amp; Alumni serta Ujian Akhir &amp; Wisuda.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -217,29 +154,39 @@ export function ReportsPage() {
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-slate-200 bg-white rounded-lg hover:bg-slate-50"
           >
-            <Printer className="w-3.5 h-3.5" /> Print Preview
-          </button>
-          <button
-            type="button"
-            onClick={() => void exportReportExcel('csv')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-slate-200 bg-white rounded-lg hover:bg-slate-50"
-          >
-            <Download className="w-3.5 h-3.5" /> CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void exportReportExcel('xlsx')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-[#005F99]/30 text-[#005F99] bg-white rounded-lg hover:bg-slate-50"
-          >
-            <Download className="w-3.5 h-3.5" /> Excel
+            <Printer className="w-3.5 h-3.5" /> Cetak Ringkasan
           </button>
           <button
             type="button"
             onClick={exportReportPdf}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
           >
-            <Download className="w-3.5 h-3.5" /> PDF
+            <Download className="w-3.5 h-3.5" /> Ringkasan PDF
           </button>
+        </div>
+      </div>
+
+      {/* Shortcut ke Pusat Unduhan Excel */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
+        <div className="text-xs text-[#475569]">
+          <p className="font-semibold text-[#093F69]">Pusat Unduhan Database &amp; Sertifikat Wisuda (Excel)</p>
+          <p className="mt-0.5">
+            Untuk mengunduh database lengkap mahasantri, output alumni, atau data sertifikat wisuda (Putra/Putri), buka menu terpusat di samping.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            to="/app/database-alumni"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#093F69] bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+          >
+            <Database className="w-3.5 h-3.5" /> Database &amp; Alumni
+          </Link>
+          <Link
+            to="/app/ujian-wisuda"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#093F69] rounded-lg hover:bg-[#073153]"
+          >
+            <GraduationCap className="w-3.5 h-3.5" /> Ujian Akhir &amp; Wisuda
+          </Link>
         </div>
       </div>
 

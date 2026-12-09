@@ -385,7 +385,7 @@ export default function ActivitiesPage() {
           {form.categoryId === 'cat_lain' && (
             <div>
               <label className="block font-medium mb-1 text-[#093F69]">
-                Nama Kategori / Jenis Kegiatan (Isian Manual) <span className="text-red-600">*</span>
+                Nama Kategori / Jenis Kegiatan <span className="text-red-600">*</span>
               </label>
               <input
                 type="text"

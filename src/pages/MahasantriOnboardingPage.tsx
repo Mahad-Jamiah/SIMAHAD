@@ -1213,7 +1213,7 @@ export default function MahasantriOnboardingPage() {
                 {form.quranMemorizationCategory === 'Lainnya' && (
                   <div className="pt-1">
                     <label htmlFor="ob-quran-custom" className="block font-medium text-[#1E293B] mb-1">
-                      Pengisian Manual Hafalan Al-Qur’an <span className="text-[#DC2626]">*</span>
+                      Keterangan Hafalan Al-Qur’an <span className="text-[#DC2626]">*</span>
                     </label>
                     <input
                       id="ob-quran-custom"
@@ -1267,7 +1267,7 @@ export default function MahasantriOnboardingPage() {
                 {form.hadithMemorizationCategory === 'Lainnya' && (
                   <div className="pt-1">
                     <label htmlFor="ob-hadith-custom" className="block font-medium text-[#1E293B] mb-1">
-                      Pengisian Manual Hafalan Hadits <span className="text-[#DC2626]">*</span>
+                      Keterangan Hafalan Hadits <span className="text-[#DC2626]">*</span>
                     </label>
                     <input
                       id="ob-hadith-custom"
@@ -1314,7 +1314,7 @@ export default function MahasantriOnboardingPage() {
               {form.foreignLanguages.includes('Lainnya') && (
                 <div>
                   <label htmlFor="ob-lang-custom" className="block font-medium text-[#1E293B] mb-1">
-                    Pengisian Manual Bahasa Asing Lainnya <span className="text-[#DC2626]">*</span>
+                    Bahasa Asing Lainnya <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     id="ob-lang-custom"
@@ -1332,7 +1332,7 @@ export default function MahasantriOnboardingPage() {
             {/* C. Olahraga */}
             <div className="space-y-2 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
               <label htmlFor="ob-sports" className="block font-semibold text-[#093F69]">
-                C. Bidang Olahraga (Pengisian Manual)
+                C. Bidang Olahraga
               </label>
               <input
                 id="ob-sports"

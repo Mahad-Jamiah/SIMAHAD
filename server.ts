@@ -123,8 +123,24 @@ import {
   validateParentWhatsappNumbers,
   validateStudentInterests,
 } from './src/lib/studentCoachingHelpers.ts';
+import {
+  ACHIEVEMENT_LEVEL_OPTIONS,
+  FINAL_EXAM_PASSING_SCORE,
+  buildFinalExamScoreRecord,
+  ensureFinalExamCollections,
+  evaluateStudentFinalExam,
+  findPrimaryMudir,
+  formatAchievementLevel,
+  generateTranscriptDocumentNumber,
+  isMudirAccount,
+  parseExamScoreInput,
+  validateAchievementEvidenceAttachment,
+} from './src/lib/finalExam.ts';
 import type {
   AccountRegistrationRequest,
+  Achievement,
+  AchievementLevel,
+  AchievementVerificationStatus,
   Activity,
   Announcement,
   AttendanceRecord,
@@ -132,9 +148,13 @@ import type {
   AuditLog,
   CoachingJournal,
   EvaluationStatus,
+  FinalExamScoreRecord,
+  FinalExamSubject,
+  FinalExamTranscriptRequest,
   HalaqahAttendance,
   HalaqahGroup,
   HalaqahMeeting,
+  MudirContactInfo,
   LanguageLevelAssignment,
   LanguageRecord,
   MutabaahEntry,
@@ -744,6 +764,29 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     return visibleStudentIds.has(ev.studentId);
   });
 
+  ensureFinalExamCollections(dataset);
+  const visibleFinalExamScores =
+    user.role === 'MUDABBIR'
+      ? []
+      : dataset.finalExamScores.filter((rec) => {
+          if (user.role === 'MAHASANTRI' || user.role === 'ALUMNI') {
+            return rec.studentId === user.studentId;
+          }
+          if (isGlobalViewer) return true;
+          return visibleStudentIds.has(rec.studentId);
+        });
+
+  const visibleFinalExamTranscriptRequests =
+    user.role === 'MUDABBIR'
+      ? []
+      : dataset.finalExamTranscriptRequests.filter((reqItem) => {
+          if (user.role === 'MAHASANTRI' || user.role === 'ALUMNI') {
+            return reqItem.studentId === user.studentId;
+          }
+          if (isGlobalViewer) return true;
+          return visibleStudentIds.has(reqItem.studentId);
+        });
+
   const visibleSessions = dataset.attendanceSessions.filter((sess) => {
     // Pimpinan tidak menggunakan fitur QR Presensi
     if (user.role === 'PIMPINAN') return false;
@@ -882,6 +925,27 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     coachingJournals: visibleJournals,
     evaluationIndicators: dataset.evaluationIndicators,
     evaluationRecords: visibleEvaluations,
+    finalExamSubjects: user.role === 'MUDABBIR' ? [] : dataset.finalExamSubjects,
+    finalExamScores: visibleFinalExamScores,
+    finalExamTranscriptRequests: visibleFinalExamTranscriptRequests,
+    mudirContact: (() => {
+      const mudir = findPrimaryMudir(canonicalUsers);
+      if (!mudir) {
+        return {
+          name: dataset.institution.leaderName,
+          title: dataset.institution.leaderTitle,
+          nip: dataset.institution.leaderNip,
+          phone: normalizeWhatsappNumber(dataset.institution.phone),
+        } as MudirContactInfo;
+      }
+      return {
+        userId: mudir.id,
+        name: mudir.fullName,
+        title: signerTitleFor(mudir, dataset.institution.unitName.replace(/^UPT\.\s*/i, '')),
+        nip: mudir.nip || mudir.identityNumber || dataset.institution.leaderNip,
+        phone: normalizeWhatsappNumber(mudir.phone),
+      } as MudirContactInfo;
+    })(),
     letters: visibleLetters,
     permitNumbering: dataset.permitNumbering,
     systemNotice: cloudStore.blocksWrites
@@ -4600,7 +4664,27 @@ export function createApiApp(): express.Express {
       });
       return;
     }
-    res.status(404).json({ error: 'Surat dengan kode verifikasi ini tidak ditemukan atau belum diterbitkan.' });
+    ensureFinalExamCollections(dataset);
+    const transcript = dataset.finalExamTranscriptRequests.find(
+      (tr) => tr.verificationCode === code && tr.status === 'DISAHKAN'
+    );
+    if (transcript) {
+      res.json({
+        valid: true,
+        kind: 'SURAT_RESMI',
+        number: transcript.documentNumber || '-',
+        type: 'Kartu Hasil Evaluasi Akhir Pembinaan Mahasantri',
+        subjectName: transcript.studentName,
+        subjectId: maskNim(transcript.nim),
+        issuedAt: transcript.signedAt,
+        signerName: transcript.signer?.name ?? dataset.institution.leaderName,
+        signerTitle: transcript.signer?.title ?? dataset.institution.leaderTitle,
+        status: 'DISAHKAN',
+        institution: dataset.institution.unitName,
+      });
+      return;
+    }
+    res.status(404).json({ error: 'Dokumen dengan kode verifikasi ini tidak ditemukan atau belum diterbitkan.' });
   });
 
   // =========================================================================
@@ -4679,36 +4763,178 @@ export function createApiApp(): express.Express {
     res.json({ violation: vio, parentWhatsapp });
   });
 
-  app.post('/api/discipline/achievements', requireAuth, requireRoles('PENGASUH', 'PIMPINAN', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
-    const actor = req.currentUser!;
-    const student = dataset.students.find((s) => s.id === req.body?.studentId);
-    const title = sanitizePlainText(req.body?.title ?? '', 180);
-    if (!student || title.length < 4) {
-      res.status(400).json({ error: 'Mahasantri dan judul prestasi wajib diisi.' });
-      return;
+  app.post(
+    '/api/discipline/achievements',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'PIMPINAN', 'MUDABBIR', 'MAHASANTRI'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const isSelfSubmission = actor.role === 'MAHASANTRI';
+      const student = isSelfSubmission
+        ? dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id)
+        : dataset.students.find((s) => s.id === req.body?.studentId);
+      const title = sanitizePlainText(req.body?.title ?? '', 180);
+      if (!student || title.length < 3) {
+        res.status(400).json({ error: 'Mahasantri dan jenis/judul prestasi wajib diisi.' });
+        return;
+      }
+      if (!isSelfSubmission && actor.role === 'PENGASUH' && actor.scopeDormitoryId && student.dormitoryId !== actor.scopeDormitoryId) {
+        res.status(403).json({ error: 'Anda hanya dapat mencatat prestasi mahasantri di asrama binaan Anda.' });
+        return;
+      }
+      if (!isSelfSubmission && actor.role === 'MUDABBIR' && actor.scopeFloorId && student.floorId !== actor.scopeFloorId) {
+        res.status(403).json({ error: 'Anda hanya dapat mencatat prestasi mahasantri pada lantai binaan Anda.' });
+        return;
+      }
+
+      const validLevels = new Set<string>(ACHIEVEMENT_LEVEL_OPTIONS.map((o) => o.value).concat(['REGIONAL']));
+      const rawLevel = String(req.body?.level ?? 'MAHAD').trim().toUpperCase();
+      const level = (validLevels.has(rawLevel) ? rawLevel : 'MAHAD') as AchievementLevel;
+      const customLevel = level === 'LAINNYA' ? sanitizePlainText(req.body?.customLevel ?? '', 80) : '';
+      if (level === 'LAINNYA' && customLevel.length < 2) {
+        res.status(400).json({ error: 'Mohon isi tingkat prestasi manual jika memilih opsi Lainnya.' });
+        return;
+      }
+
+      const rank = sanitizePlainText(req.body?.rank ?? '', 80);
+      let validatedEvidence: { fileName: string; mimeType: string; dataUrl: string } | null = null;
+      if (typeof req.body?.evidenceDataUrl === 'string' && req.body.evidenceDataUrl.trim()) {
+        const evidenceCheck = validateAchievementEvidenceAttachment({
+          fileName: typeof req.body?.evidenceFileName === 'string' ? req.body.evidenceFileName : undefined,
+          mimeType: typeof req.body?.evidenceMimeType === 'string' ? req.body.evidenceMimeType : undefined,
+          dataUrl: req.body.evidenceDataUrl,
+        });
+        if (!evidenceCheck.ok) {
+          res.status(400).json({ error: evidenceCheck.error });
+          return;
+        }
+        validatedEvidence = {
+          fileName: evidenceCheck.fileName,
+          mimeType: evidenceCheck.mimeType,
+          dataUrl: evidenceCheck.dataUrl,
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const verificationStatus: AchievementVerificationStatus = isSelfSubmission ? 'MENUNGGU_VERIFIKASI' : 'TERVERIFIKASI';
+      const ach: Achievement = {
+        id: `ach_${crypto.randomBytes(5).toString('hex')}`,
+        studentId: student.id,
+        studentName: student.fullName,
+        nim: student.nim,
+        floorId: student.floorId,
+        title,
+        category: sanitizePlainText(req.body?.category || 'Prestasi Pembinaan', 80),
+        level,
+        customLevel: customLevel || undefined,
+        rank: rank || undefined,
+        date: sanitizePlainText(req.body?.date || todayWitaDate(), 20),
+        description: sanitizePlainText(req.body?.description || '', 500),
+        recordedBy: actor.fullName,
+        submittedByRole: actor.role,
+        evidenceFileName: validatedEvidence?.fileName,
+        evidenceMimeType: validatedEvidence?.mimeType,
+        evidenceDataUrl: validatedEvidence?.dataUrl,
+        verificationStatus,
+        verifiedBy: isSelfSubmission ? undefined : actor.id,
+        verifiedByName: isSelfSubmission ? undefined : actor.fullName,
+        verifiedAt: isSelfSubmission ? undefined : nowIso,
+      };
+      dataset.achievements.unshift(ach);
+      appendAudit(
+        actor,
+        isSelfSubmission ? 'ACHIEVEMENT_SELF_SUBMITTED' : 'ACHIEVEMENT_RECORDED',
+        'ACHIEVEMENT',
+        isSelfSubmission
+          ? `Mahasantri ${student.fullName} mengirim ajuan prestasi "${title}" (${formatAchievementLevel(level, customLevel)}).`
+          : `Mencatat prestasi "${title}" untuk ${student.fullName}.`
+      );
+
+      if (isSelfSubmission) {
+        const reviewerTargets = dataset.users.filter(
+          (u) =>
+            u.status === 'ACTIVE' &&
+            (u.role === 'SUPER_ADMIN' ||
+              u.role === 'ADMIN_OPERATOR' ||
+              (u.role === 'PENGASUH' && (!u.scopeDormitoryId || u.scopeDormitoryId === student.dormitoryId)))
+        );
+        for (const target of reviewerTargets.slice(0, 8)) {
+          dataset.notifications.unshift({
+            id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+            userId: target.id,
+            title: 'Ajuan Prestasi Baru dari Mahasantri',
+            message: `${student.fullName} (${student.nim}) mengajukan prestasi "${title}"${rank ? ` — ${rank}` : ''} untuk diverifikasi.`,
+            type: 'PEMBINAAN',
+            read: false,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      const parentWhatsapp = isSelfSubmission
+        ? null
+        : buildParentCoachingWaPlan(actor, student, 'PRESTASI', {
+            title: `${title} (${ach.category} — Tingkat ${formatAchievementLevel(ach.level, ach.customLevel)})`,
+            note: ach.description || `Ananda meraih prestasi ${title}.`,
+            dateLabel: ach.date,
+          });
+      res.status(201).json({ achievement: ach, parentWhatsapp });
     }
-    const ach = {
-      id: `ach_${crypto.randomBytes(5).toString('hex')}`,
-      studentId: student.id,
-      studentName: student.fullName,
-      nim: student.nim,
-      floorId: student.floorId,
-      title,
-      category: sanitizePlainText(req.body?.category || 'Prestasi Pembinaan', 80),
-      level: (['MAHAD', 'KAMPUS', 'REGIONAL', 'NASIONAL'].includes(req.body?.level) ? req.body.level : 'MAHAD') as 'MAHAD' | 'KAMPUS' | 'REGIONAL' | 'NASIONAL',
-      date: sanitizePlainText(req.body?.date || new Date().toISOString().slice(0, 10), 20),
-      description: sanitizePlainText(req.body?.description || '', 400),
-      recordedBy: actor.fullName,
-    };
-    dataset.achievements.unshift(ach);
-    appendAudit(actor, 'ACHIEVEMENT_RECORDED', 'ACHIEVEMENT', `Mencatat prestasi ${title} untuk ${student.fullName}.`);
-    const parentWhatsapp = buildParentCoachingWaPlan(actor, student, 'PRESTASI', {
-      title: `${title} (${ach.category} — Tingkat ${ach.level})`,
-      note: ach.description || `Ananda meraih prestasi ${title}.`,
-      dateLabel: ach.date,
-    });
-    res.status(201).json({ achievement: ach, parentWhatsapp });
-  });
+  );
+
+  app.post(
+    '/api/discipline/achievements/:id/verify',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const ach = dataset.achievements.find((item) => item.id === req.params.id);
+      if (!ach) {
+        res.status(404).json({ error: 'Data prestasi tidak ditemukan.' });
+        return;
+      }
+      const student = dataset.students.find((s) => s.id === ach.studentId);
+      if (actor.role === 'PENGASUH' && actor.scopeDormitoryId && student && student.dormitoryId !== actor.scopeDormitoryId) {
+        res.status(403).json({ error: 'Anda hanya dapat memverifikasi prestasi mahasantri di asrama binaan Anda.' });
+        return;
+      }
+      const decision = String(req.body?.decision ?? '').toUpperCase();
+      if (decision !== 'TERVERIFIKASI' && decision !== 'DITOLAK') {
+        res.status(400).json({ error: 'Keputusan verifikasi harus TERVERIFIKASI atau DITOLAK.' });
+        return;
+      }
+      const note = sanitizePlainText(req.body?.note ?? '', 300);
+      const nowIso = new Date().toISOString();
+      ach.verificationStatus = decision as AchievementVerificationStatus;
+      ach.verifiedBy = actor.id;
+      ach.verifiedByName = actor.fullName;
+      ach.verifiedAt = nowIso;
+      ach.verificationNote = note || undefined;
+
+      if (student?.userId) {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: student.userId,
+          title: decision === 'TERVERIFIKASI' ? 'Prestasi Pribadi Terverifikasi' : 'Ajuan Prestasi Perlu Perbaikan',
+          message:
+            decision === 'TERVERIFIKASI'
+              ? `Prestasi "${ach.title}" Anda telah diverifikasi oleh ${actor.fullName}.`
+              : `Ajuan prestasi "${ach.title}" ditolak oleh ${actor.fullName}.${note ? ` Catatan: ${note}` : ''}`,
+          type: 'PEMBINAAN',
+          read: false,
+          createdAt: nowIso,
+        });
+      }
+
+      appendAudit(
+        actor,
+        decision === 'TERVERIFIKASI' ? 'ACHIEVEMENT_VERIFIED' : 'ACHIEVEMENT_REJECTED',
+        'ACHIEVEMENT',
+        `Memverifikasi prestasi "${ach.title}" (${ach.studentName}) → ${decision}.`
+      );
+      res.json({ achievement: ach });
+    }
+  );
 
   // =========================================================================
   // COACHING JOURNALS (GENERAL VS CONFIDENTIAL INDIVIDUAL)
@@ -5419,6 +5645,564 @@ export function createApiApp(): express.Express {
     );
     res.json({ evaluation: ev });
   });
+
+  // =========================================================================
+  // UJIAN AKHIR MAHASANTRI & DATA WISUDA
+  // =========================================================================
+  const recomputeAllFinalExamScores = (nowIso: string) => {
+    ensureFinalExamCollections(dataset, nowIso);
+    const activeSubjectIds = new Set(dataset.finalExamSubjects.map((s) => s.id));
+    dataset.finalExamScores = dataset.finalExamScores.map((rec) => {
+      const stu = dataset.students.find((s) => s.id === rec.studentId);
+      const cleanedScores: Record<string, number | null> = {};
+      for (const [subjId, val] of Object.entries(rec.scores || {})) {
+        if (activeSubjectIds.has(subjId)) cleanedScores[subjId] = val;
+      }
+      return buildFinalExamScoreRecord({
+        id: rec.id,
+        student: stu ?? {
+          id: rec.studentId,
+          fullName: rec.studentName,
+          nim: rec.nim,
+        },
+        scores: cleanedScores,
+        subjects: dataset.finalExamSubjects,
+        updatedBy: rec.updatedBy,
+        updatedByName: rec.updatedByName,
+        updatedAt: rec.updatedAt || nowIso,
+      });
+    });
+  };
+
+  app.post(
+    '/api/final-exams/subjects',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const name = sanitizePlainText(req.body?.name ?? '', 120);
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Nama mata ujian wajib diisi (minimal 2 karakter).' });
+        return;
+      }
+      const duplicate = dataset.finalExamSubjects.some(
+        (s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()
+      );
+      if (duplicate) {
+        res.status(409).json({ error: `Mata ujian "${name}" sudah terdaftar.` });
+        return;
+      }
+      const parsedPassing = parseExamScoreInput(req.body?.passingScore);
+      if (!parsedPassing.ok) {
+        res.status(400).json({ error: parsedPassing.error });
+        return;
+      }
+      const passingScore = parsedPassing.value === null ? FINAL_EXAM_PASSING_SCORE : parsedPassing.value;
+      const maxOrder = dataset.finalExamSubjects.reduce((acc, s) => Math.max(acc, s.order || 0), 0);
+      const slug = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 24);
+      const newSubj: FinalExamSubject = {
+        id: `exam_${slug || 'mapel'}_${crypto.randomBytes(3).toString('hex')}`,
+        name,
+        code: sanitizePlainText(req.body?.code || slug.slice(0, 8).toUpperCase() || 'UJIAN', 20),
+        passingScore,
+        active: req.body?.active !== false,
+        order: maxOrder + 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      dataset.finalExamSubjects.push(newSubj);
+      recomputeAllFinalExamScores(nowIso);
+      appendAudit(actor, 'FINAL_EXAM_SUBJECT_ADDED', 'FINAL_EXAM', `Menambahkan mata ujian akhir "${name}" (batas lulus ${passingScore}).`);
+      res.status(201).json({ subject: newSubj, subjects: dataset.finalExamSubjects });
+    }
+  );
+
+  app.put(
+    '/api/final-exams/subjects/:id',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const subj = dataset.finalExamSubjects.find((s) => s.id === req.params.id);
+      if (!subj) {
+        res.status(404).json({ error: 'Mata ujian tidak ditemukan.' });
+        return;
+      }
+      if (typeof req.body?.name === 'string') {
+        const nextName = sanitizePlainText(req.body.name, 120);
+        if (nextName.length < 2) {
+          res.status(400).json({ error: 'Nama mata ujian minimal 2 karakter.' });
+          return;
+        }
+        const dup = dataset.finalExamSubjects.some(
+          (s) => s.id !== subj.id && s.name.trim().toLowerCase() === nextName.trim().toLowerCase()
+        );
+        if (dup) {
+          res.status(409).json({ error: `Mata ujian "${nextName}" sudah terdaftar.` });
+          return;
+        }
+        subj.name = nextName;
+      }
+      if (typeof req.body?.code === 'string' && req.body.code.trim()) {
+        subj.code = sanitizePlainText(req.body.code, 20).toUpperCase();
+      }
+      if (req.body?.passingScore !== undefined) {
+        const parsed = parseExamScoreInput(req.body.passingScore);
+        if (!parsed.ok || parsed.value === null) {
+          res.status(400).json({ error: !parsed.ok ? parsed.error : 'Standar kelulusan harus berupa angka 0–100.' });
+          return;
+        }
+        subj.passingScore = parsed.value;
+      }
+      if (typeof req.body?.active === 'boolean') {
+        const activeCountAfter = dataset.finalExamSubjects.filter((s) =>
+          s.id === subj.id ? req.body.active : s.active
+        ).length;
+        if (activeCountAfter === 0) {
+          res.status(400).json({ error: 'Minimal harus terdapat 1 mata ujian aktif.' });
+          return;
+        }
+        subj.active = req.body.active;
+      }
+      if (typeof req.body?.order === 'number' && Number.isFinite(req.body.order)) {
+        subj.order = Math.max(1, Math.round(req.body.order));
+      }
+      subj.updatedAt = nowIso;
+      recomputeAllFinalExamScores(nowIso);
+      appendAudit(actor, 'FINAL_EXAM_SUBJECT_UPDATED', 'FINAL_EXAM', `Memperbarui mata ujian akhir "${subj.name}" (aktif: ${subj.active}, batas lulus: ${subj.passingScore}).`);
+      res.json({ subject: subj, subjects: dataset.finalExamSubjects });
+    }
+  );
+
+  app.delete(
+    '/api/final-exams/subjects/:id',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const idx = dataset.finalExamSubjects.findIndex((s) => s.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Mata ujian tidak ditemukan.' });
+        return;
+      }
+      if (dataset.finalExamSubjects.length <= 1) {
+        res.status(400).json({ error: 'Tidak dapat menghapus mata ujian terakhir. Minimal harus ada 1 mata ujian.' });
+        return;
+      }
+      const [removed] = dataset.finalExamSubjects.splice(idx, 1);
+      if (!dataset.finalExamSubjects.some((s) => s.active)) {
+        dataset.finalExamSubjects[0].active = true;
+      }
+      recomputeAllFinalExamScores(nowIso);
+      appendAudit(actor, 'FINAL_EXAM_SUBJECT_DELETED', 'FINAL_EXAM', `Menghapus mata ujian akhir "${removed.name}".`);
+      res.json({ removedId: removed.id, subjects: dataset.finalExamSubjects });
+    }
+  );
+
+  app.put(
+    '/api/final-exams/scores/:studentId',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const student = dataset.students.find((s) => s.id === req.params.studentId);
+      if (!student) {
+        res.status(404).json({ error: 'Mahasantri tidak ditemukan.' });
+        return;
+      }
+      const incoming = req.body?.scores;
+      if (!incoming || typeof incoming !== 'object') {
+        res.status(400).json({ error: 'Data nilai mata ujian tidak valid.' });
+        return;
+      }
+      const existing = dataset.finalExamScores.find((r) => r.studentId === student.id);
+      const mergedScores: Record<string, number | null> = { ...(existing?.scores ?? {}) };
+      for (const subj of dataset.finalExamSubjects) {
+        if (Object.prototype.hasOwnProperty.call(incoming, subj.id)) {
+          const parsed = parseExamScoreInput(incoming[subj.id]);
+          if (!parsed.ok) {
+            res.status(400).json({ error: `Nilai "${subj.name}": ${parsed.error}` });
+            return;
+          }
+          mergedScores[subj.id] = parsed.value;
+        }
+      }
+      const nextRec: FinalExamScoreRecord = buildFinalExamScoreRecord({
+        id: existing?.id ?? `exrec_${student.id}`,
+        student,
+        scores: mergedScores,
+        subjects: dataset.finalExamSubjects,
+        updatedBy: actor.id,
+        updatedByName: actor.fullName,
+        updatedAt: nowIso,
+      });
+      const existingIdx = dataset.finalExamScores.findIndex((r) => r.studentId === student.id);
+      if (existingIdx >= 0) {
+        dataset.finalExamScores[existingIdx] = nextRec;
+      } else {
+        dataset.finalExamScores.unshift(nextRec);
+      }
+      appendAudit(
+        actor,
+        'FINAL_EXAM_SCORE_SAVED',
+        'FINAL_EXAM',
+        `Menyimpan nilai ujian akhir ${student.fullName} (${student.nim}) — rata-rata ${nextRec.averageScore ?? '-'} (${nextRec.predicate || 'Belum Dinilai'}).`
+      );
+      res.json({ record: nextRec });
+    }
+  );
+
+  app.post(
+    '/api/final-exams/scores/import',
+    requireAuth,
+    requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rawRows.length === 0) {
+        res.status(400).json({ error: 'Tidak ada baris nilai yang dikirim untuk diimpor.' });
+        return;
+      }
+
+      const byId = new Map(dataset.students.map((s) => [s.id, s]));
+      const byNim = new Map(dataset.students.map((s) => [s.nim.trim().toLowerCase(), s]));
+      const validSubjectIds = new Set(dataset.finalExamSubjects.map((s) => s.id));
+
+      let savedCount = 0;
+      const skipped: string[] = [];
+
+      for (const row of rawRows) {
+        const student =
+          (typeof row?.studentId === 'string' && byId.get(row.studentId)) ||
+          (typeof row?.nim === 'string' && byNim.get(row.nim.trim().toLowerCase()));
+        if (!student) {
+          skipped.push(String(row?.nim || row?.studentId || 'Tanpa NIM'));
+          continue;
+        }
+        const existingIdx = dataset.finalExamScores.findIndex((r) => r.studentId === student.id);
+        const existing = existingIdx >= 0 ? dataset.finalExamScores[existingIdx] : undefined;
+        const mergedScores: Record<string, number | null> = { ...(existing?.scores ?? {}) };
+        const incomingScores = row?.scores && typeof row.scores === 'object' ? row.scores : {};
+        for (const [subjId, rawVal] of Object.entries(incomingScores)) {
+          if (!validSubjectIds.has(subjId)) continue;
+          const parsed = parseExamScoreInput(rawVal);
+          if (parsed.ok) mergedScores[subjId] = parsed.value;
+        }
+        const nextRec = buildFinalExamScoreRecord({
+          id: existing?.id ?? `exrec_${student.id}`,
+          student,
+          scores: mergedScores,
+          subjects: dataset.finalExamSubjects,
+          updatedBy: actor.id,
+          updatedByName: actor.fullName,
+          updatedAt: nowIso,
+        });
+        if (existingIdx >= 0) {
+          dataset.finalExamScores[existingIdx] = nextRec;
+        } else {
+          dataset.finalExamScores.unshift(nextRec);
+        }
+        savedCount += 1;
+      }
+
+      appendAudit(
+        actor,
+        'FINAL_EXAM_SCORES_IMPORTED',
+        'FINAL_EXAM',
+        `Mengimpor nilai ujian akhir melalui Excel: ${savedCount} mahasantri tersimpan, ${skipped.length} dilewati.`
+      );
+      res.json({ savedCount, skippedCount: skipped.length, skipped });
+    }
+  );
+
+  // =========================================================================
+  // PENGESAHAN DOKUMEN RESMI HASIL EVALUASI AKHIR (MAHASANTRI -> MUDIR)
+  // =========================================================================
+  app.post(
+    '/api/final-exams/transcript-requests',
+    requireAuth,
+    requireRoles('MAHASANTRI', 'ALUMNI'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const student = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
+      if (!student) {
+        res.status(404).json({ error: 'Data mahasantri Anda tidak ditemukan pada sistem.' });
+        return;
+      }
+      const scoreRec = dataset.finalExamScores.find((r) => r.studentId === student.id);
+      const evaluation = evaluateStudentFinalExam(dataset.finalExamSubjects, scoreRec?.scores ?? {});
+      if (evaluation.averageScore === null) {
+        res.status(400).json({
+          error: 'Nilai evaluasi akhir Anda belum tersedia. Pengajuan pengesahan dapat dilakukan setelah nilai diterbitkan oleh pengelola Ma’had.',
+        });
+        return;
+      }
+
+      const facultyName = dataset.faculties.find((f) => f.id === student.facultyId)?.name ?? '-';
+      const studyProgramName = dataset.studyPrograms.find((p) => p.id === student.studyProgramId)?.name ?? '-';
+      const dormitoryName = dataset.dormitories.find((d) => d.id === student.dormitoryId)?.name ?? '-';
+
+      const canonicalUsers = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+      const mudir = findPrimaryMudir(canonicalUsers);
+      const mudirContact: MudirContactInfo = mudir
+        ? {
+            userId: mudir.id,
+            name: mudir.fullName,
+            title: signerTitleFor(mudir, dataset.institution.unitName.replace(/^UPT\.\s*/i, '')),
+            nip: mudir.nip || mudir.identityNumber || dataset.institution.leaderNip,
+            phone: normalizeWhatsappNumber(mudir.phone),
+          }
+        : {
+            name: dataset.institution.leaderName,
+            title: dataset.institution.leaderTitle,
+            nip: dataset.institution.leaderNip,
+            phone: normalizeWhatsappNumber(dataset.institution.phone),
+          };
+
+      const existingIdx = dataset.finalExamTranscriptRequests.findIndex((r) => r.studentId === student.id);
+      const existing = existingIdx >= 0 ? dataset.finalExamTranscriptRequests[existingIdx] : undefined;
+      if (existing && existing.status === 'MENUNGGU_PENGESAHAN') {
+        res.json({ request: existing, mudirContact, alreadyPending: true });
+        return;
+      }
+
+      const nextRequest: FinalExamTranscriptRequest = {
+        id: existing?.id ?? `khe_req_${student.id}`,
+        studentId: student.id,
+        userId: student.userId || actor.id,
+        nim: student.nim,
+        studentName: student.fullName,
+        gender: student.gender,
+        cohort: student.cohort || '-',
+        facultyName,
+        studyProgramName,
+        dormitoryName,
+        status: 'MENUNGGU_PENGESAHAN',
+        requestedAt: nowIso,
+        requestedBy: actor.id,
+        requestedByName: actor.fullName,
+        averageScore: evaluation.averageScore,
+        predicate: evaluation.predicate,
+        passedAll: evaluation.passedAll,
+        scoreUpdatedAt: scoreRec?.updatedAt || nowIso,
+        documentNumber: existing?.documentNumber,
+        verificationCode: undefined,
+        signatureMode: undefined,
+        signer: undefined,
+        signedAt: undefined,
+        rejectedAt: undefined,
+        rejectedByName: undefined,
+        rejectionNote: undefined,
+        updatedAt: nowIso,
+      };
+
+      if (existingIdx >= 0) {
+        dataset.finalExamTranscriptRequests[existingIdx] = nextRequest;
+      } else {
+        dataset.finalExamTranscriptRequests.unshift(nextRequest);
+      }
+
+      const mudirTargets = canonicalUsers.filter((u) => u.status === 'ACTIVE' && isMudirAccount(u));
+      for (const target of mudirTargets) {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+          userId: target.id,
+          title: 'Permohonan Pengesahan Kartu Hasil Evaluasi Akhir',
+          message: sanitizePlainText(
+            `${student.fullName} (${student.nim}) mengajukan pengesahan tanda tangan resmi Kartu Hasil Evaluasi Akhir Pembinaan (Rata-rata ${evaluation.averageScore}, ${evaluation.predicate || '-'}).`,
+            400
+          ),
+          type: 'SURAT',
+          read: false,
+          createdAt: nowIso,
+        });
+      }
+
+      appendAudit(
+        actor,
+        'TRANSCRIPT_SIGNATURE_REQUESTED',
+        'FINAL_EXAM',
+        `${student.fullName} (${student.nim}) mengajukan pengesahan tanda tangan resmi Mudir untuk Kartu Hasil Evaluasi Akhir.`
+      );
+      res.status(201).json({ request: nextRequest, mudirContact });
+    }
+  );
+
+  app.post(
+    '/api/final-exams/transcript-requests/sign',
+    requireAuth,
+    requireRoles('PIMPINAN'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      if (!isMudirAccount(actor)) {
+        res.status(403).json({
+          error: 'Pengesahan tanda tangan resmi Kartu Hasil Evaluasi Akhir hanya dapat dilakukan melalui akun Mudir Ma’had.',
+        });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+
+      const { mode, error: sigError } = resolveSignatureMode(actor, req.body?.signatureMode);
+      if (sigError || !mode) {
+        res.status(400).json({ error: sigError || 'Mode tanda tangan tidak valid.' });
+        return;
+      }
+
+      const rawIds: unknown[] = Array.isArray(req.body?.requestIds) ? req.body.requestIds : [];
+      const targetIds = Array.from(
+        new Set(rawIds.map((id) => String(id ?? '').trim()).filter(Boolean))
+      );
+      if (targetIds.length === 0) {
+        res.status(400).json({ error: 'Pilih minimal satu permohonan mahasantri yang akan disahkan.' });
+        return;
+      }
+
+      const signer = buildSigner(actor, mode);
+      const signedItems: FinalExamTranscriptRequest[] = [];
+
+      for (const reqId of targetIds) {
+        const idx = dataset.finalExamTranscriptRequests.findIndex((r) => r.id === reqId);
+        if (idx < 0) continue;
+        const item = dataset.finalExamTranscriptRequests[idx];
+        if (item.status === 'DISAHKAN') continue;
+
+        const scoreRec = dataset.finalExamScores.find((r) => r.studentId === item.studentId);
+        const evaluation = evaluateStudentFinalExam(dataset.finalExamSubjects, scoreRec?.scores ?? {});
+        const docNumber =
+          item.documentNumber ||
+          generateTranscriptDocumentNumber(
+            dataset.finalExamTranscriptRequests,
+            dataset.institution.activeCoachingYear
+          );
+        const code = newVerificationCode();
+
+        const updated: FinalExamTranscriptRequest = {
+          ...item,
+          status: 'DISAHKAN',
+          averageScore: evaluation.averageScore,
+          predicate: evaluation.predicate,
+          passedAll: evaluation.passedAll,
+          scoreUpdatedAt: scoreRec?.updatedAt || nowIso,
+          documentNumber: docNumber,
+          verificationCode: code,
+          signatureMode: mode,
+          signer,
+          signedAt: nowIso,
+          rejectedAt: undefined,
+          rejectedByName: undefined,
+          rejectionNote: undefined,
+          updatedAt: nowIso,
+        };
+        dataset.finalExamTranscriptRequests[idx] = updated;
+        signedItems.push(updated);
+
+        const targetUserId =
+          item.userId || dataset.students.find((s) => s.id === item.studentId)?.userId;
+        if (targetUserId) {
+          dataset.notifications.unshift({
+            id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+            userId: targetUserId,
+            title: 'Dokumen Hasil Evaluasi Akhir Telah Disahkan Mudir',
+            message: sanitizePlainText(
+              `Kartu Hasil Evaluasi Akhir Anda (No. ${docNumber}) telah ditandatangani resmi oleh ${actor.fullName} dan siap diunduh pada menu Ujian Akhir & Wisuda.`,
+              400
+            ),
+            type: 'SURAT',
+            read: false,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      if (signedItems.length === 0) {
+        res.status(400).json({ error: 'Tidak ada permohonan menunggu pengesahan pada daftar yang dipilih.' });
+        return;
+      }
+
+      appendAudit(
+        actor,
+        'TRANSCRIPT_SIGNED_BY_MUDIR',
+        'FINAL_EXAM',
+        `Mudir ${actor.fullName} mengesahkan ${signedItems.length} dokumen Kartu Hasil Evaluasi Akhir (${mode === 'TTD' ? 'Tanda Tangan Asli' : 'QR Code Verifikasi'}).`
+      );
+      res.json({ signedCount: signedItems.length, requests: signedItems });
+    }
+  );
+
+  app.post(
+    '/api/final-exams/transcript-requests/:id/reject',
+    requireAuth,
+    requireRoles('PIMPINAN'),
+    (req: AuthenticatedRequest, res) => {
+      const actor = req.currentUser!;
+      if (!isMudirAccount(actor)) {
+        res.status(403).json({
+          error: 'Penolakan atau pengembalian pengajuan pengesahan hanya dapat dilakukan oleh Mudir Ma’had.',
+        });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      ensureFinalExamCollections(dataset, nowIso);
+      const idx = dataset.finalExamTranscriptRequests.findIndex((r) => r.id === req.params.id);
+      if (idx < 0) {
+        res.status(404).json({ error: 'Permohonan pengesahan dokumen tidak ditemukan.' });
+        return;
+      }
+      const note = sanitizePlainText(req.body?.note ?? '', 300);
+      const item = dataset.finalExamTranscriptRequests[idx];
+      const updated: FinalExamTranscriptRequest = {
+        ...item,
+        status: 'DITOLAK',
+        rejectedAt: nowIso,
+        rejectedByName: actor.fullName,
+        rejectionNote: note || 'Perlu pengecekan ulang data nilai oleh admin Ma’had.',
+        updatedAt: nowIso,
+      };
+      dataset.finalExamTranscriptRequests[idx] = updated;
+
+      const targetUserId =
+        item.userId || dataset.students.find((s) => s.id === item.studentId)?.userId;
+      if (targetUserId) {
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+          userId: targetUserId,
+          title: 'Pengajuan Pengesahan Dokumen Nilai Dikembalikan',
+          message: sanitizePlainText(
+            `Pengajuan pengesahan Kartu Hasil Evaluasi Akhir Anda dikembalikan oleh ${actor.fullName}. Catatan: ${updated.rejectionNote}`,
+            400
+          ),
+          type: 'SURAT',
+          read: false,
+          createdAt: nowIso,
+        });
+      }
+
+      appendAudit(
+        actor,
+        'TRANSCRIPT_REJECTED_BY_MUDIR',
+        'FINAL_EXAM',
+        `Mudir ${actor.fullName} mengembalikan pengajuan pengesahan KHE ${item.studentName} (${item.nim}).`
+      );
+      res.json({ request: updated });
+    }
+  );
 
   // =========================================================================
   // LETTERS & CORRESPONDENCE

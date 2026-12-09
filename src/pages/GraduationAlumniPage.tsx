@@ -88,7 +88,7 @@ export function AlumniPortalView({
       <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-xs text-amber-950">
         <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          <strong>Akses Aktivitas Kemahasantrian Telah Ditutup:</strong> Karena Anda telah menyelesaikan masa pembinaan dan mengisi Formulir Output Kelulusan, akun Anda otomatis berstatus <strong>Alumni Ma’had</strong>. Fitur presensi QR, pengajuan perizinan, dan aktivitas pembinaan harian sudah dinonaktifkan, namun arsip output pembinaan dan riwayat Evaluasi LHPM Anda tetap tersimpan dengan aman.
+          <strong>Akses Aktivitas Kemahasantrian Telah Ditutup:</strong> Karena Anda telah menyelesaikan masa pembinaan dan mengisi Formulir Output Kelulusan, akun Anda otomatis berstatus <strong>Alumni Ma’had</strong>. Fitur presensi QR, pengajuan perizinan, dan aktivitas pembinaan harian sudah dinonaktifkan, namun arsip output pembinaan dan Kartu Hasil Ujian Akhir Anda tetap tersimpan dengan aman.
         </p>
       </div>
 
@@ -201,17 +201,17 @@ export function AlumniPortalView({
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 flex flex-col justify-between">
           <div className="space-y-1.5">
             <p className="font-semibold text-[#093F69] flex items-center gap-1.5">
-              <ClipboardCheck className="w-4 h-4 text-[#005F99]" /> Arsip Evaluasi &amp; LHPM
+              <ClipboardCheck className="w-4 h-4 text-[#005F99]" /> Kartu Hasil Evaluasi Akhir
             </p>
             <p className="text-[#334155]">
-              Tersedia <strong>{evaluationCount}</strong> arsip Laporan Hasil Pembinaan Mahasantri (LHPM) terbit.
+              Lihat daftar nilai capaian komponen evaluasi akhir, status kelulusan, rata-rata nilai, predikat, serta pengajuan pengesahan dokumen resmi Ma’had{evaluationCount > 0 ? ` (${evaluationCount} arsip tersimpan)` : ''}.
             </p>
           </div>
           <Link
-            to="/app/evaluasi"
+            to="/app/ujian-wisuda"
             className="inline-flex items-center justify-center px-3.5 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
           >
-            Buka Arsip LHPM Saya
+            Buka Kartu Hasil Evaluasi Akhir
           </Link>
         </div>
       </div>

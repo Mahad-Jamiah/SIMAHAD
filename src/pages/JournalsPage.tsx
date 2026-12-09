@@ -70,9 +70,12 @@ export default function JournalsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#093F69]">Jurnal Pembinaan &amp; Pengasuhan</h1>
+          <h1 className="text-xl font-bold text-[#093F69]">
+            Jurnal Pembinaan &amp; Pengasuhan{' '}
+            <span className="text-xs font-medium text-[#64748B]">(Opsional)</span>
+          </h1>
           <p className="text-xs text-[#64748B]">
-            Pemisahan ketat antara jurnal umum kegiatan dengan catatan pengasuhan individual yang bersifat rahasia.
+            Pengisian jurnal bersifat opsional (boleh diisi atau dilewati sesuai kebutuhan). Memisahkan jurnal umum kegiatan dengan catatan pengasuhan individual yang bersifat rahasia.
           </p>
         </div>
         {canWrite && (

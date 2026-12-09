@@ -10,6 +10,7 @@ export interface ExcelColumnSpec {
   wrapText?: boolean;
   numFmt?: string;
   highlightImprovement?: boolean;
+  highlightPassStatus?: boolean;
 }
 
 export interface ExcelSheetSpec {
@@ -203,8 +204,14 @@ export async function buildStyledExcelWorkbook(sheets: ExcelSheetSpec[]): Promis
           right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         };
 
-        const textVal = String(val ?? '');
-        if (col.highlightImprovement && /meningkat|\+/i.test(textVal)) {
+        const textVal = String(val ?? '').trim();
+        if (col.highlightPassStatus && /^lulus$/i.test(textVal)) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF166534' } };
+        } else if (col.highlightPassStatus && /^tidak lulus$/i.test(textVal)) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF991B1B' } };
+        } else if (col.highlightImprovement && /meningkat|\+/i.test(textVal)) {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
           cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF166534' } };
         } else if (isStriped) {

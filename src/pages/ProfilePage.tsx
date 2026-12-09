@@ -1437,7 +1437,7 @@ export default function ProfilePage() {
                         <div className="mt-2">
                           <FormField
                             id="edit-quran-custom"
-                            label="Hafalan Al-Qur’an (Manual) *"
+                            label="Hafalan Al-Qur’an Lainnya *"
                             value={form.quranMemorizationCustom}
                             onChange={(v) => setField('quranMemorizationCustom', v)}
                             placeholder="Contoh: 2 Juz (Juz 29-30)"
@@ -1464,7 +1464,7 @@ export default function ProfilePage() {
                         <div className="mt-2">
                           <FormField
                             id="edit-hadith-custom"
-                            label="Hafalan Hadits (Manual) *"
+                            label="Hafalan Hadits Lainnya *"
                             value={form.hadithMemorizationCustom}
                             onChange={(v) => setField('hadithMemorizationCustom', v)}
                             placeholder="Contoh: 42 Hadits Arba’in"
@@ -1515,7 +1515,7 @@ export default function ProfilePage() {
                       <div className="pt-1">
                         <FormField
                           id="edit-lang-custom"
-                          label="Bahasa Asing Lainnya (Manual) *"
+                          label="Bahasa Asing Lainnya *"
                           value={form.foreignLanguageCustom}
                           onChange={(v) => setField('foreignLanguageCustom', v)}
                           placeholder="Sebutkan bahasa asing lainnya"
@@ -1526,7 +1526,7 @@ export default function ProfilePage() {
                   </div>
                   <FormField
                     id="edit-sports"
-                    label="Bidang Olahraga (Manual)"
+                    label="Bidang Olahraga"
                     value={form.sportsInterest}
                     onChange={(v) => setField('sportsInterest', v)}
                     placeholder="Contoh: Futsal, Bulu Tangkis, Panahan"

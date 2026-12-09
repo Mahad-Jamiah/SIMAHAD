@@ -11,6 +11,7 @@ import { SURAHS } from '../src/lib/quranCatalog.ts';
 import { buildDefaultPermitNumbering } from '../src/lib/letterAdministration.ts';
 import { DEFAULT_MAHAD_ACTIVITY_CATEGORIES } from '../src/lib/activitySchedule.ts';
 import { buildGraduationOutputRecord } from '../src/lib/alumniOutput.ts';
+import { buildDefaultFinalExamSubjects, buildFinalExamScoreRecord } from '../src/lib/finalExam.ts';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
@@ -970,9 +971,15 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       title: 'Juara 1 Musabaqah Hifzhil Qur’an 5 Juz Tingkat Universitas',
       category: 'Tahfiz Al-Qur’an',
       level: 'KAMPUS',
+      rank: 'Juara 1',
       date: '2026-10-18',
       description: 'Meraih peringkat pertama pada MTQ Mahasiswa UIN Kendari cabang 5 Juz.',
       recordedBy: 'Ust. Abdul Karim, Lc., M.H.',
+      submittedByRole: 'PENGASUH',
+      verificationStatus: 'TERVERIFIKASI',
+      verifiedBy: 'usr_pengasuh_1',
+      verifiedByName: 'Ust. Abdul Karim, Lc., M.H.',
+      verifiedAt: '2026-10-19T02:00:00.000Z',
     },
     {
       id: 'ach_002',
@@ -983,9 +990,15 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       title: 'Mahasantri Teladan Kebersihan & Kedisiplinan Bulan November',
       category: 'Karakter & Keasramaan',
       level: 'MAHAD',
+      rank: 'Terbaik 1',
       date: '2026-11-28',
       description: 'Kehadiran 100% kegiatan wajib dan kamar terbersih Lantai 1 Putri.',
       recordedBy: 'Ustzh. Nurhayati, M.Ag.',
+      submittedByRole: 'PENGASUH',
+      verificationStatus: 'TERVERIFIKASI',
+      verifiedBy: 'usr_pengasuh_3',
+      verifiedByName: 'Ustzh. Nurhayati, M.Ag.',
+      verifiedAt: '2026-11-28T09:00:00.000Z',
     },
   ];
 
@@ -1394,6 +1407,58 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     },
   ];
 
+  // Ujian Akhir Mahasantri (5 Mata Ujian Utama + Sampel Nilai Putra, Putri & Alumni)
+  const finalExamSubjects = buildDefaultFinalExamSubjects(nowIso);
+  const sampleExamStudents = [
+    ...students.slice(0, 14),
+    ...students.slice(60, 72),
+    ...(students.length >= 120 ? [students[119]] : []),
+  ];
+  const seenExamStu = new Set<string>();
+  const finalExamScores = sampleExamStudents
+    .filter((stu) => {
+      if (!stu || seenExamStu.has(stu.id)) return false;
+      seenExamStu.add(stu.id);
+      return true;
+    })
+    .map((stu, idx) => {
+      // Variasi predikat realistis: Mumtaz, Jayyid Jiddan, Jayyid, Maqbul, & 2 sampel yang belum lulus 1 mapel (< 69,5)
+      const isMumtaz = idx === 0 || idx === 14 || stu.coachingStatus === 'SELESAI';
+      const hasFailedSubject = idx === 5 || idx === 19;
+      const scores: Record<string, number | null> = isMumtaz
+        ? {
+            exam_hadits: 95,
+            exam_fiqih: 96,
+            exam_tafsir: 94.5,
+            exam_moderasi: 97,
+            exam_btq: 95.5,
+          }
+        : hasFailedSubject
+          ? {
+              exam_hadits: 76,
+              exam_fiqih: 64.5,
+              exam_tafsir: 72,
+              exam_moderasi: 82,
+              exam_btq: 68,
+            }
+          : {
+              exam_hadits: 74 + ((idx * 5) % 21),
+              exam_fiqih: 76 + ((idx * 3) % 19),
+              exam_tafsir: 72 + ((idx * 7) % 22),
+              exam_moderasi: 80 + ((idx * 4) % 17),
+              exam_btq: 78 + ((idx * 6) % 20),
+            };
+      return buildFinalExamScoreRecord({
+        id: `exrec_${stu.id}`,
+        student: stu,
+        scores,
+        subjects: finalExamSubjects,
+        updatedBy: 'usr_super_admin',
+        updatedByName: 'Administrator Utama SIMA’HAD',
+        updatedAt: nowIso,
+      });
+    });
+
   return {
     institution: createInitialInstitution(),
     users: [...staffUsers, ...studentUsers],
@@ -1417,6 +1482,9 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     coachingJournals,
     evaluationIndicators,
     evaluationRecords,
+    finalExamSubjects,
+    finalExamScores,
+    finalExamTranscriptRequests: [],
     letters,
     announcements,
     notifications,
@@ -1667,6 +1735,9 @@ export function createEmptyDataset(): SimahadDataset {
       { id: 'ind_quran', name: 'Tahsin & Hafalan Al-Qur’an', weight: 30, description: 'Capaian Al-Qur’an', active: true },
     ],
     evaluationRecords: [],
+    finalExamSubjects: buildDefaultFinalExamSubjects(nowIso),
+    finalExamScores: [],
+    finalExamTranscriptRequests: [],
     letters: [],
     announcements: [
       {

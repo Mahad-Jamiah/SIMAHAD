@@ -1,7 +1,6 @@
 import React from 'react';
 import { Navigate, NavLink, Outlet } from 'react-router-dom';
-import { BookMarked, BookOpenCheck, Languages, ListChecks } from 'lucide-react';
-import { useSimahad } from '../context/SimahadContext';
+import { BookMarked, BookOpenCheck, Languages } from 'lucide-react';
 
 export const RELIGIOUS_BASE_PATH = '/app/pembinaan-keagamaan';
 
@@ -10,7 +9,6 @@ export const RELIGIOUS_PROGRAM_TABS = [
   { slug: 'tahfidz', label: 'Tahfidz Al-Qur’an', icon: BookOpenCheck },
   { slug: 'halaqah', label: 'Halaqah Tahsin & Kitab', icon: BookMarked },
   { slug: 'program-bahasa', label: 'Program Bahasa', icon: Languages },
-  { slug: 'mutabaah', label: 'Mutaba’ah Yaumiyah', icon: ListChecks },
 ] as const;
 
 export type ReligiousProgramSlug = (typeof RELIGIOUS_PROGRAM_TABS)[number]['slug'];
@@ -19,10 +17,9 @@ export function religiousPath(slug: ReligiousProgramSlug): string {
   return `${RELIGIOUS_BASE_PATH}/${slug}`;
 }
 
-/** Tab awal: mahasantri langsung ke Mutaba'ah (diisi setiap hari), pembina ke Tahfidz. */
+/** Tab awal diarahkan langsung ke Tahfidz Al-Qur'an. */
 export function ReligiousProgramIndex() {
-  const { user } = useSimahad();
-  return <Navigate to={user?.role === 'MAHASANTRI' ? 'mutabaah' : 'tahfidz'} replace />;
+  return <Navigate to="tahfidz" replace />;
 }
 
 export default function PembinaanKeagamaanPage() {

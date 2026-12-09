@@ -32,14 +32,6 @@ export function ReligiousSummaryPanel({
       to: '/app/pembinaan-keagamaan/halaqah',
     },
     {
-      label: 'Mutaba’ah 7 hari',
-      value:
-        s.mutabaah7d.daysFilled > 0
-          ? `${s.mutabaah7d.daysFilled}/7 hari · skor ${s.mutabaah7d.averageScore}% · berjamaah ${s.mutabaah7d.jamaahRate ?? '—'}%`
-          : 'Belum diisi',
-      to: '/app/pembinaan-keagamaan/mutabaah',
-    },
-    {
       label: 'Mufradat pekan ini',
       value: `${s.mufradatThisWeek}/${s.mufradatWeeklyTarget} kosakata${s.languageViolations30d > 0 ? ` · ${s.languageViolations30d} pelanggaran zona (30 hari)` : ''}`,
       to: '/app/pembinaan-keagamaan/program-bahasa',

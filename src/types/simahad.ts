@@ -495,18 +495,75 @@ export interface ViolationRecord {
   createdAt: string;
 }
 
+export type AchievementLevel =
+  | 'MAHAD'
+  | 'KAMPUS'
+  | 'KAB_KOTA'
+  | 'PROVINSI'
+  | 'REGIONAL'
+  | 'NASIONAL'
+  | 'INTERNASIONAL'
+  | 'LAINNYA';
+
+export type AchievementVerificationStatus = 'MENUNGGU_VERIFIKASI' | 'TERVERIFIKASI' | 'DITOLAK';
+
 export interface Achievement {
   id: string;
   studentId: string;
   studentName: string;
   nim: string;
   floorId: string;
+  /** Jenis / Judul Prestasi atau Penghargaan */
   title: string;
+  /** Bidang prestasi (mis. Tahfidz, Olahraga, Karya Tulis Ilmiah, dll.) */
   category: string;
-  level: 'MAHAD' | 'KAMPUS' | 'REGIONAL' | 'NASIONAL';
+  level: AchievementLevel;
+  /** Diisi manual saat level === 'LAINNYA' */
+  customLevel?: string;
+  /** Juara / Peringkat (mis. Juara 1, Juara 2, Harapan 1, Finalis) */
+  rank?: string;
   date: string;
   description: string;
   recordedBy: string;
+  submittedByRole?: SystemRole;
+  /** Dokumen bukti prestasi (PDF/PNG/JPG/WEBP data URL) */
+  evidenceFileName?: string | null;
+  evidenceMimeType?: string | null;
+  evidenceDataUrl?: string | null;
+  verificationStatus?: AchievementVerificationStatus;
+  verifiedBy?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  verificationNote?: string;
+}
+
+export interface FinalExamSubject {
+  id: string;
+  code: string;
+  name: string;
+  order: number;
+  passingScore: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinalExamScoreRecord {
+  id: string;
+  studentId: string;
+  nim: string;
+  studentName: string;
+  /** Map subjectId -> angka nilai (0-100) atau null jika belum dinilai */
+  scores: Record<string, number | null>;
+  averageScore: number | null;
+  predicate: string;
+  passedAll: boolean;
+  passedCount: number;
+  failedCount: number;
+  gradedCount: number;
+  updatedAt: string;
+  updatedBy?: string;
+  updatedByName?: string;
 }
 
 export interface CoachingJournal {
@@ -832,6 +889,49 @@ export interface DataProtectionState {
   note: string;
 }
 
+export type FinalExamTranscriptStatus = 'MENUNGGU_PENGESAHAN' | 'DISAHKAN' | 'DITOLAK';
+
+export interface FinalExamTranscriptRequest {
+  id: string;
+  studentId: string;
+  userId?: string;
+  nim: string;
+  studentName: string;
+  gender: GenderType;
+  cohort: string;
+  facultyName: string;
+  studyProgramName: string;
+  dormitoryName: string;
+  status: FinalExamTranscriptStatus;
+  requestedAt: string;
+  requestedBy: string;
+  requestedByName: string;
+  /** Snapshot evaluasi saat pengajuan atau pengesahan terakhir */
+  averageScore: number | null;
+  predicate: string;
+  passedAll: boolean;
+  /** Timestamp pembaruan nilai terakhir saat dokumen disahkan (untuk deteksi perubahan nilai). */
+  scoreUpdatedAt?: string;
+  documentNumber?: string;
+  verificationCode?: string;
+  signatureMode?: SignatureMode;
+  signer?: LetterSigner;
+  signedAt?: string;
+  rejectedAt?: string;
+  rejectedByName?: string;
+  rejectionNote?: string;
+  updatedAt: string;
+}
+
+export interface MudirContactInfo {
+  userId?: string;
+  name: string;
+  title: string;
+  nip?: string;
+  /** Nomor WhatsApp ternormalisasi (628...) atau null jika belum tersedia. */
+  phone: string | null;
+}
+
 export interface SimahadDataset {
   institution: InstitutionSettings;
   users: UserAccount[];
@@ -869,6 +969,11 @@ export interface SimahadDataset {
   languageLevels: LanguageLevelAssignment[];
   mutabaahEntries: MutabaahEntry[];
   religiousSettings: ReligiousProgramSettings;
+  finalExamSubjects: FinalExamSubject[];
+  finalExamScores: FinalExamScoreRecord[];
+  finalExamTranscriptRequests: FinalExamTranscriptRequest[];
+  /** Informasi kontak resmi Mudir Ma'had untuk tautan WA pengajuan pengesahan dokumen nilai. Hanya di respons state. */
+  mudirContact?: MudirContactInfo | null;
   demoSeeded: boolean;
   dataProtection?: DataProtectionState;
   /** Pemberitahuan sistem untuk semua pengguna (mis. data sedang dipulihkan). Hanya di respons state. */

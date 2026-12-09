@@ -113,10 +113,10 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
       },
       {
-        to: '/app/evaluasi',
-        label: 'Evaluasi & LHPM',
+        to: '/app/ujian-wisuda',
+        label: 'Ujian Akhir & Wisuda',
         icon: ClipboardCheck,
-        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MAHASANTRI', 'ALUMNI'],
       },
       {
         to: '/app/kelulusan',
@@ -200,11 +200,10 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/kegiatan': 'Jadwal Kegiatan Pembinaan',
   '/app/presensi': 'Presensi QR Code Dinamis',
   '/app/jurnal': 'Jurnal Pembinaan & Pengasuhan',
-  '/app/evaluasi': 'Evaluasi Pembinaan & LHPM',
+  '/app/ujian-wisuda': 'Ujian Akhir Mahasantri & Data Wisuda',
   '/app/pembinaan-keagamaan/tahfidz': 'Pembinaan Keagamaan · Tahfidz Al-Qur’an',
   '/app/pembinaan-keagamaan/halaqah': 'Pembinaan Keagamaan · Halaqah Tahsin & Kitab',
   '/app/pembinaan-keagamaan/program-bahasa': 'Pembinaan Keagamaan · Program Bahasa',
-  '/app/pembinaan-keagamaan/mutabaah': 'Pembinaan Keagamaan · Mutaba’ah Yaumiyah',
   '/app/perizinan': 'Administrasi Persuratan & Perizinan',
   '/app/kedisiplinan': 'Kedisiplinan & Prestasi',
   '/app/persuratan': 'Administrasi Persuratan & Perizinan',
@@ -710,7 +709,7 @@ export default function AppShell() {
               { to: '/app/kegiatan', label: 'Jadwal', icon: CalendarDays },
               { to: '/app/presensi', label: 'Presensi', icon: QrCode },
               { to: '/app/persuratan?tab=perizinan', label: 'Izin & Surat', icon: UserCheck },
-              { to: '/app/evaluasi', label: 'LHPM', icon: Award },
+              { to: '/app/ujian-wisuda', label: 'Ujian Akhir', icon: Award },
             ].map((tab) => {
               const Icon = tab.icon;
               return (
