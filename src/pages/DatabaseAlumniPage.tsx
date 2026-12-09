@@ -16,7 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, StatusText, TabBar } from '../components/UiPrimitives';
+import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import {
   FOREIGN_LANGUAGE_OPTIONS,
   QURAN_MEMORIZATION_OPTIONS,
@@ -394,7 +394,8 @@ export default function DatabaseAlumniPage() {
       { header: 'Daftar Penghuni Aktif', key: 'occupants', minWidth: 28, maxWidth: 46 },
     ];
 
-    const rows = dataset.rooms.map((r, idx) => {
+    const rooms = dataset?.rooms ?? [];
+    const rows = rooms.map((r, idx) => {
       const occList = activeStudents.filter((s) => s.roomId === r.id);
       return {
         no: idx + 1,
@@ -409,18 +410,18 @@ export default function DatabaseAlumniPage() {
       };
     });
 
-    const totalCap = dataset.rooms.reduce((a, r) => a + r.capacity, 0);
+    const totalCap = rooms.reduce((a, r) => a + r.capacity, 0);
     const totalOcc = rows.reduce((a, r) => a + r.occ, 0);
     return {
       name: 'Asrama & Kamar',
       title: 'DATABASE ASRAMA, LANTAI & OKUPANSI KAMAR',
-      subtitle: `Total Kamar: ${dataset.rooms.length} · Total Kapasitas: ${totalCap} · Terisi: ${totalOcc} · Sisa Kuota: ${Math.max(0, totalCap - totalOcc)}`,
+      subtitle: `Total Kamar: ${rooms.length} · Total Kapasitas: ${totalCap} · Terisi: ${totalOcc} · Sisa Kuota: ${Math.max(0, totalCap - totalOcc)}`,
       columns,
       rows,
       summaryRow: {
         no: '',
         dorm: 'TOTAL KESELURUHAN',
-        room: `${dataset.rooms.length} Kamar`,
+        room: `${rooms.length} Kamar`,
         cap: totalCap,
         occ: totalOcc,
         avail: Math.max(0, totalCap - totalOcc),
@@ -535,7 +536,29 @@ export default function DatabaseAlumniPage() {
         )}
       </div>
 
-      <TabBar tabs={tabs} active={activeTab} onChange={setTab} />
+      <div
+        role="tablist"
+        aria-label="Klasifikasi Database dan Alumni Ma’had"
+        className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit"
+      >
+        {tabs.map((t) => {
+          const isActive = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setTab(t.id)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                isActive ? 'bg-white text-[#005F99] shadow-sm' : 'text-[#64748B] hover:text-[#093F69]'
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
 
       {/* TAB 1: KONTROL AKSES KELULUSAN */}
       {activeTab === 'AKSES' && isAdmin && (

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import * as XLSX from 'xlsx';
 import { Download } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { formatDateTimeWita } from '../lib/domainLogic';
+import { exportStyledExcelWorkbook, type ExcelColumnSpec } from '../lib/excelExport';
 import type { AttendanceRecord } from '../types/simahad';
 
 function witaDate(offsetDays = 0): string {
@@ -28,31 +28,50 @@ export function AttendanceHistoryExport({ studentFilter }: { studentFilter?: (st
       );
       const activities = new Map((dataset?.activities ?? []).map((a) => [a.id, a.title]));
       const floors = new Map((dataset?.floors ?? []).map((f) => [f.id, f.name]));
-      const rows = res.attendances
-        .filter((a) => !studentFilter || studentFilter(a.studentId))
-        .map((a) => ({
-          Waktu: formatDateTimeWita(a.recordedAt),
-          NIM: a.nim,
-          Nama: a.studentName,
-          Lantai: floors.get(a.floorId) ?? a.floorId,
-          Kegiatan: activities.get(a.activityId) ?? a.activityId,
-          Status: a.status,
-          Metode: a.method,
-          Catatan: a.note ?? '',
-        }));
-      if (!rows.length) {
+      const filtered = res.attendances.filter((a) => !studentFilter || studentFilter(a.studentId));
+      if (!filtered.length) {
         pushToast('info', 'Tidak ada presensi pada rentang tanggal tersebut.');
         return;
       }
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Presensi');
-      XLSX.writeFile(wb, `Presensi_SIMAHAD_${from}_sd_${to}.xlsx`);
+      const columns: ExcelColumnSpec[] = [
+        { header: 'No.', key: 'no', width: 6, align: 'center' },
+        { header: 'Waktu Presensi (WITA)', key: 'waktu', width: 22, align: 'center' },
+        { header: 'NIM', key: 'nim', width: 15, align: 'center' },
+        { header: 'Nama Mahasantri', key: 'nama', minWidth: 24, maxWidth: 34 },
+        { header: 'Lantai / Wilayah', key: 'lantai', width: 20 },
+        { header: 'Kegiatan Pembinaan', key: 'kegiatan', minWidth: 28, maxWidth: 42 },
+        { header: 'Status', key: 'status', width: 14, align: 'center' },
+        { header: 'Metode', key: 'metode', width: 16, align: 'center' },
+        { header: 'Catatan', key: 'catatan', minWidth: 20, maxWidth: 38 },
+      ];
+      const rows = filtered.map((a, idx) => ({
+        no: idx + 1,
+        waktu: formatDateTimeWita(a.recordedAt),
+        nim: a.nim,
+        nama: a.studentName,
+        lantai: floors.get(a.floorId) ?? a.floorId,
+        kegiatan: activities.get(a.activityId) ?? a.activityId,
+        status: a.status,
+        metode: a.method,
+        catatan: a.note || '-',
+      }));
+      await exportStyledExcelWorkbook({
+        fileName: `Presensi_SIMAHAD_${from}_sd_${to}.xlsx`,
+        sheets: [
+          {
+            name: 'Riwayat Presensi',
+            title: 'REKAPITULASI RIWAYAT PRESENSI KEGIATAN MAHASANTRI',
+            subtitle: `Rentang Tanggal: ${from} s.d. ${to} · Total Rekaman: ${rows.length}`,
+            columns,
+            rows,
+          },
+        ],
+      });
       void apiFetch('/api/audit/export', {
         method: 'POST',
         body: JSON.stringify({ reportName: `Riwayat Presensi ${from} s.d. ${to}`, format: 'XLSX' }),
       }).catch(() => {});
-      pushToast('success', `${rows.length} rekaman presensi diunduh.`);
+      pushToast('success', `${rows.length} rekaman presensi berhasil diunduh (Excel rapi .xlsx).`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mengambil riwayat presensi.');
     } finally {

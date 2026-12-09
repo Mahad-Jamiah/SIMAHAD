@@ -12,6 +12,12 @@ import {
   formatHadithMemorization,
   formatQuranMemorization,
 } from '../lib/studentCoachingHelpers';
+import {
+  exportStyledExcelWorkbook,
+  exportStyledTemplateExcel,
+  type ExcelColumnSpec,
+  type ExcelSheetSpec,
+} from '../lib/excelExport';
 import type { CoachingStatus, Student } from '../types/simahad';
 
 const PAGE_SIZE = 12;
@@ -188,12 +194,58 @@ export default function StudentsPage() {
     });
   }
 
-  function handleDownloadIdentityExcel() {
+  const IDENTITY_EXCEL_COLUMNS: ExcelColumnSpec[] = [
+    { header: 'No.', key: 'No', width: 6, align: 'center' },
+    { header: 'NIM', key: 'NIM', width: 15, align: 'center' },
+    { header: 'Nama Lengkap', key: 'Nama Lengkap', minWidth: 24, maxWidth: 34 },
+    { header: 'Jenis Kelamin', key: 'Jenis Kelamin', width: 18, align: 'center' },
+    { header: 'NIK', key: 'NIK', width: 19, align: 'center' },
+    { header: 'Tempat, Tanggal Lahir', key: 'Tempat, Tanggal Lahir', minWidth: 24, maxWidth: 34 },
+    { header: 'Agama', key: 'Agama', width: 10, align: 'center' },
+    { header: 'Kewarganegaraan', key: 'Kewarganegaraan', width: 18, align: 'center' },
+    { header: 'Gol. Darah', key: 'Gol. Darah', width: 11, align: 'center' },
+    { header: 'Fakultas', key: 'Fakultas', minWidth: 24, maxWidth: 36 },
+    { header: 'Program Studi', key: 'Program Studi', minWidth: 22, maxWidth: 32 },
+    { header: 'Angkatan', key: 'Angkatan', width: 11, align: 'center' },
+    { header: 'Status KIP', key: 'Status KIP', width: 14, align: 'center' },
+    { header: 'Status Pembinaan', key: 'Status Pembinaan', width: 16, align: 'center' },
+    { header: 'Kelengkapan Profil', key: 'Kelengkapan Profil', width: 17, align: 'center' },
+    { header: 'Gedung Asrama', key: 'Gedung Asrama', width: 18 },
+    { header: 'Lantai', key: 'Lantai', width: 18 },
+    { header: 'Nomor Kamar', key: 'Nomor Kamar', width: 13, align: 'center' },
+    { header: 'Mudabbir / Mudabbirah', key: 'Mudabbir / Mudabbirah', minWidth: 20, maxWidth: 30 },
+    { header: 'Pengasuh', key: 'Pengasuh', minWidth: 20, maxWidth: 30 },
+    { header: 'No. HP / WhatsApp', key: 'No. HP / WhatsApp', width: 17, align: 'center' },
+    { header: 'Email', key: 'Email', minWidth: 24, maxWidth: 34 },
+    { header: 'Alamat Jalan', key: 'Alamat Jalan', minWidth: 24, maxWidth: 38 },
+    { header: 'RT / RW', key: 'RT / RW', width: 11, align: 'center' },
+    { header: 'Kelurahan / Desa', key: 'Kelurahan / Desa', width: 18 },
+    { header: 'Kecamatan', key: 'Kecamatan', width: 18 },
+    { header: 'Kabupaten / Kota', key: 'Kabupaten / Kota', width: 20 },
+    { header: 'Provinsi', key: 'Provinsi', width: 18 },
+    { header: 'Kode Pos', key: 'Kode Pos', width: 11, align: 'center' },
+    { header: 'Nama Ayah', key: 'Nama Ayah', minWidth: 18, maxWidth: 28 },
+    { header: 'Pekerjaan Ayah', key: 'Pekerjaan Ayah', width: 18 },
+    { header: 'No. HP Ayah', key: 'No. HP Ayah', width: 17, align: 'center' },
+    { header: 'Nama Ibu', key: 'Nama Ibu', minWidth: 18, maxWidth: 28 },
+    { header: 'Pekerjaan Ibu', key: 'Pekerjaan Ibu', width: 18 },
+    { header: 'No. HP Ibu', key: 'No. HP Ibu', width: 17, align: 'center' },
+    { header: 'Nama Wali', key: 'Nama Wali', minWidth: 18, maxWidth: 28 },
+    { header: 'Hubungan Wali', key: 'Hubungan Wali', width: 18 },
+    { header: 'No. HP Wali', key: 'No. HP Wali', width: 17, align: 'center' },
+    { header: 'Kontak Darurat', key: 'Kontak Darurat', minWidth: 22, maxWidth: 34 },
+    { header: 'Hafalan Al-Qur’an', key: 'Hafalan Al-Qur’an', width: 20, align: 'center' },
+    { header: 'Hafalan Hadits', key: 'Hafalan Hadits', width: 18, align: 'center' },
+    { header: 'Penguasaan Bahasa Asing', key: 'Penguasaan Bahasa Asing', minWidth: 22, maxWidth: 34 },
+    { header: 'Minat Olahraga', key: 'Minat Olahraga', minWidth: 20, maxWidth: 32 },
+  ];
+
+  async function handleDownloadIdentityExcel() {
     if (!dataset) return;
-    const wb = XLSX.utils.book_new();
     const dateStamp = new Date().toISOString().slice(0, 10);
     let fileName = `SIMAHAD_Identitas_Mahasantri_${dateStamp}.xlsx`;
     let reportLabel = 'Data Identitas Mahasantri (Putra & Putri Terpisah)';
+    const sheets: ExcelSheetSpec[] = [];
 
     if (exportChoice === 'PUTRA') {
       const putraList = getExportTargetList('PUTRA');
@@ -201,8 +253,13 @@ export default function StudentsPage() {
         pushToast('error', 'Tidak ada data Mahasantri Putra yang sesuai filter unduhan.');
         return;
       }
-      const ws = XLSX.utils.json_to_sheet(buildFullIdentityRows(putraList));
-      XLSX.utils.book_append_sheet(wb, ws, 'Mahasantri Putra');
+      sheets.push({
+        name: 'Mahasantri Putra',
+        title: 'DATA IDENTITAS LENGKAP MAHASANTRI PUTRA UPT. MA’HAD AL-JAMI’AH',
+        subtitle: `Total Data: ${putraList.length} Mahasantri Putra · Periode: ${dataset.institution.activePeriod}`,
+        columns: IDENTITY_EXCEL_COLUMNS,
+        rows: buildFullIdentityRows(putraList),
+      });
       fileName = `SIMAHAD_Identitas_Mahasantri_Putra_${dateStamp}.xlsx`;
       reportLabel = 'Data Identitas Mahasantri Laki-laki (Putra)';
     } else if (exportChoice === 'PUTRI') {
@@ -211,8 +268,13 @@ export default function StudentsPage() {
         pushToast('error', 'Tidak ada data Mahasantri Putri yang sesuai filter unduhan.');
         return;
       }
-      const ws = XLSX.utils.json_to_sheet(buildFullIdentityRows(putriList));
-      XLSX.utils.book_append_sheet(wb, ws, 'Mahasantri Putri');
+      sheets.push({
+        name: 'Mahasantri Putri',
+        title: 'DATA IDENTITAS LENGKAP MAHASANTRI PUTRI UPT. MA’HAD AL-JAMI’AH',
+        subtitle: `Total Data: ${putriList.length} Mahasantri Putri · Periode: ${dataset.institution.activePeriod}`,
+        columns: IDENTITY_EXCEL_COLUMNS,
+        rows: buildFullIdentityRows(putriList),
+      });
       fileName = `SIMAHAD_Identitas_Mahasantri_Putri_${dateStamp}.xlsx`;
       reportLabel = 'Data Identitas Mahasantri Perempuan (Putri)';
     } else {
@@ -222,24 +284,30 @@ export default function StudentsPage() {
         pushToast('error', 'Tidak ada data mahasantri untuk diunduh.');
         return;
       }
-      const wsPutra = XLSX.utils.json_to_sheet(
-        putraList.length > 0 ? buildFullIdentityRows(putraList) : [{ Keterangan: 'Belum ada data Mahasantri Putra' }]
-      );
-      const wsPutri = XLSX.utils.json_to_sheet(
-        putriList.length > 0 ? buildFullIdentityRows(putriList) : [{ Keterangan: 'Belum ada data Mahasantri Putri' }]
-      );
-      XLSX.utils.book_append_sheet(wb, wsPutra, 'Mahasantri Putra');
-      XLSX.utils.book_append_sheet(wb, wsPutri, 'Mahasantri Putri');
+      sheets.push({
+        name: 'Mahasantri Putra',
+        title: 'DATA IDENTITAS LENGKAP MAHASANTRI PUTRA UPT. MA’HAD AL-JAMI’AH',
+        subtitle: `Total Data: ${putraList.length} Mahasantri Putra · Periode: ${dataset.institution.activePeriod}`,
+        columns: IDENTITY_EXCEL_COLUMNS,
+        rows: buildFullIdentityRows(putraList),
+      });
+      sheets.push({
+        name: 'Mahasantri Putri',
+        title: 'DATA IDENTITAS LENGKAP MAHASANTRI PUTRI UPT. MA’HAD AL-JAMI’AH',
+        subtitle: `Total Data: ${putriList.length} Mahasantri Putri · Periode: ${dataset.institution.activePeriod}`,
+        columns: IDENTITY_EXCEL_COLUMNS,
+        rows: buildFullIdentityRows(putriList),
+      });
       fileName = `SIMAHAD_Identitas_Mahasantri_Putra_Putri_${dateStamp}.xlsx`;
     }
 
-    XLSX.writeFile(wb, fileName);
+    await exportStyledExcelWorkbook({ fileName, sheets });
     void apiFetch('/api/audit/export', {
       method: 'POST',
       body: JSON.stringify({ reportName: reportLabel, format: 'XLSX' }),
     }).catch(() => {});
     setExportModalOpen(false);
-    pushToast('success', `Berhasil mengunduh ${reportLabel} dalam format Excel (.xlsx).`);
+    pushToast('success', `Berhasil mengunduh ${reportLabel} dalam format Excel rapi (.xlsx).`);
   }
 
   function handleDownloadIdentityPdf() {
@@ -380,7 +448,17 @@ export default function StudentsPage() {
     }
   }
 
-  function handleDownloadTemplate() {
+  async function handleDownloadTemplate() {
+    const columns: ExcelColumnSpec[] = [
+      { header: 'nim', key: 'nim', width: 16, align: 'center' },
+      { header: 'fullName', key: 'fullName', width: 28 },
+      { header: 'gender', key: 'gender', width: 12, align: 'center' },
+      { header: 'facultyCode', key: 'facultyCode', width: 14, align: 'center' },
+      { header: 'studyProgramName', key: 'studyProgramName', width: 26 },
+      { header: 'cohort', key: 'cohort', width: 11, align: 'center' },
+      { header: 'phone', key: 'phone', width: 18, align: 'center' },
+      { header: 'email', key: 'email', width: 34 },
+    ];
     const template = [
       {
         nim: '2025019001',
@@ -403,10 +481,13 @@ export default function StudentsPage() {
         email: 'contoh.putri@simahad.uinkendari.test',
       },
     ];
-    const ws = XLSX.utils.json_to_sheet(template);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Template Import');
-    XLSX.writeFile(wb, 'Template_Import_Mahasantri_SIMAHAD.xlsx');
+    await exportStyledTemplateExcel({
+      fileName: 'Template_Import_Mahasantri_SIMAHAD.xlsx',
+      sheetName: 'Template Import',
+      columns,
+      rows: template,
+    });
+    pushToast('success', 'Template Import Mahasantri (Excel rapi .xlsx) berhasil diunduh.');
   }
 
   function handleFileParse(e: React.ChangeEvent<HTMLInputElement>) {

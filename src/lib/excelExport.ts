@@ -281,6 +281,78 @@ export async function exportStyledExcelWorkbook(options: StyledWorkbookOptions):
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+/**
+ * Ekspor template import Excel yang rapi (baris 1 tetap header kolom langsung agar kompatibel
+ * saat diunggah ulang pada fitur Import Massal).
+ */
+export async function exportStyledTemplateExcel(options: {
+  fileName: string;
+  sheetName: string;
+  columns: ExcelColumnSpec[];
+  rows: Record<string, string | number | null | undefined>[];
+}): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'SIMA’HAD UPT. Ma’had Al-Jami’ah UIN Kendari';
+  const ws = wb.addWorksheet(sanitizeSheetName(options.sheetName), {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+  });
+  const widths = options.columns.map((c) => estimateColumnWidth(c, options.rows));
+  ws.columns = options.columns.map((c, idx) => ({
+    header: c.header,
+    key: c.key,
+    width: widths[idx],
+  }));
+
+  const headerRow = ws.getRow(1);
+  headerRow.height = 24;
+  options.columns.forEach((col, idx) => {
+    const cell = headerRow.getCell(idx + 1);
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF093F69' } };
+    cell.alignment = { vertical: 'middle', horizontal: col.align ?? 'left' };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF093F69' } },
+      bottom: { style: 'medium', color: { argb: 'FF062C4A' } },
+      left: { style: 'thin', color: { argb: 'FF1E5680' } },
+      right: { style: 'thin', color: { argb: 'FF1E5680' } },
+    };
+  });
+
+  options.rows.forEach((rowObj, rIdx) => {
+    const row = ws.addRow(rowObj);
+    row.height = 21;
+    options.columns.forEach((col, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' } };
+      cell.alignment = { vertical: 'middle', horizontal: col.align ?? 'left' };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: rIdx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF' },
+      };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+    });
+  });
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = options.fileName.endsWith('.xlsx') ? options.fileName : `${options.fileName}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function escapeCsvCell(val: unknown): string {
   const str = val === null || val === undefined ? '' : String(val);
   if (/[",\r\n;]/.test(str)) {

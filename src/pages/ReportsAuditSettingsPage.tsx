@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -44,6 +43,11 @@ import { deduplicateUsers, isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { countAttendances, presentRate, sumCounts } from '../lib/attendanceStats';
+import {
+  exportCleanCsvFile,
+  exportStyledExcelWorkbook,
+  type ExcelColumnSpec,
+} from '../lib/excelExport';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
 import { isDataProtectionLocked, isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
 import {
@@ -107,30 +111,64 @@ export function ReportsPage() {
   if (loading || !dataset || !summary) return <LoadingSkeleton rows={6} />;
   const summaryStudentIds = new Set(summary.students.map((s) => s.id));
 
-  function exportReportExcel(format: 'xlsx' | 'csv') {
-    const rows = summary!.students.map((s) => {
+  async function exportReportExcel(format: 'xlsx' | 'csv') {
+    const columns: ExcelColumnSpec[] = [
+      { header: 'No.', key: 'no', width: 6, align: 'center' },
+      { header: 'NIM', key: 'nim', width: 15, align: 'center' },
+      { header: 'Nama Mahasantri', key: 'nama', minWidth: 24, maxWidth: 34 },
+      { header: 'L/P', key: 'gender', width: 10, align: 'center' },
+      { header: 'Status Pembinaan', key: 'status', width: 16, align: 'center' },
+      { header: 'Status KIP', key: 'kip', width: 14, align: 'center' },
+      { header: 'Total Sesi', key: 'totalSesi', width: 12, align: 'center' },
+      { header: 'Hadir / Terlambat', key: 'hadirCount', width: 16, align: 'center' },
+      { header: 'Kehadiran (%)', key: 'kehadiranPct', width: 15, align: 'center' },
+    ];
+    const rows = summary!.students.map((s, idx) => {
       const sAtt = summary!.byStudent[s.id] ?? { total: 0, HADIR: 0, TERLAMBAT: 0 };
       const h = sAtt.HADIR + sAtt.TERLAMBAT;
       const pct = sAtt.total > 0 ? Math.round((h / sAtt.total) * 100) : 0;
       return {
-        NIM: s.nim,
-        Nama: s.fullName,
-        Gender: s.gender,
-        Status: s.coachingStatus,
-        KIP: s.kipStatus,
-        'Total Sesi': sAtt.total,
-        'Kehadiran (%)': pct,
+        no: idx + 1,
+        nim: s.nim,
+        nama: s.fullName,
+        gender: s.gender,
+        status: s.coachingStatus,
+        kip: s.kipStatus,
+        totalSesi: sAtt.total,
+        hadirCount: h,
+        kehadiranPct: `${pct}%`,
       };
     });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Pembinaan');
-    XLSX.writeFile(wb, `Laporan_SIMAHAD_${new Date().toISOString().slice(0, 10)}.${format}`);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    if (format === 'xlsx') {
+      await exportStyledExcelWorkbook({
+        fileName: `Laporan_SIMAHAD_${dateStamp}.xlsx`,
+        sheets: [
+          {
+            name: 'Rekap Pembinaan',
+            title: 'LAPORAN MONITORING & REKAPITULASI PEMBINAAN MAHASANTRI',
+            subtitle: `Periode: ${dataset!.institution.activePeriod} · Total Mahasantri Terfilter: ${rows.length} · Rata-rata Kehadiran: ${summary!.rate}%`,
+            columns,
+            rows,
+            summaryRow: {
+              no: '',
+              nim: 'TOTAL',
+              nama: `${rows.length} Mahasantri`,
+              totalSesi: summary!.totalRecords,
+              hadirCount: summary!.hadir + summary!.terlambat,
+              kehadiranPct: `${summary!.rate}%`,
+            },
+          },
+        ],
+      });
+    } else {
+      exportCleanCsvFile(`Laporan_SIMAHAD_${dateStamp}.csv`, columns, rows);
+    }
     void apiFetch('/api/audit/export', {
       method: 'POST',
       body: JSON.stringify({ reportName: 'Laporan Monitoring Pembinaan', format: format.toUpperCase() }),
     }).catch(() => {});
-    pushToast('success', `Laporan berhasil diekspor ke ${format.toUpperCase()}.`);
+    pushToast('success', `Laporan berhasil diekspor ke ${format.toUpperCase()} dengan layout rapi.`);
   }
 
   function exportReportPdf() {
@@ -183,14 +221,14 @@ export function ReportsPage() {
           </button>
           <button
             type="button"
-            onClick={() => exportReportExcel('csv')}
+            onClick={() => void exportReportExcel('csv')}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-slate-200 bg-white rounded-lg hover:bg-slate-50"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
           <button
             type="button"
-            onClick={() => exportReportExcel('xlsx')}
+            onClick={() => void exportReportExcel('xlsx')}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-[#005F99]/30 text-[#005F99] bg-white rounded-lg hover:bg-slate-50"
           >
             <Download className="w-3.5 h-3.5" /> Excel
@@ -494,7 +532,7 @@ export function SettingsPage() {
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [staffForm, setStaffForm] = useState<StaffFormState>(() => buildDefaultStaffForm('MUDIR'));
-  const [accountFilter, setAccountFilter] = useState<'ALL' | 'PENGURUS' | 'MAHASANTRI'>('PENGURUS');
+  const [accountFilter, setAccountFilter] = useState<'ALL' | 'PENGURUS' | 'MAHASANTRI' | 'ALUMNI'>('PENGURUS');
   const [accountSearch, setAccountSearch] = useState('');
   const [cloudStatus, setCloudStatus] = useState<CloudStatusSnapshot | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -563,13 +601,15 @@ export function SettingsPage() {
     [dataset.users]
   );
 
-  const staffUsers = uniqueUsers.filter((u) => u.role !== 'MAHASANTRI');
+  const staffUsers = uniqueUsers.filter((u) => u.role !== 'MAHASANTRI' && u.role !== 'ALUMNI');
   const studentUsers = uniqueUsers.filter((u) => u.role === 'MAHASANTRI');
+  const alumniUsers = uniqueUsers.filter((u) => u.role === 'ALUMNI');
 
   const filteredUsers = uniqueUsers
     .filter((u) => {
-      if (accountFilter === 'PENGURUS' && u.role === 'MAHASANTRI') return false;
+      if (accountFilter === 'PENGURUS' && (u.role === 'MAHASANTRI' || u.role === 'ALUMNI')) return false;
       if (accountFilter === 'MAHASANTRI' && u.role !== 'MAHASANTRI') return false;
+      if (accountFilter === 'ALUMNI' && u.role !== 'ALUMNI') return false;
       const q = accountSearch.trim().toLowerCase();
       if (!q) return true;
       return (
@@ -582,9 +622,8 @@ export function SettingsPage() {
       );
     })
     .sort((a, b) => {
-      const aIsStudent = a.role === 'MAHASANTRI' ? 1 : 0;
-      const bIsStudent = b.role === 'MAHASANTRI' ? 1 : 0;
-      if (aIsStudent !== bIsStudent) return aIsStudent - bIsStudent;
+      const rank = (role: SystemRole) => (role === 'ALUMNI' ? 2 : role === 'MAHASANTRI' ? 1 : 0);
+      if (rank(a.role) !== rank(b.role)) return rank(a.role) - rank(b.role);
       return a.fullName.localeCompare(b.fullName, 'id');
     });
 
@@ -1438,6 +1477,7 @@ export function SettingsPage() {
               {([
                 { id: 'PENGURUS' as const, label: `Pengurus & Pimpinan (${staffUsers.length})` },
                 { id: 'MAHASANTRI' as const, label: `Mahasantri (${studentUsers.length})` },
+                { id: 'ALUMNI' as const, label: `Alumni (${alumniUsers.length})` },
                 { id: 'ALL' as const, label: `Semua (${uniqueUsers.length})` },
               ]).map((f) => (
                 <button
@@ -1548,6 +1588,7 @@ export function SettingsPage() {
                               </span>
                             )}
                             {u.role !== 'MAHASANTRI' &&
+                              u.role !== 'ALUMNI' &&
                               !isProtectedPrimarySuperAdmin(u) &&
                               (isSuperAdmin || (!protectionLocked && u.role !== 'SUPER_ADMIN')) && (
                                 <button

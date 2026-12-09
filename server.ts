@@ -3256,7 +3256,7 @@ export function createApiApp(): express.Express {
     const b = req.body ?? {};
     const unlocked = Boolean(b.unlocked);
     const studentIds: string[] = Array.isArray(b.studentIds)
-      ? b.studentIds.map((id: unknown) => sanitizePlainText(id ?? '', 80)).filter(Boolean)
+      ? b.studentIds.map((id: unknown) => sanitizePlainText(String(id ?? ''), 80)).filter(Boolean)
       : [];
     const cohort = b.cohort ? sanitizePlainText(b.cohort, 20) : '';
 

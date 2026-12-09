@@ -10,6 +10,7 @@ import {
 import { SURAHS } from '../src/lib/quranCatalog.ts';
 import { buildDefaultPermitNumbering } from '../src/lib/letterAdministration.ts';
 import { DEFAULT_MAHAD_ACTIVITY_CATEGORIES } from '../src/lib/activitySchedule.ts';
+import { buildGraduationOutputRecord } from '../src/lib/alumniOutput.ts';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../src/lib/uinKendariAcademics.ts';
 import {
   buildOfficialDormitories,
@@ -355,8 +356,11 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
     const studentsOnFloor = isPutra ? 20 : 15;
 
     for (let idxOnFloor = 0; idxOnFloor < studentsOnFloor; idxOnFloor++) {
+      const isSampleAlumni = seq === 120;
       const room = floorRooms[idxOnFloor % floorRooms.length];
-      room.occupiedCount += 1;
+      if (!isSampleAlumni) {
+        room.occupiedCount += 1;
+      }
 
       const firstPool = isPutra ? MALE_FIRST_NAMES : FEMALE_FIRST_NAMES;
       const lastPool = isPutra ? MALE_LAST_NAMES : FEMALE_LAST_NAMES;
@@ -405,29 +409,52 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
       const rtRw = `00${(seq % 6) + 1} / 00${(seq % 4) + 1}`;
       const fullAddressText = `${fullStreet}, Kel/Desa ${origin.village}, Kec. ${origin.district}, ${origin.city}, Sulawesi Tenggara`;
 
-      students.push({
+      const quranPool = ['5 Juz', '10 Juz', '15 Juz', '20 Juz', '25 Juz', '30 Juz'];
+      const hadithPool = ['5 Hadits', '10 Hadits', '25 Hadits', '50 Hadits', '100 Hadits'];
+      const langPools: string[][] = [
+        ['Bahasa Arab'],
+        ['Bahasa Inggris'],
+        ['Bahasa Arab', 'Bahasa Inggris'],
+        ['Bahasa Arab', 'Bahasa Mandarin'],
+        ['Bahasa Inggris', 'Bahasa Jerman'],
+      ];
+      const sportsPool = [
+        'Futsal & Panahan',
+        'Bulu Tangkis & Tenis Meja',
+        'Kaligrafi & Tilawah',
+        'Voli & Lari Pagi',
+        'Pidato Bahasa Arab & Debat Ilmiah',
+        'Pencak Silat & Bela Diri',
+      ];
+      const entryQuranCat = isSampleAlumni ? '20 Juz' : quranPool[seq % quranPool.length];
+      const entryHadithCat = isSampleAlumni ? '25 Hadits' : hadithPool[seq % hadithPool.length];
+      const entryLangs = isSampleAlumni ? ['Bahasa Arab'] : langPools[seq % langPools.length];
+      const entrySports = isSampleAlumni ? 'Tilawah Al-Qur’an & Bulu Tangkis' : sportsPool[seq % sportsPool.length];
+      const sampleAlumniGradIso = '2025-07-15T06:00:00.000Z';
+
+      const baseStudent: Student = {
         id: studentId,
         userId,
-        nim,
-        fullName,
+        nim: isSampleAlumni ? '2023010120' : nim,
+        fullName: isSampleAlumni ? 'Aisyah Nur Rahmadani' : fullName,
         gender: isPutra ? 'PUTRA' : 'PUTRI',
-        birthPlaceDate: `${origin.city.replace(/^Kab\. |^Kota /, '')}, ${String((seq % 27) + 1).padStart(2, '0')} ${['Januari', 'Maret', 'Mei', 'Agustus', 'Oktober'][seq % 5]} 2006`,
+        birthPlaceDate: `${origin.city.replace(/^Kab\. |^Kota /, '')}, ${String((seq % 27) + 1).padStart(2, '0')} ${['Januari', 'Maret', 'Mei', 'Agustus', 'Oktober'][seq % 5]} ${isSampleAlumni ? 2005 : 2006}`,
         nik: `7471${String((seq % 12) + 10)}${String((seq % 27) + 1).padStart(2, '0')}0506${String(1000 + seq)}`,
         religion: 'Islam',
         citizenship: 'WNI (Indonesia)',
         bloodType: bloodTypes[seq % bloodTypes.length],
         facultyId: prodi.facultyId,
         studyProgramId: prodi.id,
-        cohort: seq % 4 === 0 ? '2024' : '2025',
+        cohort: isSampleAlumni ? '2023' : seq % 4 === 0 ? '2024' : '2025',
         phone: `0852${String(41000000 + seq)}`,
-        email,
-        kipStatus: seq % 15 === 0 ? 'EVALUASI' : 'AKTIF_KIP',
-        entryYear: seq % 4 === 0 ? '2024' : '2025',
-        coachingPeriod: 'Semester Ganjil 2025/2026',
-        coachingStatus: seq === 119 ? 'CUTI' : 'AKTIF',
+        email: isSampleAlumni ? 'alumni.2025@simahad.uinkendari.test' : email,
+        kipStatus: isSampleAlumni ? 'NON_KIP' : seq % 15 === 0 ? 'EVALUASI' : 'AKTIF_KIP',
+        entryYear: isSampleAlumni ? '2023' : seq % 4 === 0 ? '2024' : '2025',
+        coachingPeriod: isSampleAlumni ? 'Tahun Akademik 2023/2025 (Lulus)' : 'Semester Ganjil 2025/2026',
+        coachingStatus: isSampleAlumni ? 'SELESAI' : seq === 119 ? 'CUTI' : 'AKTIF',
         dormitoryId: fl.dormitoryId,
-        floorId: fl.id,
-        roomId: room.id,
+        floorId: isSampleAlumni ? '' : fl.id,
+        roomId: isSampleAlumni ? '' : room.id,
         mentorId: fl.mentorId ?? 'usr_pengasuh_1',
         floorLeaderId: fl.floorLeaderId ?? 'usr_mudabbir_1',
         coachingGroupId: `grp_${fl.id}`,
@@ -438,7 +465,9 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
         city: origin.city,
         province: 'Sulawesi Tenggara',
         postalCode: origin.postal,
-        residenceType: 'Asrama UPT. Ma’had Al-Jami’ah (Domisili Asal Bersama Orang Tua)',
+        residenceType: isSampleAlumni
+          ? 'Alumni Ma’had (Domisili Pribadi / Keluarga)'
+          : 'Asrama UPT. Ma’had Al-Jami’ah (Domisili Asal Bersama Orang Tua)',
         fatherName,
         fatherAliveStatus: 'Masih Hidup',
         fatherEducation: educations[seq % educations.length],
@@ -459,27 +488,69 @@ export function createSyntheticDemoDataset(qrSecret: string): SimahadDataset {
         guardianAddress: fullAddressText,
         emergencyContact: `${motherName} (${motherPhone})`,
         guardianContact: `${guardianName} (${guardianPhone})`,
+        quranMemorizationCategory: entryQuranCat,
+        quranMemorizationCustom: '',
+        hadithMemorizationCategory: entryHadithCat,
+        hadithMemorizationCustom: '',
+        foreignLanguages: entryLangs,
+        foreignLanguageCustom: '',
+        sportsInterest: entrySports,
         profileCompleted: true,
-        createdAt: '2025-08-15T02:00:00.000Z',
+        graduationFormUnlocked: false,
+        createdAt: isSampleAlumni ? '2023-08-15T02:00:00.000Z' : '2025-08-15T02:00:00.000Z',
         updatedAt: nowIso,
-      });
+      };
+
+      if (isSampleAlumni) {
+        const dormObj = dormitories.find((d) => d.id === fl.dormitoryId);
+        baseStudent.graduatedAt = sampleAlumniGradIso;
+        baseStudent.graduationYear = '2025';
+        baseStudent.graduationOutput = buildGraduationOutputRecord(
+          baseStudent,
+          {
+            coachingDuration: '2_TAHUN',
+            graduationYear: '2025',
+            exitQuranCategory: '30 Juz',
+            exitQuranCustom: '',
+            exitHadithCategory: '100 Hadits',
+            exitHadithCustom: '',
+            exitForeignLanguages: ['Bahasa Arab', 'Bahasa Inggris'],
+            exitForeignLanguageCustom: '',
+            exitSportsInterest: 'Tilawah Al-Qur’an, Bulu Tangkis & Public Speaking Bahasa Arab',
+            achievementsSummary: 'Juara 1 Musabaqah Hifdzil Qur’an 30 Juz Tingkat UIN Kendari 2025',
+            postGradPhone: baseStudent.phone,
+            postGradEmail: baseStudent.email,
+            reflectionNote:
+              'Pembinaan tahfidz, bahasa, dan kedisiplinan selama 2 tahun di Ma’had Al-Jami’ah sangat membantu penyelesaian hafalan 30 Juz dan pembentukan akhlak.',
+          },
+          {
+            dormitoryName: dormObj?.name,
+            floorName: fl.name,
+            roomNumber: room.roomNumber,
+          },
+          sampleAlumniGradIso
+        );
+      }
+
+      students.push(baseStudent);
 
       studentUsers.push({
         id: userId,
         uid: userId,
-        email,
-        nim,
-        fullName,
+        email: baseStudent.email,
+        nim: baseStudent.nim,
+        fullName: baseStudent.fullName,
         gender: isPutra ? 'PUTRA' : 'PUTRI',
-        phone: `0852${String(41000000 + seq)}`,
-        role: 'MAHASANTRI',
-        roleLabel: isPutra ? 'Mahasantri Putra' : 'Mahasantri Putri',
+        phone: baseStudent.phone,
+        role: isSampleAlumni ? 'ALUMNI' : 'MAHASANTRI',
+        roleLabel: isSampleAlumni ? 'Alumni Ma’had' : isPutra ? 'Mahasantri Putra' : 'Mahasantri Putri',
         status: 'ACTIVE',
         scopeDormitoryId: fl.dormitoryId,
-        scopeFloorId: fl.id,
+        scopeFloorId: isSampleAlumni ? undefined : fl.id,
         studentId,
         requiresProfileOnboarding: false,
-        createdAt: '2025-08-15T02:00:00.000Z',
+        graduatedAt: isSampleAlumni ? sampleAlumniGradIso : undefined,
+        createdAt: baseStudent.createdAt,
         updatedAt: nowIso,
       });
 

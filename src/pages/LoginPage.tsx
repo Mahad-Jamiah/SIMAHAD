@@ -37,6 +37,7 @@ const ROLE_FILTERS = [
   { id: 'PENGASUH', label: 'Pengasuh' },
   { id: 'MUDABBIR', label: 'Mudabbir' },
   { id: 'MAHASANTRI', label: 'Mahasantri' },
+  { id: 'ALUMNI', label: 'Alumni' },
   { id: 'ADMIN', label: 'Admin' },
 ] as const;
 
