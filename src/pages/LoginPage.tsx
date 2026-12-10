@@ -57,7 +57,6 @@ export default function LoginPage() {
   const [bootstrapRequired, setBootstrapRequired] = useState(false);
   const [simulationEnabled, setSimulationEnabled] = useState(false);
   const [showBootstrapForm, setShowBootstrapForm] = useState(false);
-  const [superAdminEmail, setSuperAdminEmail] = useState('susenlatu971@gmail.com');
   const [demoAccounts, setDemoAccounts] = useState<DemoDirectoryItem[]>([]);
   const [demoFilter, setDemoFilter] = useState<string>('ALL');
 
@@ -134,7 +133,6 @@ export default function LoginPage() {
       .then((data) => {
         setBootstrapRequired(Boolean(data.bootstrapRequired));
         setSimulationEnabled(Boolean(data.simulationEnabled));
-        if (data.superAdminEmail) setSuperAdminEmail(data.superAdminEmail);
         if (Array.isArray(data.demoAccountsDirectory)) setDemoAccounts(data.demoAccountsDirectory);
       })
       .catch(() => {});
@@ -481,12 +479,13 @@ export default function LoginPage() {
                     <form onSubmit={handleBootstrap} className="space-y-4">
                       <div>
                         <label htmlFor="bs-email" className="block text-xs font-medium text-[#1E293B] mb-1">
-                          Email Super Admin Utama
+                          Akun Super Admin Utama
                         </label>
                         <input
                           id="bs-email"
-                          type="email"
-                          value={superAdminEmail}
+                          type="text"
+                          value=""
+                          placeholder="Dikonfigurasi di server (akun Super Admin utama)"
                           disabled
                           className="w-full px-3 py-2 text-sm bg-slate-100 border border-slate-200 rounded-lg text-[#64748B]"
                         />

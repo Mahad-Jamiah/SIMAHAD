@@ -1,11 +1,52 @@
+# Dependencies & build outputs
 node_modules/
 build/
 dist/
 coverage/
+
+# OS & editor files
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs, caches & temporary directories
 *.log
-.env*
+npm-debug.log*
+tmp/
+.tmp/
+
+# Dev verification & platform artifacts
+.playwright-cli/
+.aistudio/
+
+# Release distribution outputs (prevent nested/recursive archives)
+release/
+dist-release/
+*.zip
+
+# Environment files & credentials (only empty templates are tracked)
+.env
+.env.*
 !.env.example
 !.env.docker.example
-data/
+secrets/
+*service-account*.json
+*serviceaccount*.json
+*credentials*.json
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
 
+# Operational database & backup files
+data/
+backups/
+simahad-store*.json
+nightly-backup-status.json
+*.json.gz
+*.bak
+*.db
+*.sqlite
+*.sqlite3

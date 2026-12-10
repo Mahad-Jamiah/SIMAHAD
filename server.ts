@@ -1351,7 +1351,6 @@ export function createApiApp(): express.Express {
     res.json({
       bootstrapRequired: adminPasscodeRecord === null,
       simulationEnabled: !IS_PROD && dataset.demoSeeded,
-      superAdminEmail: BOOTSTRAP_SUPER_ADMIN_EMAIL,
       demoAccountsDirectory: directory,
     });
   });

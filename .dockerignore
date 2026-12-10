@@ -37,11 +37,12 @@ secrets/
 *.p12
 *.pfx
 
-# Metadata Git, IDE, AI Studio, & OS
+# Metadata Git, IDE, AI Studio, Playwright, & OS
 .git/
 .gitignore
 .github/
 .aistudio/
+.playwright-cli/
 .vscode/
 .idea/
 .DS_Store
@@ -50,6 +51,13 @@ Thumbs.db
 npm-debug.log*
 tmp/
 .tmp/
+metadata.json
+
+# Arsip rilis & skrip distribusi (mencegah arsip bersarang di Docker context)
+release/
+dist-release/
+*.zip
+scripts/
 
 # Pengujian, dokumentasi, linter, & aturan Firebase (tidak diperlukan di runtime)
 **/*.test.ts
@@ -63,3 +71,4 @@ firestore.rules
 DRAFT_firestore.rules
 firebase-blueprint.json
 bun.lock
+

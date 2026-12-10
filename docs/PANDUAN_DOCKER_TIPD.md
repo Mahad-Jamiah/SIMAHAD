@@ -523,3 +523,82 @@ SIMA’HAD dirancang agar **seluruh operasional inti berjalan mandiri di server 
   1. **Tombol "Masuk dengan Google"** (`LoginPage`) → memerlukan Firebase Authentication dan domain resmi kampus terdaftar di *Authorized Domains* proyek Firebase.
   2. **Pencadangan Otomatis #1: Firebase Cloud Firestore** (`FIREBASE_SERVICE_ACCOUNT` untuk server snapshot & sesi Google untuk sinkronisasi per-rekaman) → memerlukan koneksi internet ke Google Cloud Firestore.
   3. **Pencadangan Otomatis #2: Google Drive** (sesi browser Super Admin & Nightly Backup `DRIVE_BACKUP_FOLDER_ID`) → memerlukan akses internet keluar ke Google OAuth/Drive API dan kredensial Google Drive.
+
+---
+
+## 16. Kebijakan Kriptografi Produksi & Prosedur Rotasi Kunci Aman
+
+### 16.1 Kewajiban Membuat Kunci Produksi Unik di Server TIPD
+
+TIPD **wajib** menghasilkan kunci baru yang **berbeda satu sama lain** dan **khusus untuk lingkungan produksi** pada berkas `.env.docker` (jangan pernah memakai ulang kunci dari lingkungan pengembangan, contoh templat, atau folder `data/` lokal):
+
+```bash
+# Hasilkan dua kunci 256-bit (64 karakter hex) yang berbeda:
+echo "QR_TOKEN_SECRET=$(openssl rand -hex 32)"
+echo "SESSION_TOKEN_SECRET=$(openssl rand -hex 32)"
+```
+
+Pastikan:
+- Nilai `QR_TOKEN_SECRET` **berbeda** dari `SESSION_TOKEN_SECRET`.
+- Berkas `.env.docker` hanya dapat dibaca pemilik (`chmod 600 .env.docker`) dan tidak pernah masuk ke Git maupun Docker Image.
+
+### 16.2 Prosedur Rotasi Kunci Aman Apabila Arsip Sebelumnya Pernah Memuat Kunci Aktif
+
+Apabila sebuah arsip source code sebelumnya diduga pernah menyertakan `data/simahad-store*.json` (yang menyimpan `serverSecrets.qrToken` & `serverSecrets.sessionToken`), lakukan rotasi aman berikut **tanpa menghapus data operasional**:
+
+1. **Cadangkan terlebih dahulu** melalui tombol *Unduh Backup JSON Lengkap* atau salinan volume host sebelum rotasi.
+2. **Buat pasangan kunci baru** di server produksi:
+   ```bash
+   openssl rand -hex 32   # untuk QR_TOKEN_SECRET baru
+   openssl rand -hex 32   # untuk SESSION_TOKEN_SECRET baru
+   ```
+3. **Perbarui `.env.docker`** dengan kedua nilai baru tersebut, lalu pastikan hak akses tetap `chmod 600 .env.docker`.
+4. **Recreate container** agar variabel lingkungan baru dimuat (TANPA `-v` agar database tetap utuh):
+   ```bash
+   docker compose --env-file .env.docker up -d --force-recreate --no-build
+   ```
+5. **Dampak yang diharapkan & verifikasi pasca-rotasi:**
+   - **Database tetap 100% utuh** (seluruh akun, mahasantri, presensi, surat, dan audit log tidak terpengaruh).
+   - **Seluruh sesi login lama otomatis dibatalkan** (pengguna cukup login ulang untuk menerima token baru yang ditandatangani dengan `SESSION_TOKEN_SECRET` baru).
+   - **Seluruh kode QR dinamis lama otomatis tidak berlaku** (sesi presensi aktif langsung menghasilkan kode QR baru berbasis `QR_TOKEN_SECRET` baru).
+   - Verifikasi health check: `curl -fsS http://127.0.0.1:${SIMAHAD_HOST_PORT:-3000}/api/health`.
+6. **Jika layanan eksternal (opsional) ikut terpapar:**
+   - Putar ulang *Service Account Key* pada Google Cloud IAM apabila `FIREBASE_SERVICE_ACCOUNT` / `DRIVE_SERVICE_ACCOUNT` pernah bocor, lalu cabut kunci lama.
+   - Cabut *OAuth Refresh Token* lama dan buat ulang apabila `GOOGLE_DRIVE_CLIENT_SECRET` / `GOOGLE_DRIVE_REFRESH_TOKEN` pernah terpapar.
+
+---
+
+## 17. Pembuatan Paket Distribusi Bersih (`SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip`)
+
+Proyek ini menyediakan skrip rilis lintas-platform tanpa dependensi eksternal (`scripts/build-clean-release.mjs`) yang memakai **daftar putih eksplisit (allowlist)**, membangun paket dari direktori staging terpisah, menjalankan *secret scanning* otomatis, serta membuat berkas manifest dan checksum SHA-256.
+
+### Menjalankan di Linux / macOS:
+```bash
+node scripts/build-clean-release.mjs
+# Hasil tersimpan di folder release/:
+# - release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip
+# - release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.manifest.txt
+# - release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.sha256
+```
+
+### Menjalankan di Windows (PowerShell / Command Prompt):
+Pastikan Node.js 20+ atau 24 LTS telah terpasang, buka folder proyek hasil ekstrak di PowerShell, lalu jalankan:
+```powershell
+node .\scripts\build-clean-release.mjs
+Get-FileHash .\release\SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip -Algorithm SHA256
+```
+
+### Memverifikasi Isi Paket Sebelum Diserahkan ke TIPD:
+```bash
+# Linux / macOS
+unzip -t release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip
+unzip -l release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip
+sha256sum -c release/SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.sha256
+```
+```powershell
+# Windows PowerShell
+Expand-Archive -Path .\release\SIMAHAD_DOCKER_TIPD_v1.0.0_CLEAN.zip -DestinationPath .\verifikasi_tipd -Force
+Get-ChildItem -Path .\verifikasi_tipd -Force -Recurse | Select-Object FullName
+```
+Pastikan tidak ada folder `data/`, `.aistudio/`, `.playwright-cli/`, `.git/`, `node_modules/`, `dist/`, berkas `.env` produksi, maupun tangkapan layar pribadi di dalam arsip final.
+
