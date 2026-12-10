@@ -1571,7 +1571,12 @@ export function SettingsPage() {
 
       {tab === 'DATABASE' && (
         <div className="space-y-5 max-w-3xl text-xs">
-          {isSuperAdmin && <PermanentStorageCard />}
+          {isSuperAdmin && (
+            <PermanentStorageCard
+              onDownloadManualBackup={() => void handleDownloadServerBackup()}
+              manualBackupBusy={submitting}
+            />
+          )}
           {/* Card 1: Kunci Proteksi Akun, Data Pembinaan & Media Website */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">

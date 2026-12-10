@@ -250,6 +250,7 @@ export class NightlyBackupService {
   private readonly now: () => number;
   private lastAttemptAt: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private inFlightRun: Promise<NightlyBackupStatus> | null = null;
 
   constructor(opts: NightlyBackupOptions) {
     const env = opts.env ?? process.env;
@@ -302,6 +303,27 @@ export class NightlyBackupService {
     void this.tick();
   }
 
+  /** Hentikan penjadwalan berkala saat proses graceful shutdown. */
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  /** Tunggu cadangan malam yang sedang berjalan selesai dalam batas waktu tertentu. */
+  async waitForIdle(timeoutMs = 5000): Promise<boolean> {
+    if (!this.inFlightRun) return true;
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), Math.max(50, timeoutMs));
+      timer.unref?.();
+      this.inFlightRun!.finally(() => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+  }
+
   async tick(): Promise<void> {
     if (this.status.running || (this.opts.isDataReady && !this.opts.isDataReady())) return;
     if (!isBackupDue(this.now(), this.status.hourWita, this.status.lastSuccessAt, this.lastAttemptAt)) return;
@@ -315,6 +337,16 @@ export class NightlyBackupService {
       this.status.lastResults = [{ target: this.copyDir ? 'COPY_DIR' : 'GOOGLE_DRIVE', ok: false, message: 'Data belum siap (data cloud belum terbaca); cadangan ditunda.' }];
       return this.status;
     }
+    const exec = this.executeRunNow();
+    this.inFlightRun = exec;
+    try {
+      return await exec;
+    } finally {
+      if (this.inFlightRun === exec) this.inFlightRun = null;
+    }
+  }
+
+  private async executeRunNow(): Promise<NightlyBackupStatus> {
     this.status.running = true;
     const startedMs = this.now();
     this.lastAttemptAt = new Date(startedMs).toISOString();

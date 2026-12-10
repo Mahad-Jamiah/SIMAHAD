@@ -1,0 +1,65 @@
+# ==============================================================================
+# .dockerignore — SIMA'HAD UPT. Ma'had Al-Jami'ah UIN Kendari
+# Memastikan data operasional, backup, rahasia/kredensial, dan file dev
+# TIDAK PERNAH masuk ke Docker build context maupun Docker Image.
+# ==============================================================================
+
+# Dependensi & hasil build lokal (dibangun ulang bersih di dalam stage Docker)
+node_modules/
+dist/
+build/
+coverage/
+
+# Data operasional, database JSON, & seluruh berkas backup (HARUS di luar image)
+data/
+backups/
+simahad-store*.json
+nightly-backup-status.json
+*.json.gz
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment & kredensial sensitif (wajib disuntikkan saat runtime, bukan build)
+.env
+.env.*
+secrets/
+*service-account*.json
+*serviceaccount*.json
+*credentials*.json
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Metadata Git, IDE, AI Studio, & OS
+.git/
+.gitignore
+.github/
+.aistudio/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+tmp/
+.tmp/
+
+# Pengujian, dokumentasi, linter, & aturan Firebase (tidak diperlukan di runtime)
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+docs/
+*.md
+eslint.config.mjs
+firestore.rules
+DRAFT_firestore.rules
+firebase-blueprint.json
+bun.lock

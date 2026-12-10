@@ -12,14 +12,18 @@ import {
 } from './src/lib/mahadDormitoryCatalog.ts';
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
 import {
+  getLocalStoreDiagnostics,
   hydrateInstitutionFromFirestore,
   loadPersistedStore,
   normalizePersistedPayload,
   savePersistedStore,
   verifyFirebaseIdToken,
+  type LocalStoreWriteResult,
   type PasswordHashRecord,
   type PersistedStorePayload,
 } from './server/store.ts';
+import { buildStorageOverview } from './server/storageProfile.ts';
+import { createGracefulShutdownController } from './server/gracefulShutdown.ts';
 import {
   hydrateFullStateFromCloud,
   hydrateSingleUserFromCloud,
@@ -401,16 +405,21 @@ function buildPersistPayload() {
 const LOCAL_PERSIST_DELAY_MS = 2000;
 let localPersistTimer: NodeJS.Timeout | null = null;
 
-function writeLocalStoreNow(): void {
+let hasUnsavedLocalMutations = false;
+
+function writeLocalStoreNow(): LocalStoreWriteResult {
   if (localPersistTimer) {
     clearTimeout(localPersistTimer);
     localPersistTimer = null;
   }
-  savePersistedStore(buildPersistPayload());
+  const res = savePersistedStore(buildPersistPayload());
+  if (res.ok) hasUnsavedLocalMutations = false;
+  return res;
 }
 
 function persistAllState(immediate = false): void {
   enforceCoreProtectionInvariants(dataset, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+  hasUnsavedLocalMutations = true;
   if (immediate) {
     writeLocalStoreNow();
     cloudStore.schedule();
@@ -471,18 +480,23 @@ function applyRetention(): number {
   if (removed) dataset.notifications = kept;
   return removed;
 }
+let maintenanceInterval: NodeJS.Timeout | null = null;
+let cloudBootRetryTimer: NodeJS.Timeout | null = null;
+let activeHttpServer: http.Server | null = null;
+let activeViteServer: { close: () => Promise<void> } | null = null;
 {
   const removed = applyRetention();
   if (removed) {
     console.log(`[SIMA’HAD Store] ${removed} notifikasi lebih dari ${NOTIFICATION_RETENTION_DAYS} hari dipangkas.`);
     if (!cloudStore.blocksWrites) persistAllState();
   }
-  setInterval(() => {
-    if (cloudStore.blocksWrites) return;
+  maintenanceInterval = setInterval(() => {
+    if (cloudStore.blocksWrites || shutdownController.isShuttingDown) return;
     const pruned = applyRetention();
     const synced = syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET);
     if (pruned || synced) persistAllState();
-  }, 60 * 1000).unref();
+  }, 60 * 1000);
+  maintenanceInterval.unref();
 }
 
 function ensureDevSimulationIfUnseeded(): void {
@@ -534,8 +548,14 @@ function applyPersistedPayload(p: PersistedStorePayload): void {
 
 /** Saat data cloud belum terbaca (mis. kuota habis), coba lagi berkala; perubahan ditolak sampai berhasil. */
 function scheduleCloudBootRetry(): void {
-  if (!cloudStore.blocksWrites) return;
-  const timer = setTimeout(async () => {
+  if (!cloudStore.blocksWrites || shutdownController.isShuttingDown) return;
+  if (cloudBootRetryTimer) {
+    clearTimeout(cloudBootRetryTimer);
+    cloudBootRetryTimer = null;
+  }
+  cloudBootRetryTimer = setTimeout(async () => {
+    cloudBootRetryTimer = null;
+    if (shutdownController.isShuttingDown) return;
     const result = await cloudStore.retryBoot<PersistedStorePayload>();
     if (result === 'FAILED') {
       scheduleCloudBootRetry();
@@ -549,7 +569,7 @@ function scheduleCloudBootRetry(): void {
     persistAllState();
     console.log('[SIMA’HAD Store] Data cloud berhasil dibaca; perubahan data kembali diterima.');
   }, cloudStore.retryDelayMs());
-  timer.unref();
+  cloudBootRetryTimer.unref();
 }
 
 async function runBootHydration(): Promise<void> {
@@ -597,16 +617,85 @@ async function runBootHydration(): Promise<void> {
   }
 }
 
-// Cloud Run memberi sinyal SIGTERM beberapa detik sebelum server dimatikan: simpan dulu.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    if (localPersistTimer) writeLocalStoreNow();
-    const done = () => process.exit(0);
-    const guard = setTimeout(done, 8000);
-    void cloudStore.flush().finally(() => {
-      clearTimeout(guard);
-      done();
+// Graceful shutdown aman untuk Docker/Linux (SIGTERM/SIGINT):
+// hentikan koneksi baru, tunggu request HTTP aktif selesai, hentikan timer background,
+// simpan data terakhir ke disk, lalu flush Cloud Snapshot dalam batas stop_grace_period.
+const SHUTDOWN_TIMEOUT_MS = Math.max(
+  3000,
+  Number(process.env.SIMAHAD_SHUTDOWN_TIMEOUT_MS) || 25_000
+);
+
+const shutdownController = createGracefulShutdownController({
+  totalTimeoutMs: SHUTDOWN_TIMEOUT_MS,
+  httpDrainTimeoutMs: Math.min(12_000, Math.floor(SHUTDOWN_TIMEOUT_MS * 0.5)),
+  backgroundWaitTimeoutMs: Math.min(5_000, Math.floor(SHUTDOWN_TIMEOUT_MS * 0.25)),
+  stopBackgroundSchedulers: () => {
+    if (maintenanceInterval) {
+      clearInterval(maintenanceInterval);
+      maintenanceInterval = null;
+    }
+    if (cloudBootRetryTimer) {
+      clearTimeout(cloudBootRetryTimer);
+      cloudBootRetryTimer = null;
+    }
+    nightlyBackup.stop();
+  },
+  waitForBackgroundJobs: (timeoutMs) => nightlyBackup.waitForIdle(timeoutMs),
+  drainHttpServer: (timeoutMs) => {
+    const srv = activeHttpServer;
+    if (!srv || !srv.listening) {
+      return Promise.resolve({ drained: true, forcedConnections: 0 });
+    }
+    return new Promise((resolve) => {
+      let finished = false;
+      const finish = (drained: boolean, forcedConnections = 0) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(drainTimer);
+        resolve({ drained, forcedConnections });
+      };
+      const drainTimer = setTimeout(() => {
+        let openCount = 0;
+        srv.getConnections((_err, count) => {
+          openCount = count || 0;
+          srv.closeAllConnections?.();
+          finish(false, openCount);
+        });
+      }, timeoutMs);
+      drainTimer.unref?.();
+
+      srv.close(() => finish(true, 0));
+      // Tutup koneksi keep-alive idle segera agar request aktif saja yang ditunggu.
+      srv.closeIdleConnections?.();
     });
+  },
+  persistLocalFinal: () => {
+    if (!localPersistTimer && !hasUnsavedLocalMutations) {
+      const diag = getLocalStoreDiagnostics();
+      if (diag.storeExists) {
+        return { ok: true };
+      }
+    }
+    const res = writeLocalStoreNow();
+    if (res.ok) hasUnsavedLocalMutations = false;
+    return res;
+  },
+  flushCloudSnapshot: async () => {
+    if (!cloudStore.enabled) return true;
+    return cloudStore.flush();
+  },
+  closeExtraResources: async () => {
+    if (activeViteServer) {
+      await activeViteServer.close();
+      activeViteServer = null;
+    }
+  },
+  exit: (code) => process.exit(code),
+});
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    void shutdownController.shutdown(signal);
   });
 }
 
@@ -987,12 +1076,32 @@ export function createApiApp(): express.Express {
 
   // Fast liveness health check endpoint (never waits on cloud I/O)
   app.get('/api/health', (_req, res) => {
+    if (shutdownController.isShuttingDown) {
+      res.setHeader('Connection', 'close');
+      res.status(503).json({
+        ok: false,
+        status: 'SHUTTING_DOWN',
+        storageMode: cloudStore.status.mode,
+        bootHydrated: bootHydrationSettled,
+      });
+      return;
+    }
     res.status(200).json({
       ok: true,
       status: 'UP',
       storageMode: cloudStore.status.mode,
       bootHydrated: bootHydrationSettled,
     });
+  });
+
+  // Tolak permintaan baru saat server dalam proses penghentian aman (graceful shutdown)
+  app.use((_req, res, next) => {
+    if (shutdownController.isShuttingDown) {
+      res.setHeader('Connection', 'close');
+      res.status(503).json({ error: 'Server SIMA’HAD sedang dalam proses penghentian aman. Silakan coba beberapa saat lagi.' });
+      return;
+    }
+    next();
   });
 
   // Wait briefly for initial cloud hydration on non-health API calls so cold-start requests see latest state
@@ -6556,7 +6665,24 @@ export function createApiApp(): express.Express {
   });
 
   app.get('/api/admin/storage-status', requireAuth, requireRoles('SUPER_ADMIN'), (_req: AuthenticatedRequest, res) => {
-    res.json({ storage: cloudStore.status, nightlyBackup: nightlyBackup.status });
+    const overview = buildStorageOverview({
+      local: getLocalStoreDiagnostics(),
+      cloud: cloudStore.status,
+      nightly: nightlyBackup.status,
+      loadedFromDiskOnBoot: Boolean(localPersisted),
+      pendingLocalWrite: Boolean(localPersistTimer),
+      auditLogs: dataset.auditLogs,
+      counts: {
+        users: dataset.users.length,
+        students: dataset.students.length,
+        attendances: dataset.attendances.length,
+      },
+    });
+    res.json({
+      storage: cloudStore.status,
+      nightlyBackup: nightlyBackup.status,
+      overview,
+    });
   });
 
   app.post('/api/admin/nightly-backup/run', requireAuth, requireRoles('SUPER_ADMIN'), async (req: AuthenticatedRequest, res) => {
@@ -6731,6 +6857,7 @@ async function startServer() {
 
   const app = createApiApp();
   const httpServer = http.createServer(app);
+  activeHttpServer = httpServer;
 
   // =========================================================================
   // VITE DEV MIDDLEWARE OR PRODUCTION STATIC DIST
@@ -6744,6 +6871,7 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    activeViteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');

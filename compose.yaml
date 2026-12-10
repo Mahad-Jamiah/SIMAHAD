@@ -1,0 +1,115 @@
+# ==============================================================================
+# compose.yaml — SIMA'HAD UPT. Ma'had Al-Jami'ah UIN Kendari
+# Target Infrastruktur: Server Docker + Nginx Reverse Proxy (TIPD UIN Kendari)
+#
+# PENTING — CARA MENJALANKAN:
+# Selalu sertakan `--env-file .env.docker` agar seluruh interpolasi variabel
+# (image tag, port host, dan sumber volume/NAS) dibaca dari `.env.docker`:
+#   docker compose --env-file .env.docker up -d
+#
+# PENTING — ARSITEKTUR SINGLE-INSTANCE:
+# SIMA'HAD menyimpan state aktif di RAM + JSON Flat-File (simahad-store.json).
+# JANGAN menjalankan lebih dari 1 replica/container secara bersamaan agar tidak
+# terjadi konflik penulisan database.
+#
+# LARANGAN KERAS:
+# JANGAN PERNAH menjalankan `docker compose down -v` pada server produksi
+# karena opsi `-v` menghapus persistent volume beserta seluruh database!
+# ==============================================================================
+
+name: simahad-uin-kendari
+
+services:
+  simahad:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: simahad-uin-kendari:${SIMAHAD_IMAGE_TAG:-latest}
+    container_name: simahad-app
+    restart: unless-stopped
+
+    # Gunakan init process (tini) agar sinyal SIGTERM diteruskan cepat & bersih
+    init: true
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+
+    # Wajib 1 instance saja (larangan clustering/multi-replica)
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 1536M
+          cpus: "2.0"
+        reservations:
+          memory: 256M
+
+    # Muat konfigurasi runtime dari .env.docker (salin dari .env.docker.example)
+    env_file:
+      - path: .env.docker
+        required: false
+
+    # Variabel wajib yang menjamin mode produksi, shutdown aman, & status volume kampus
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Makassar
+      PORT: ${PORT:-3000}
+      SIMAHAD_DATA_DIR: /var/lib/simahad/data
+      BACKUP_COPY_DIR: ${BACKUP_COPY_DIR:-/var/lib/simahad/backups}
+      SIMAHAD_DEMO_DATA: "0"
+      SIMAHAD_STORAGE_MODE: ${SIMAHAD_STORAGE_MODE:-CAMPUS_PERSISTENT}
+      SIMAHAD_PERSISTENCE_VERIFIED_AT: ${SIMAHAD_PERSISTENCE_VERIFIED_AT:-}
+      SIMAHAD_BACKUP_TARGET_TYPE: ${SIMAHAD_BACKUP_TARGET_TYPE:-LOCAL_VOLUME}
+      SIMAHAD_SHUTDOWN_TIMEOUT_MS: ${SIMAHAD_SHUTDOWN_TIMEOUT_MS:-25000}
+
+    # Default bind ke 127.0.0.1 agar hanya diakses lewat Nginx Reverse Proxy TIPD.
+    # Ubah SIMAHAD_HOST_PORT di .env.docker bila port 3000 dipakai aplikasi lain.
+    ports:
+      - "${SIMAHAD_BIND_IP:-127.0.0.1}:${SIMAHAD_HOST_PORT:-3000}:${PORT:-3000}"
+
+    # Penyimpanan data permanen & cadangan di luar lifecycle container.
+    # Secara default memakai Docker named volumes (`simahad_data` & `simahad_backups`).
+    # Untuk produksi TIPD, atur di `.env.docker` (tanpa perlu mengedit compose.yaml):
+    #   SIMAHAD_DATA_SOURCE=/var/lib/simahad/data
+    #   SIMAHAD_BACKUP_SOURCE=/mnt/nas-simahad-backups   # <-- disk/NAS fisik terpisah
+    # Pastikan kepemilikan direktori host adalah UID:GID 1000:1000 (user `node`).
+    volumes:
+      # 1. Database operasional utama (simahad-store.json, mirror, & 14-hari snapshot)
+      - ${SIMAHAD_DATA_SOURCE:-simahad_data}:/var/lib/simahad/data
+      # 2. Folder cadangan otomatis malam (Nightly Backup 01.00 WITA, 30 file .json.gz)
+      - ${SIMAHAD_BACKUP_SOURCE:-simahad_backups}:/var/lib/simahad/backups
+
+    # Hardening keamanan container (root filesystem read-only, tanpa privilege escalation)
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # Health check otomatis ke endpoint /api/health
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
+
+    # Rotasi log agar tidak memenuhi disk server TIPD
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  simahad_data:
+    name: simahad_uin_kendari_data
+  simahad_backups:
+    name: simahad_uin_kendari_backups

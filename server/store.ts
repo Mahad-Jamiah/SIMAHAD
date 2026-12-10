@@ -241,7 +241,101 @@ export function loadPersistedStore(): PersistedStorePayload | null {
   return null;
 }
 
-export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version' | 'savedAt'>): void {
+export interface LocalStoreWriteResult {
+  ok: boolean;
+  savedAt?: string;
+  bytes?: number;
+  error?: string;
+}
+
+export interface LocalStoreDiagnostics {
+  dataDir: string;
+  storeFilePath: string;
+  storeExists: boolean;
+  storeBytes: number | null;
+  mirrorExists: boolean;
+  mirrorBytes: number | null;
+  dailySnapshotDir: string;
+  dailySnapshotCount: number;
+  latestDailySnapshot: string | null;
+  lastSavedAt: string | null;
+  lastSavedBytes: number | null;
+  lastWriteError: string | null;
+  lastWriteErrorAt: string | null;
+}
+
+let lastLocalWriteState: {
+  savedAt: string | null;
+  bytes: number | null;
+  error: string | null;
+  errorAt: string | null;
+} = {
+  savedAt: null,
+  bytes: null,
+  error: null,
+  errorAt: null,
+};
+
+export function getLocalStoreDiagnostics(): LocalStoreDiagnostics {
+  let storeExists = false;
+  let storeBytes: number | null = null;
+  let storeMtimeIso: string | null = null;
+  try {
+    if (fs.existsSync(STORE_PATH)) {
+      const stat = fs.statSync(STORE_PATH);
+      storeExists = stat.isFile();
+      storeBytes = stat.size;
+      storeMtimeIso = stat.mtime.toISOString();
+    }
+  } catch {
+    // non-fatal stat check
+  }
+
+  let mirrorExists = false;
+  let mirrorBytes: number | null = null;
+  try {
+    if (fs.existsSync(BACKUP_STORE_PATH)) {
+      const stat = fs.statSync(BACKUP_STORE_PATH);
+      mirrorExists = stat.isFile();
+      mirrorBytes = stat.size;
+    }
+  } catch {
+    // non-fatal stat check
+  }
+
+  let dailySnapshotCount = 0;
+  let latestDailySnapshot: string | null = null;
+  try {
+    if (fs.existsSync(DAILY_BACKUP_DIR)) {
+      const snapshots = fs
+        .readdirSync(DAILY_BACKUP_DIR)
+        .filter((f) => /^simahad-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+        .sort();
+      dailySnapshotCount = snapshots.length;
+      latestDailySnapshot = snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+    }
+  } catch {
+    // non-fatal directory scan
+  }
+
+  return {
+    dataDir: DATA_DIR,
+    storeFilePath: STORE_PATH,
+    storeExists,
+    storeBytes,
+    mirrorExists,
+    mirrorBytes,
+    dailySnapshotDir: DAILY_BACKUP_DIR,
+    dailySnapshotCount,
+    latestDailySnapshot,
+    lastSavedAt: lastLocalWriteState.savedAt ?? storeMtimeIso,
+    lastSavedBytes: lastLocalWriteState.bytes ?? storeBytes,
+    lastWriteError: lastLocalWriteState.error,
+    lastWriteErrorAt: lastLocalWriteState.errorAt,
+  };
+}
+
+export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version' | 'savedAt'>): LocalStoreWriteResult {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -252,6 +346,7 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
       savedAt: nowIso,
       ...payload,
     });
+    const bytes = Buffer.byteLength(serialized, 'utf-8');
 
     // Keep previous valid store as mirror backup before replacing primary store
     if (fs.existsSync(STORE_PATH)) {
@@ -265,6 +360,13 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
     const tmpPath = `${STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(tmpPath, STORE_PATH);
+
+    lastLocalWriteState = {
+      savedAt: nowIso,
+      bytes,
+      error: null,
+      errorAt: null,
+    };
 
     // Ensure rolling mirror is also up to date
     try {
@@ -296,8 +398,17 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
     } catch {
       // non-fatal daily snapshot
     }
+
+    return { ok: true, savedAt: nowIso, bytes };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    lastLocalWriteState = {
+      ...lastLocalWriteState,
+      error: message,
+      errorAt: new Date().toISOString(),
+    };
     console.error('[SIMA’HAD Store] Failed to persist state:', err);
+    return { ok: false, error: message };
   }
 }
 
