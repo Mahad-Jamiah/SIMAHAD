@@ -10,6 +10,7 @@ import {
   DEFAULT_DORM_PUTRA_IMAGE_URL,
   DEFAULT_DORM_PUTRI_IMAGE_URL,
 } from './src/lib/mahadDormitoryCatalog.ts';
+import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
 import {
   hydrateInstitutionFromFirestore,
   loadPersistedStore,
@@ -1044,6 +1045,7 @@ export function createApiApp(): express.Express {
     res.json({
       institution: dataset.institution,
       publicAnnouncements: dataset.announcements.filter((a) => a.isPublic).slice(0, 6),
+      publicDormitories: buildPublicDormitoryShowcase(dataset.dormitories, dataset.floors, dataset.rooms),
       faculties: dataset.faculties,
       studyPrograms: dataset.studyPrograms,
       bootstrapRequired: adminPasscodeRecord === null,
@@ -1561,8 +1563,9 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Nomor HP / WhatsApp aktif minimal 8 digit.' });
       return;
     }
-    if (requestedRole === 'MAHASANTRI' && nim.length < 6) {
-      res.status(400).json({ error: 'NIM wajib diisi (minimal 6 karakter) untuk pendaftaran Mahasantri.' });
+    const usesNim = requestedRole === 'MAHASANTRI' || requestedRole === 'MUDABBIR';
+    if (usesNim && nim.length < 6) {
+      res.status(400).json({ error: 'NIM wajib diisi (minimal 6 karakter) untuk pendaftaran Mahasantri atau Mudabbir/Mudabbirah.' });
       return;
     }
     if (requestedRole === 'PIMPINAN' && nip.replace(/[^0-9]/g, '').length < 8) {
@@ -1581,7 +1584,7 @@ export function createApiApp(): express.Express {
       res.status(409).json({ error: 'Email tersebut sudah terdaftar atau sedang menunggu verifikasi admin.' });
       return;
     }
-    if (nim) {
+    if (nim && usesNim) {
       const nimTaken =
         dataset.users.some((u) => u.nim && u.nim.toLowerCase() === nim.toLowerCase()) ||
         dataset.registrationRequests.some(
@@ -1592,7 +1595,7 @@ export function createApiApp(): express.Express {
         return;
       }
     }
-    if (nip && requestedRole !== 'MAHASANTRI') {
+    if (nip && !usesNim) {
       const normNip = normalizeIdentityCode(nip);
       const nipTaken =
         dataset.users.some((u) => u.nip && normalizeIdentityCode(u.nip) === normNip) ||
@@ -1614,8 +1617,8 @@ export function createApiApp(): express.Express {
       ticketCode,
       fullName,
       email,
-      nim: requestedRole === 'MAHASANTRI' ? nim : undefined,
-      nip: requestedRole !== 'MAHASANTRI' ? nip || undefined : undefined,
+      nim: usesNim ? nim : undefined,
+      nip: !usesNim ? nip || undefined : undefined,
       phone,
       gender,
       requestedRole,
@@ -1760,6 +1763,12 @@ export function createApiApp(): express.Express {
     if (dataset.users.some((u) => u.email.toLowerCase() === reg.email.toLowerCase())) {
       res.status(409).json({ error: 'Email pendaftar sudah digunakan oleh akun aktif lain.' });
       return;
+    }
+    if (reg.nim) {
+      if (dataset.users.some((u) => u.nim && u.nim.toLowerCase() === reg.nim!.toLowerCase())) {
+        res.status(409).json({ error: `NIM ${reg.nim} sudah digunakan oleh akun aktif lain.` });
+        return;
+      }
     }
     const normalizedRegNip =
       reg.nip && /^\d{6,}$/.test(reg.nip.replace(/[\s\-./]+/g, ''))

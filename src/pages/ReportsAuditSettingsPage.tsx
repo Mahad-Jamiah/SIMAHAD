@@ -42,7 +42,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { PermanentStorageCard } from '../components/PermanentStorageCard';
 import { AttendanceHistoryExport } from '../components/AttendanceHistoryExport';
 import { deduplicateUsers, isSyntheticDemoUserId } from '../lib/dataProtection';
-import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import { countAttendances, presentRate, sumCounts } from '../lib/attendanceStats';
 import { STAFF_PRESETS, getStaffPreset, inferNonAsnIdentityType } from '../lib/staffRoles';
@@ -1263,7 +1263,7 @@ export function SettingsPage() {
                 <div>
                   <h3 className="text-sm font-bold text-[#093F69]">Logo Resmi Institusi</h3>
                   <p className="text-xs text-[#64748B] mt-0.5">
-                    Ditampilkan di Header Beranda, Halaman Login, Sidebar Dashboard, dan Kop Cetak LHPM. Disarankan PNG transparan.
+                    Ditampilkan di Header Beranda, Halaman Login, Sidebar Dashboard, Kop Surat Resmi, dan Kartu Hasil Evaluasi Akhir. Disarankan PNG transparan.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
@@ -2147,30 +2147,28 @@ export function SettingsPage() {
                 <label htmlFor="staff-password" className="block font-medium text-[#1E293B] mb-1">
                   Kata Sandi {!editingUserId && <span className="text-[#DC2626]">*</span>}
                 </label>
-                <input
+                <PasswordInput
                   id="staff-password"
-                  type="password"
                   required={!editingUserId}
                   minLength={editingUserId ? undefined : 8}
                   value={staffForm.password}
                   onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
                   placeholder={editingUserId ? 'Isi jika ingin mengganti sandi' : 'Minimal 8 karakter'}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  inputClassName="text-xs"
                 />
               </div>
               <div>
                 <label htmlFor="staff-password-confirm" className="block font-medium text-[#1E293B] mb-1">
                   Konfirmasi Kata Sandi {!editingUserId && <span className="text-[#DC2626]">*</span>}
                 </label>
-                <input
+                <PasswordInput
                   id="staff-password-confirm"
-                  type="password"
                   required={!editingUserId || staffForm.password.length > 0}
                   minLength={!editingUserId || staffForm.password.length > 0 ? 8 : undefined}
                   value={staffForm.confirmPassword}
                   onChange={(e) => setStaffForm({ ...staffForm, confirmPassword: e.target.value })}
                   placeholder="Ulangi kata sandi"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  inputClassName="text-xs"
                 />
               </div>
             </div>

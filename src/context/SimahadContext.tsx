@@ -45,6 +45,7 @@ interface SimahadContextValue {
   publicOverview: {
     institution: InstitutionSettings;
     publicAnnouncements: SimahadDataset['announcements'];
+    publicDormitories?: import('../lib/landingShowcase').PublicDormitoryShowcase[];
     faculties?: SimahadDataset['faculties'];
     studyPrograms?: SimahadDataset['studyPrograms'];
     bootstrapRequired: boolean;

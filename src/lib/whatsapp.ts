@@ -218,7 +218,7 @@ export function buildParentLetterWaPlan(
 
 const PARENT_COACHING_HEADING: Record<ParentCoachingCategory, string> = {
   JURNAL: 'Laporan Catatan Pembinaan & Pengasuhan',
-  EVALUASI: 'Laporan Evaluasi Pembinaan Mahasantri (LHPM)',
+  EVALUASI: 'Laporan Evaluasi Akhir Pembinaan Mahasantri',
   KEDISIPLINAN: 'Laporan Pembinaan Kedisiplinan Edukatif',
   PRESTASI: 'Kabar Prestasi & Apresiasi Mahasantri',
   SURAT_PEMBINAAN: 'Pemberitahuan Surat Resmi Pembinaan Mahasantri',

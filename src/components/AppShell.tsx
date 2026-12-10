@@ -34,7 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { InstitutionLogo, Modal } from './UiPrimitives';
+import { InstitutionLogo, Modal, PasswordInput } from './UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import type { SystemRole } from '../types/simahad';
 
@@ -745,14 +745,13 @@ export default function AppShell() {
             <label htmlFor="new-pwd" className="block text-xs font-medium text-[#1E293B] mb-1">
               Kata Sandi Baru (Min. 8 Karakter)
             </label>
-            <input
+            <PasswordInput
               id="new-pwd"
-              type="password"
               required
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+              inputClassName="text-sm"
             />
           </div>
           <div className="flex justify-end gap-2">

@@ -9,7 +9,7 @@ import {
 
 const CATEGORY_TITLES: Record<ParentCoachingWaPlan['category'], string> = {
   JURNAL: 'Kirim Catatan Pembinaan ke Orang Tua (WhatsApp)',
-  EVALUASI: 'Kirim Laporan Evaluasi LHPM ke Orang Tua (WhatsApp)',
+  EVALUASI: 'Kirim Laporan Evaluasi Akhir ke Orang Tua (WhatsApp)',
   KEDISIPLINAN: 'Kirim Catatan Kedisiplinan ke Orang Tua (WhatsApp)',
   PRESTASI: 'Kabar Prestasi Mahasantri ke Orang Tua (WhatsApp)',
   SURAT_PEMBINAAN: 'Kirim Surat Resmi Pembinaan ke Orang Tua (WhatsApp)',

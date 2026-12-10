@@ -15,7 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { InstitutionLogo } from '../components/UiPrimitives';
+import { InstitutionLogo, PasswordInput } from '../components/UiPrimitives';
 import { UIN_KENDARI_FACULTIES, UIN_KENDARI_STUDY_PROGRAMS } from '../lib/uinKendariAcademics';
 
 interface DemoDirectoryItem {
@@ -193,8 +193,9 @@ export default function LoginPage() {
       setError('Nama lengkap minimal 3 karakter.');
       return;
     }
-    if (regForm.requestedRole === 'MAHASANTRI' && regForm.nim.trim().length < 6) {
-      setError('NIM wajib diisi (minimal 6 karakter) untuk pendaftar Mahasantri.');
+    const registerUsesNim = regForm.requestedRole === 'MAHASANTRI' || regForm.requestedRole === 'MUDABBIR';
+    if (registerUsesNim && regForm.nim.trim().length < 6) {
+      setError('NIM wajib diisi (minimal 6 karakter) untuk pendaftar Mahasantri atau Mudabbir/Mudabbirah.');
       return;
     }
     if (regForm.requestedRole === 'PIMPINAN' && regForm.nip.replace(/[^0-9]/g, '').length < 8) {
@@ -218,8 +219,8 @@ export default function LoginPage() {
         body: JSON.stringify({
           requestedRole: regForm.requestedRole,
           fullName: regForm.fullName.trim(),
-          nim: regForm.requestedRole === 'MAHASANTRI' ? regForm.nim.trim() : undefined,
-          nip: regForm.requestedRole !== 'MAHASANTRI' ? regForm.nip.trim() : undefined,
+          nim: registerUsesNim ? regForm.nim.trim() : undefined,
+          nip: !registerUsesNim ? regForm.nip.trim() : undefined,
           email: regForm.email.trim(),
           phone: regForm.phone.trim(),
           gender: regForm.gender,
@@ -371,7 +372,7 @@ export default function LoginPage() {
               <p className="flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">Pengasuh (Non-ASN), Musyrif, Musyrifah &amp; Mudabbir/ah:</strong> Gunakan <strong>NIP / Nomor Identitas lain</strong> (NIK, NIDN, ID Pengurus) atau Email terdaftar.
+                  <strong className="text-white">Pengasuh (Non-ASN), Musyrif/Musyrifah &amp; Mudabbir/ah:</strong> Gunakan <strong>NIM</strong> (untuk Mudabbir/ah), <strong>NIP / Nomor Identitas lain</strong>, atau Email terdaftar.
                 </span>
               </p>
               <p className="flex items-start gap-2">
@@ -507,30 +508,28 @@ export default function LoginPage() {
                         <label htmlFor="bs-pass" className="block text-xs font-medium text-[#1E293B] mb-1">
                           Tetapkan Kata Sandi (Min. 8 Karakter)
                         </label>
-                        <input
+                        <PasswordInput
                           id="bs-pass"
-                          type="password"
                           required
                           minLength={8}
                           value={bootstrapPass}
                           onChange={(e) => setBootstrapPass(e.target.value)}
                           placeholder="Masukkan kata sandi pilihan Anda"
-                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#005F99]/20 focus:border-[#005F99]"
+                          inputClassName="text-sm"
                         />
                       </div>
                       <div>
                         <label htmlFor="bs-confirm" className="block text-xs font-medium text-[#1E293B] mb-1">
                           Konfirmasi Kata Sandi
                         </label>
-                        <input
+                        <PasswordInput
                           id="bs-confirm"
-                          type="password"
                           required
                           minLength={8}
                           value={bootstrapConfirm}
                           onChange={(e) => setBootstrapConfirm(e.target.value)}
                           placeholder="Ulangi kata sandi"
-                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#005F99]/20 focus:border-[#005F99]"
+                          inputClassName="text-sm"
                         />
                       </div>
                       <div className="flex items-center gap-2">
@@ -575,18 +574,15 @@ export default function LoginPage() {
                         <label htmlFor="login-password" className="block text-xs font-medium text-[#1E293B] mb-1">
                           Kata Sandi
                         </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                          <input
-                            id="login-password"
-                            type="password"
-                            required
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Masukkan kata sandi"
-                            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#005F99]/20 focus:border-[#005F99]"
-                          />
-                        </div>
+                        <PasswordInput
+                          id="login-password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Masukkan kata sandi"
+                          leadingIcon={<Lock className="w-4 h-4" />}
+                          inputClassName="text-sm"
+                        />
                       </div>
 
                       <button
@@ -695,7 +691,7 @@ export default function LoginPage() {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {regForm.requestedRole === 'MAHASANTRI' ? (
+                      {regForm.requestedRole === 'MAHASANTRI' || regForm.requestedRole === 'MUDABBIR' ? (
                         <div>
                           <label htmlFor="reg-nim" className="block font-medium text-[#1E293B] mb-1">
                             NIM (Nomor Induk Mahasiswa)
@@ -819,30 +815,28 @@ export default function LoginPage() {
                         <label htmlFor="reg-password" className="block font-medium text-[#1E293B] mb-1">
                           Kata Sandi (Min. 8 Karakter)
                         </label>
-                        <input
+                        <PasswordInput
                           id="reg-password"
-                          type="password"
                           required
                           minLength={8}
                           value={regForm.password}
                           onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
                           placeholder="Minimal 8 karakter"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                          inputClassName="text-xs"
                         />
                       </div>
                       <div>
                         <label htmlFor="reg-confirm" className="block font-medium text-[#1E293B] mb-1">
                           Konfirmasi Kata Sandi
                         </label>
-                        <input
+                        <PasswordInput
                           id="reg-confirm"
-                          type="password"
                           required
                           minLength={8}
                           value={regForm.confirmPassword}
                           onChange={(e) => setRegForm({ ...regForm, confirmPassword: e.target.value })}
                           placeholder="Ulangi kata sandi"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                          inputClassName="text-xs"
                         />
                       </div>
                     </div>

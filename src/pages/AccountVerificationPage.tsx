@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Copy, KeyRound, MessageCircle, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { buildAccountApprovalWaUrl, buildPasswordResetWaUrl } from '../lib/featureHelpers';
 
@@ -503,15 +503,14 @@ export default function AccountVerificationPage() {
             <label htmlFor="admin-temp-pwd" className="block font-medium mb-1">
               Kata Sandi Sementara (Min. 8 Karakter)
             </label>
-            <input
+            <PasswordInput
               id="admin-temp-pwd"
-              type="password"
               required
               minLength={8}
               value={tempPassword}
               onChange={(e) => setTempPassword(e.target.value)}
               placeholder="Masukkan sandi baru minimal 8 karakter"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              inputClassName="text-xs"
             />
           </div>
           <div>

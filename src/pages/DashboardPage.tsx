@@ -32,6 +32,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { getDefaultRoleGuideId } from '../lib/guideContent';
+import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
 import { formatDateWita } from '../lib/domainLogic';
 
 function StatCard({
@@ -184,7 +185,7 @@ export default function DashboardPage() {
           unitName={inst.unitName}
           parentInstitution={inst.parentInstitution}
           website={inst.website || 'mahad.uinkendari.ac.id'}
-          activeCoachingYear={inst.activeCoachingYear}
+          activeCoachingYear={computeAutomaticAcademicTerm().coachingYear}
         />
       </Modal>
     </>

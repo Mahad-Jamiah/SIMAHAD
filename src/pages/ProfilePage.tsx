@@ -23,7 +23,7 @@ import {
 import { EmailAuthProvider, linkWithCredential, updatePassword } from 'firebase/auth';
 import { auth } from '../firebase';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { SignatureUploadCard } from '../components/SignatureUploadCard';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
@@ -320,12 +320,12 @@ const KIP_LABELS: Record<string, string> = {
 };
 
 const ROLE_RIGHTS_SUMMARY: Record<string, string> = {
-  SUPER_ADMIN: 'Kendali Teknis Sistem, RBAC, Keamanan Data, Backup/Restore, Media Web & Pembuka Kunci Evaluasi',
-  ADMIN_OPERATOR: 'Tata Usaha, Verifikasi Akun, Master Mahasantri/Asrama, Jadwal Kegiatan, Penomoran Surat & Pembuka Kunci Evaluasi',
-  PIMPINAN: 'Executive Dashboard, Persetujuan Akhir Izin & Surat, Tanda Tangan Resmi, Pengesahan LHPM & Pemantauan Laporan',
-  PENGASUH: 'Pembinaan Asrama Binaan, Verifikasi Jurnal, Tindak Lanjut Disiplin, Persetujuan Izin, Presensi & Evaluasi',
-  MUDABBIR: 'Pendampingan Lantai Binaan, Pembukaan Presensi QR Dinamis, Jurnal Harian & Konfirmasi Kepulangan Izin',
-  MAHASANTRI: 'Jadwal Pembinaan, Pemindaian Presensi QR, Pengajuan Perizinan, Unduh Surat & Akses LHPM Pribadi',
+  SUPER_ADMIN: 'Kendali Teknis Sistem, RBAC, Keamanan Data, Backup/Restore, Media Web, Evaluasi Akhir & Wisuda',
+  ADMIN_OPERATOR: 'Tata Usaha, Verifikasi Akun, Master Mahasantri/Asrama, Jadwal Kegiatan, Penomoran Surat, Evaluasi Akhir & Database Alumni',
+  PIMPINAN: 'Executive Dashboard, Persetujuan Akhir Izin & Surat, Tanda Tangan Resmi, Pengesahan Kartu Hasil Evaluasi Akhir & Pemantauan Laporan',
+  PENGASUH: 'Pembinaan Asrama Binaan, Verifikasi Jurnal, Tindak Lanjut Disiplin, Persetujuan Izin, Presensi, Pembinaan Keagamaan & Pemantauan Evaluasi Akhir',
+  MUDABBIR: 'Pendampingan Lantai Binaan, Pembukaan Presensi QR Dinamis, Pembinaan Keagamaan, Jurnal Harian & Konfirmasi Kepulangan Izin',
+  MAHASANTRI: 'Jadwal Pembinaan, Pemindaian Presensi QR, Pembinaan Keagamaan, Pengajuan Perizinan, Unduh Surat, Kartu Hasil Evaluasi Akhir & Kelulusan',
 };
 
 const BLOOD_TYPES = ['A', 'B', 'AB', 'O', 'Belum Diketahui'];
@@ -727,7 +727,7 @@ export default function ProfilePage() {
             <p className="text-[11px] text-[#64748B] truncate mt-0.5">{student.dormitoryName}</p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <p className="text-xs text-[#64748B]">Nilai LHPM Terbaru</p>
+            <p className="text-xs text-[#64748B]">Nilai Evaluasi Terbaru</p>
             <p className="text-xl font-bold text-[#093F69] tabular-nums mt-1">
               {personalSummary.latestLhpmScore ?? '-'}
             </p>
@@ -1627,28 +1627,26 @@ export default function ProfilePage() {
             <label htmlFor="prof-new-pwd" className="block text-xs font-medium text-[#1E293B] mb-1">
               Kata Sandi Baru (Min. 8 Karakter)
             </label>
-            <input
+            <PasswordInput
               id="prof-new-pwd"
-              type="password"
               required
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+              inputClassName="text-sm"
             />
           </div>
           <div>
             <label htmlFor="prof-confirm-pwd" className="block text-xs font-medium text-[#1E293B] mb-1">
               Konfirmasi Kata Sandi Baru
             </label>
-            <input
+            <PasswordInput
               id="prof-confirm-pwd"
-              type="password"
               required
               minLength={8}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+              inputClassName="text-sm"
             />
           </div>
           <div className="flex justify-end gap-2">

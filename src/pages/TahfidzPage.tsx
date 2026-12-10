@@ -510,7 +510,7 @@ export default function TahfidzPage() {
           <Field label="Target hafalan per periode (juz)" hint="Kelipatan 0,5 juz, maksimal 30.">
             <input type="number" required min={0.5} max={30} step={0.5} value={settingsForm.tahfidzTargetJuz} onChange={(e) => setSettingsForm({ ...settingsForm, tahfidzTargetJuz: e.target.value })} className={inputClass} />
           </Field>
-          <Field label="Target tilawah harian (halaman)" hint="Dipakai untuk menghitung skor mutaba’ah yaumiyah.">
+          <Field label="Target tilawah harian (halaman)" hint="Acuan target pembiasaan tilawah harian mahasantri.">
             <input type="number" required min={1} max={30} value={settingsForm.tilawahTargetPages} onChange={(e) => setSettingsForm({ ...settingsForm, tilawahTargetPages: e.target.value })} className={inputClass} />
           </Field>
           <Field label="Target mufradat per pekan (kosakata)">

@@ -3,6 +3,7 @@ import { BookOpen, Info } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { getDefaultRoleGuideId } from '../lib/guideContent';
+import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
 
 export default function GuidePage() {
   const { user, dataset } = useSimahad();
@@ -67,7 +68,7 @@ export default function GuidePage() {
             unitName={inst?.unitName}
             parentInstitution={inst?.parentInstitution}
             website={inst?.website || 'mahad.uinkendari.ac.id'}
-            activeCoachingYear={inst?.activeCoachingYear}
+            activeCoachingYear={computeAutomaticAcademicTerm().coachingYear}
           />
         </div>
       )}

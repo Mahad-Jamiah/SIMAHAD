@@ -24,6 +24,7 @@ import {
   type RoleGuideGroup,
   type RoleGuideId,
 } from '../lib/guideContent';
+import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
 
 export { APP_DEVELOPERS, ROLE_GUIDES };
 export type { AppDeveloper, GuideStep, RoleGuideGroup, RoleGuideId };
@@ -102,7 +103,7 @@ export function ApplicationGuideContent({
             role="searchbox"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari topik panduan (mis. presensi QR, izin, tahfidz, mutaba’ah, Google Drive)..."
+            placeholder="Cari topik panduan (mis. presensi QR, izin, tahfidz, evaluasi akhir, wisuda, Google Drive)..."
             aria-label="Cari topik panduan penggunaan aplikasi"
             className="w-full pl-10 pr-9 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-[#1E293B] placeholder:text-slate-400 focus:outline-none focus:border-[#005F99] transition-colors"
           />
@@ -178,8 +179,8 @@ export function ApplicationGuideContent({
               Topik “{trimmedQuery}” belum ditemukan pada panduan.
             </p>
             <p className="text-xs text-[#64748B] max-w-md mx-auto leading-relaxed">
-              Coba kata kunci yang lebih umum seperti “presensi”, “izin”, “tahfidz”, “halaqah”, “surat”, “LHPM”,
-              “mutasi”, atau “backup”.
+              Coba kata kunci yang lebih umum seperti “presensi”, “izin”, “tahfidz”, “halaqah”, “surat”, “evaluasi
+              akhir”, “wisuda”, “mutasi”, atau “backup”.
             </p>
             <button
               type="button"
@@ -331,7 +332,7 @@ export function AboutApplicationContent({
   unitName = 'UPT. Ma’had Al-Jami’ah',
   parentInstitution = 'Universitas Islam Negeri Kendari',
   website = 'mahad.uinkendari.ac.id',
-  activeCoachingYear = '2025/2026',
+  activeCoachingYear,
 }: {
   appName?: string;
   fullName?: string;
@@ -340,6 +341,9 @@ export function AboutApplicationContent({
   website?: string;
   activeCoachingYear?: string;
 }) {
+  const autoAcademicTerm = computeAutomaticAcademicTerm();
+  const displayCoachingYear = activeCoachingYear || autoAcademicTerm.coachingYear;
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* Left: Institutional Description & Scope */}
@@ -358,16 +362,18 @@ export function AboutApplicationContent({
             .
           </p>
           <p className="text-sm text-[#475569] leading-relaxed">
-            Melalui satu portal berbasis hak akses (RBAC), aplikasi ini menghubungkan Mahasantri, Mudabbir/Mudabbirah,
-            Musyrif/Musyrifah, Pengasuh, Pimpinan, dan Administrator dalam mengelola hunian <strong>Ma’had Putra</strong>{' '}
-            dan <strong>Ma’had Putri</strong>, presensi QR Code dinamis, pembinaan keagamaan (Tahfidz, Halaqah, Program
-            Bahasa, dan Mutaba’ah Yaumiyah), perizinan berjenjang, catatan kedisiplinan dan prestasi, penerbitan surat
-            resmi A4 ber-QR verifikasi, hingga publikasi Laporan Hasil Pembinaan Mahasantri (LHPM).
+            Melalui satu portal berbasis hak akses (RBAC), aplikasi ini menghubungkan Mahasantri, Alumni,
+            Mudabbir/Mudabbirah, Musyrif/Musyrifah, Pengasuh, Pimpinan (Mudir &amp; Sekretaris), dan Administrator dalam
+            mengelola hunian <strong>Ma’had Putra</strong> dan <strong>Ma’had Putri</strong>, jadwal kegiatan, presensi
+            QR Code dinamis, jurnal pengasuhan, pembinaan keagamaan (Tahfidz Al-Qur’an, Halaqah Tahsin &amp; Kitab,
+            serta Program Bahasa), perizinan berjenjang, catatan kedisiplinan dan prestasi, penerbitan surat resmi A4
+            ber-QR verifikasi, hingga <strong>Evaluasi Akhir Pembinaan (Ujian Akhir &amp; Wisuda)</strong> beserta
+            Kartu Hasil Evaluasi Akhir bertanda tangan resmi Mudir dan pusat <strong>Database &amp; Alumni</strong>.
           </p>
           <p className="text-sm text-[#475569] leading-relaxed">
             Sistem ini dibangun sebagai instrumen pendukung resmi kehidupan berasrama (bukan pengganti SIAKAD akademik)
-            dengan mengutamakan ketertiban dokumentasi, transparansi layanan, jejak audit permanen, penyimpanan cloud
-            berlapis, serta perlindungan privasi data civitas Ma’had.
+            dengan mengutamakan ketertiban dokumentasi, transparansi layanan, jejak audit permanen, cadangan data
+            terstruktur, serta perlindungan privasi data civitas Ma’had.
           </p>
         </div>
 
@@ -386,9 +392,9 @@ export function AboutApplicationContent({
             <p className="font-semibold text-[#093F69]">Ma’had Putra &amp; Ma’had Putri</p>
           </div>
           <div className="space-y-0.5">
-            <p className="text-xs text-[#64748B]">Periode &amp; Zona Waktu</p>
+            <p className="text-xs text-[#64748B]">Tahun Akademik Pembinaan</p>
             <p className="font-semibold text-[#093F69] tabular-nums">
-              TA {activeCoachingYear} · WITA (Asia/Makassar)
+              TA {displayCoachingYear} · {autoAcademicTerm.semester}
             </p>
           </div>
         </div>

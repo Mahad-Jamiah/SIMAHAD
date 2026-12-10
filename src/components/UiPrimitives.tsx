@@ -1,5 +1,5 @@
-import React from 'react';
-import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Info, X } from 'lucide-react';
 import type { ToastItem } from '../context/SimahadContext';
 
 export function InstitutionLogo({
@@ -276,3 +276,46 @@ export function PaginationBar({
     </div>
   );
 }
+
+export interface PasswordInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  leadingIcon?: React.ReactNode;
+  inputClassName?: string;
+}
+
+export function PasswordInput({
+  leadingIcon,
+  inputClassName = '',
+  className = '',
+  ...props
+}: PasswordInputProps) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className={`relative ${className}`}>
+      {leadingIcon && (
+        <span
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 flex items-center"
+          aria-hidden="true"
+        >
+          {leadingIcon}
+        </span>
+      )}
+      <input
+        {...props}
+        type={visible ? 'text' : 'password'}
+        className={`w-full ${leadingIcon ? 'pl-9' : 'pl-3'} pr-10 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#005F99]/20 focus:border-[#005F99] ${inputClassName}`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((prev) => !prev)}
+        aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+        aria-pressed={visible}
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-md text-[#64748B] hover:text-[#093F69] hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99]"
+      >
+        {visible ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+

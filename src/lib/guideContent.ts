@@ -82,8 +82,9 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         details: [
           'Klik tombol Login di sudut kanan atas halaman beranda atau pada bagian banner utama.',
           'Mudir, Sekretaris, dan Pengasuh berstatus ASN dapat langsung masuk menggunakan NIP terdaftar beserta kata sandi.',
-          'Pengasuh Non-ASN, Musyrif/Musyrifah, serta Mudabbir/Mudabbirah dapat masuk menggunakan NIP, NIK, NIDN, ID Pengurus, atau alamat email terdaftar.',
-          'Mahasantri masuk menggunakan NIM atau alamat email terdaftar. Administrator & Super Admin juga dapat menggunakan tombol Masuk dengan Google.',
+          'Pengasuh Non-ASN dan Musyrif/Musyrifah dapat masuk menggunakan NIP, NIK, NIDN, ID Pengurus, atau alamat email terdaftar; sedangkan Mudabbir/Mudabbirah masuk menggunakan NIM atau alamat email terdaftar.',
+          'Mahasantri dan Alumni masuk menggunakan NIM atau alamat email terdaftar. Administrator & Super Admin juga dapat menggunakan tombol Masuk dengan Google.',
+          'Gunakan ikon mata (lihat kata sandi) di sisi kanan kolom sandi apabila perlu memeriksa ketepatan karakter sebelum menekan Masuk.',
           'Setelah verifikasi berhasil, sistem secara otomatis mengarahkan Anda ke dashboard sesuai hak akses masing-masing.',
         ],
         note: 'Selalu klik Keluar dari sistem setelah selesai bekerja apabila menggunakan komputer atau perangkat bersama.',
@@ -96,7 +97,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pengguna yang belum memiliki akun dapat mengajukan pendaftaran mandiri yang langsung diteruskan ke antrean verifikasi Administrator.',
         details: [
           'Buka halaman Login lalu pilih tab Daftar Akun.',
-          'Pilih peran yang diajukan (Mahasantri, Mudabbir/ah, Pengasuh, atau Staf), lalu isi nama lengkap, NIM/NIP/NIK, nomor HP/WhatsApp aktif, alamat email, gedung asrama (Ma’had Putra atau Ma’had Putri), dan kata sandi baru minimal 8 karakter.',
+          'Pilih peran yang diajukan (Mahasantri, Mudabbir/Mudabbirah, Pengasuh, atau Pimpinan), lalu isi nama lengkap, nomor identitas (NIM bagi Mahasantri dan Mudabbir/Mudabbirah; NIP/ID bagi Pengasuh dan Pimpinan), nomor HP/WhatsApp aktif, alamat email, gedung asrama (Ma’had Putra atau Ma’had Putri), serta kata sandi baru minimal 8 karakter.',
           'Kirim formulir pendaftaran dan catat Kode Tiket yang ditampilkan sistem sebagai bukti pengajuan.',
           'Pengajuan otomatis masuk ke menu Verifikasi Akun Administrator. Setelah disetujui, akun langsung aktif dan Admin dapat mengirimkan informasi aktivasi melalui WhatsApp.',
         ],
@@ -111,7 +112,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Apabila lupa kata sandi, buka halaman Login lalu pilih tab Lupa Sandi.',
           'Masukkan NIP, Nomor Identitas, NIM, atau email terdaftar beserta nomor WhatsApp aktif dan alasan singkat permintaan pemulihan.',
           'Permohonan otomatis diterima Administrator pada menu Verifikasi Akun untuk diverifikasi dan diberikan kata sandi sementara resmi melalui WhatsApp.',
-          'Untuk mengubah kata sandi secara mandiri setelah masuk, klik kartu profil di pojok kanan atas bilah atas, pilih Ubah Kata Sandi, masukkan kata sandi baru minimal 8 karakter, lalu klik Simpan Sandi.',
+          'Untuk mengubah kata sandi secara mandiri setelah masuk, klik kartu profil di pojok kanan atas bilah atas, pilih Ubah Kata Sandi, masukkan kata sandi baru minimal 8 karakter (tersedia ikon mata untuk melihat sandi), lalu klik Simpan Sandi.',
         ],
         note: 'Kata sandi disimpan menggunakan enkripsi satu arah (scrypt) pada server demi keamanan akun.',
       },
@@ -123,9 +124,9 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pahami struktur menu, pencarian cepat lintas fitur sesuai hak akses, serta pusat pemberitahuan internal.',
         details: [
           'Gunakan Sidebar Kiri untuk berpindah antar modul. Pada layar komputer, sidebar dapat diciutkan/diperluas menggunakan tombol panah di sudut kiri atas; pada HP, klik tombol garis tiga untuk membuka menu.',
-          'Khusus Mahasantri pada layar HP, tersedia bilah navigasi cepat di bagian bawah layar untuk mengakses Beranda, Jadwal, Presensi, Izin, dan LHPM dalam satu ketukan.',
+          'Khusus Mahasantri pada layar HP, tersedia bilah navigasi cepat di bagian bawah layar untuk mengakses Beranda, Jadwal, Presensi, Izin & Surat, dan Ujian Akhir dalam satu ketukan.',
           'Ketik nama mahasantri, NIM, nama kegiatan, atau judul pengumuman pada kotak Pencarian di bilah atas untuk langsung menuju halaman terkait sesuai cakupan hak akses Anda.',
-          'Klik ikon Lonceng di pojok kanan atas untuk membaca notifikasi persetujuan izin, paraf mutaba’ah, pengumuman terbaru, dan status surat. Klik salah satu notifikasi untuk menandainya sudah dibaca.',
+          'Klik ikon Lonceng di pojok kanan atas untuk membaca notifikasi persetujuan izin, pengumuman terbaru, status surat, dan pengesahan Kartu Hasil Evaluasi Akhir. Klik salah satu notifikasi untuk menandainya sudah dibaca.',
         ],
       },
       {
@@ -148,9 +149,9 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     label: 'Panduan Mahasantri',
     shortLabel: 'Mahasantri',
     audience: 'Mahasantri Ma’had Putra & Ma’had Putri',
-    scope: 'Onboarding, Profil & Kartu QR, Presensi, Pembinaan Keagamaan, Perizinan, Disiplin, Surat & LHPM',
+    scope: 'Onboarding, Profil & Kartu QR, Presensi, Pembinaan Keagamaan, Perizinan, Disiplin, Surat, Ujian Akhir & Kelulusan',
     intro:
-      'Portal Mahasantri dirancang ringkas dan ramah perangkat seluler untuk mendampingi seluruh aktivitas harian di asrama, mulai dari pelengkapan biodata awal, pemindaian QR presensi, pengisian mutaba’ah harian, pengajuan izin digital, hingga pengunduhan surat resmi dan rapor pembinaan (LHPM).',
+      'Portal Mahasantri dirancang ringkas dan ramah perangkat seluler untuk mendampingi seluruh aktivitas harian di asrama, mulai dari pelengkapan biodata awal, pemindaian QR presensi, pemantauan pembinaan keagamaan (Tahfidz, Halaqah, Program Bahasa), pengajuan izin digital, hingga pengunduhan surat resmi, Kartu Hasil Evaluasi Akhir bertanda tangan resmi Mudir, dan informasi kelulusan/wisuda.',
     steps: [
       {
         number: '01.',
@@ -173,7 +174,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         summary:
           'Kelola empat tab biodata terstruktur, perbarui foto akun, dan unduh Kartu Identitas Mahasantri resmi ber-QR.',
         details: [
-          'Buka halaman Profil Saya untuk meninjau empat tab informasi: Informasi Umum, Domisili, Orang Tua, dan Wali, beserta ringkasan kehadiran, prestasi, dan nilai LHPM terbaru.',
+          'Buka halaman Profil Saya untuk meninjau empat tab informasi: Informasi Umum, Domisili, Orang Tua, dan Wali, beserta ringkasan kehadiran, prestasi, dan nilai evaluasi terbaru.',
           'Pilih tab Edit untuk memperbarui data yang berubah seperti nomor HP, alamat domisili, atau kontak orang tua/wali, lalu klik Simpan Perubahan.',
           'Klik ikon kamera pada foto profil untuk mengganti pas foto akun Anda.',
           'Klik tombol Kartu Mahasantri & QR untuk melihat pratinjau, mencetak, atau mengunduh Kartu Identitas Mahasantri resmi UPT. Ma’had Al-Jami’ah.',
@@ -209,18 +210,16 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '05.',
-        title: 'Mengisi Mutaba’ah Yaumiyah & Memantau Capaian Pembinaan Keagamaan',
-        menuPath: 'Menu Pembinaan Keagamaan → Tab Mutaba’ah · Tahfidz · Halaqah · Program Bahasa',
+        title: 'Memantau Capaian Pembinaan Keagamaan (Tahfidz, Halaqah & Program Bahasa)',
+        menuPath: 'Menu Pembinaan Keagamaan → Tab Tahfidz · Halaqah · Program Bahasa',
         summary:
-          'Catat amalan harian mandiri dan pantau perkembangan hafalan Al-Qur’an, pertemuan halaqah, serta setoran bahasa Anda.',
+          'Pantau perkembangan hafalan Al-Qur’an, kehadiran serta nilai pertemuan halaqah, dan capaian setoran bahasa Anda secara transparan.',
         details: [
-          'Tab Mutaba’ah Yaumiyah (terbuka otomatis bagi Mahasantri): pilih status 5 salat wajib (Berjamaah, Sendiri, Terlewat, atau Udzur), isi jumlah halaman tilawah, centang amalan sunnah (Qiyamul Lail/Tahajud, Salat Dhuha, Dzikir Pagi, Dzikir Petang, Puasa Sunnah), tambahkan catatan singkat bila perlu, lalu klik Simpan.',
-          'Lembar mutaba’ah dapat diisi atau diperbaiki untuk hari ini dan maksimal 2 hari sebelumnya. Jika Anda menyimpan ulang lembar yang sudah ditinjau, statusnya otomatis kembali meminta paraf pembina.',
           'Tab Tahfidz Al-Qur’an menampilkan peta hafalan 30 juz, persentase tiap juz, total hafalan, capaian target periode, serta riwayat setoran ziyadah dan murajaah (nilai kelancaran, tajwid, dan predikat).',
           'Tab Halaqah Tahsin & Kitab menampilkan kelompok halaqah Anda, nama pengampu, jadwal rutin, rekap kehadiran (Hadir/Izin/Sakit/Alpa), dan rincian nilai tiap pertemuan.',
           'Tab Program Bahasa menampilkan level Bahasa Arab dan Bahasa Inggris Anda (Mubtadi’, Mutawassith, atau Mutaqaddim), jumlah kosakata/mufradat yang disetor pekan ini, serta riwayat catatan zona wajib berbahasa.',
         ],
-        note: 'Isilah mutaba’ah secara jujur dan konsisten karena menjadi bahan muhasabah sekaligus acuan objektif pembina saat menyusun nilai LHPM.',
+        note: 'Pastikan setoran hafalan, kehadiran halaqah, dan mufradat selalu dicatat oleh pembina/pengampu agar seluruh rekam jejak pembinaan keagamaan Anda terdokumentasi rapi.',
       },
       {
         number: '06.',
@@ -252,14 +251,15 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '08.',
-        title: 'Arsip Surat Terbitan Lembaga & Pemantauan Nilai Evaluasi / LHPM',
-        menuPath: 'Menu Administrasi Persuratan · Menu Evaluasi & LHPM',
+        title: 'Arsip Surat Resmi, Ujian Akhir & Pengesahan Kartu Hasil Evaluasi Akhir',
+        menuPath: 'Menu Administrasi Persuratan · Ujian Akhir & Wisuda · Kelulusan & Output',
         summary:
-          'Unduh surat pembinaan resmi PDF yang diterbitkan Ma’had atas persetujuan Pimpinan, serta pantau rapor pembinaan (LHPM) lintas semester.',
+          'Unduh surat pembinaan resmi PDF, pantau nilai evaluasi akhir beserta status kelulusan, dan ajukan tanda tangan resmi Mudir untuk Kartu Hasil Evaluasi Akhir.',
         details: [
-          'Pada menu Administrasi Persuratan, pengajuan mandiri mahasantri difokuskan pada tab Perizinan Mahasantri. Adapun Surat Resmi & Pembinaan diterbitkan oleh Ma’had atas persetujuan Pimpinan dan surat yang ditujukan kepada Anda tampil di tab Surat Resmi & Pembinaan setelah diterbitkan.',
-          'Ketika status surat yang ditujukan kepada Anda sudah Diterbitkan, klik Lihat untuk meninjau dokumen A4 resmi berkop UPT. Ma’had atau klik Unduh PDF untuk menyimpan dan mencetak.',
-          'Pada menu Evaluasi & LHPM, gunakan penyaring periode untuk melihat rincian nilai per indikator, predikat, catatan pembina, rekomendasi, serta riwayat lintas semester, lalu klik Cetak / Unduh PDF untuk menyimpan rapor LHPM resmi Anda.',
+          'Pada menu Administrasi Persuratan, pengajuan mandiri mahasantri difokuskan pada tab Perizinan Mahasantri. Surat Resmi & Pembinaan yang diterbitkan oleh Ma’had atas persetujuan Pimpinan tampil pada tab Surat Resmi & Pembinaan dan dapat dilihat atau diunduh dalam format PDF A4 berkop resmi.',
+          'Pada menu Ujian Akhir & Wisuda, pantau nilai tiap komponen evaluasi akhir, status kelulusan otomatis (batas lulus ≥ 69,5), nilai rata-rata evaluasi akhir, serta predikat kelulusan Anda.',
+          'Klik tombol Ajukan Tanda Tangan Mudir untuk memohon pengesahan resmi Kartu Hasil Evaluasi Akhir (tersedia tombol kirim pesan WhatsApp ke Mudir). Setelah disahkan oleh Mudir, pratinjau dan tombol Unduh PDF Kartu Hasil Evaluasi Akhir resmi langsung tersedia.',
+          'Buka menu Kelulusan & Output untuk memantau status kelulusan akhir masa pembinaan, data wisuda, serta peralihan status menuju Alumni Ma’had.',
         ],
       },
     ],
@@ -271,7 +271,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     audience: 'Pendamping Lantai Ma’had Putra & Ma’had Putri',
     scope: 'Khusus Mahasantri Binaan pada Lantai Penugasan',
     intro:
-      'Mudabbir dan Mudabbirah berperan sebagai ujung tombak pendampingan harian di tiap lantai asrama. Seluruh akses data, presensi, mutaba’ah, dan pencatatan harian terkunci otomatis pada wilayah lantai penugasan masing-masing.',
+      'Mudabbir dan Mudabbirah berperan sebagai ujung tombak pendampingan harian di tiap lantai asrama. Seluruh akses data, presensi, pembinaan keagamaan, dan pencatatan harian terkunci otomatis pada wilayah lantai penugasan masing-masing.',
     steps: [
       {
         number: '01.',
@@ -301,15 +301,14 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '03.',
-        title: 'Menyimak Tahfidz, Program Bahasa, Halaqah & Memberi Paraf Mutaba’ah',
-        menuPath: 'Menu Pembinaan Keagamaan → Tab Tahfidz · Program Bahasa · Halaqah · Mutaba’ah',
+        title: 'Menyimak Tahfidz, Program Bahasa & Halaqah',
+        menuPath: 'Menu Pembinaan Keagamaan → Tab Tahfidz · Program Bahasa · Halaqah',
         summary:
-          'Catat setoran hafalan dan mufradat harian, kelola pertemuan halaqah (bila menjadi pengampu), serta tinjau lembar mutaba’ah mahasantri binaan.',
+          'Catat setoran hafalan dan mufradat harian serta kelola pertemuan halaqah (bila ditugaskan sebagai pengampu) bagi mahasantri binaan.',
         details: [
           'Tab Tahfidz Al-Qur’an: klik Catat Setoran, pilih mahasantri lantai binaan, tentukan jenis setoran (Ziyadah atau Murajaah), pilih surah dan rentang ayat, lalu masukkan nilai kelancaran dan tajwid. Nilai akhir serta predikat dihitung otomatis.',
           'Tab Program Bahasa: catat setoran mufradat/vocabulary harian (Bahasa Arab atau Bahasa Inggris) serta rekam pelanggaran zona wajib berbahasa bila terjadi.',
           'Tab Halaqah Tahsin & Kitab: apabila Anda ditetapkan sebagai pengampu kelompok halaqah, buka detail kelompok lalu catat tiap pertemuan (tanggal, materi, kehadiran Hadir/Izin/Sakit/Alpa, dan nilai per anggota).',
-          'Tab Mutaba’ah Yaumiyah: pilih tanggal untuk melihat daftar mahasantri yang sudah dan belum mengisi, lalu klik Tinjau untuk memberi paraf dan catatan pembinaan (notifikasi langsung diterima mahasantri).',
           'Catatan tahfidz atau bahasa yang keliru dapat ditarik/dibatalkan sendiri oleh pencatat dalam batas waktu 24 jam; melewati 24 jam hanya Administrator yang berwenang membatalkan.',
         ],
       },
@@ -344,9 +343,9 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     label: 'Panduan Pengasuh, Musyrif & Musyrifah',
     shortLabel: 'Pengasuh / Musyrif(ah)',
     audience: 'Pengasuh, Musyrif Ma’had Putra & Musyrifah Ma’had Putri',
-    scope: 'Pembinaan Menyeluruh Lintas Lantai · Persetujuan Izin · Halaqah · Evaluasi LHPM',
+    scope: 'Pembinaan Menyeluruh Lintas Lantai · Persetujuan Izin · Halaqah · Ujian Akhir & Laporan',
     intro:
-      'Pengasuh dan Musyrif/Musyrifah bertanggung jawab atas pengasuhan dan pembinaan lintas lantai pada asrama binaannya, meliputi penjadwalan kegiatan, presensi menyeluruh, pengelolaan halaqah dan keagamaan, persetujuan perizinan, tindak lanjut kedisiplinan, hingga penilaian LHPM.',
+      'Pengasuh dan Musyrif/Musyrifah bertanggung jawab atas pengasuhan dan pembinaan lintas lantai pada asrama binaannya, meliputi penjadwalan kegiatan, presensi menyeluruh, pengelolaan halaqah dan keagamaan, persetujuan perizinan, tindak lanjut kedisiplinan, serta pemantauan evaluasi akhir dan laporan kehadiran.',
     steps: [
       {
         number: '01.',
@@ -376,15 +375,14 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '03.',
-        title: 'Mengelola Halaqah Tahsin/Kitab, Target Tahfidz, Level Bahasa & Mutaba’ah',
-        menuPath: 'Menu Pembinaan Keagamaan → Tab Halaqah · Tahfidz · Program Bahasa · Mutaba’ah',
+        title: 'Mengelola Halaqah Tahsin/Kitab, Target Tahfidz & Level Program Bahasa',
+        menuPath: 'Menu Pembinaan Keagamaan → Tab Halaqah · Tahfidz · Program Bahasa',
         summary:
-          'Bentuk kelompok halaqah beserta pengampunya, tetapkan level bahasa mahasantri, simak setoran, dan pantau mutaba’ah lintas lantai.',
+          'Bentuk kelompok halaqah beserta pengampunya, tetapkan level bahasa mahasantri, dan simak setoran lintas lantai asrama binaan.',
         details: [
           'Tab Halaqah Tahsin & Kitab: klik Bentuk Halaqah untuk membuat kelompok baru, tentukan program (Tahsin atau Kajian Kitab), materi/kitab, pengampu, jadwal, dan pilih anggota dari asrama yang sama. Catat kehadiran (Hadir/Izin/Sakit/Alpa) dan nilai per anggota pada tiap pertemuan.',
           'Tab Tahfidz Al-Qur’an: catat setoran ziyadah/murajaah, pantau peta 30 juz, serta monitor pencapaian target hafalan periode seluruh mahasantri binaan.',
           'Tab Program Bahasa: klik Atur Level untuk menetapkan tingkat kemampuan Bahasa Arab dan Bahasa Inggris mahasantri (Mubtadi’, Mutawassith, atau Mutaqaddim), serta mencatat setoran mufradat dan kedisiplinan zona bahasa.',
-          'Tab Mutaba’ah Yaumiyah: tinjau dan berikan paraf serta catatan pembinaan pada lembar amalan harian mahasantri lintas lantai.',
         ],
       },
       {
@@ -414,15 +412,14 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '06.',
-        title: 'Menyusun Evaluasi & LHPM serta Mengunduh Laporan Kehadiran',
-        menuPath: 'Menu Evaluasi & LHPM · Monitoring & Laporan',
+        title: 'Memantau Ujian Akhir & Wisuda serta Mengunduh Laporan Kehadiran',
+        menuPath: 'Menu Ujian Akhir & Wisuda · Monitoring & Laporan',
         summary:
-          'Nilai mahasantri berdasarkan rubrik berbobot 100% dengan acuan rekap pembinaan keagamaan otomatis dan ekspor laporan.',
+          'Pantau capaian nilai evaluasi akhir mahasantri binaan, grafik statistik pembinaan, dan ekspor riwayat presensi ke Excel.',
         details: [
-          'Buka menu Evaluasi & LHPM lalu pilih mahasantri untuk mengisi skor tiap indikator pembinaan (total bobot 100%), catatan pembina, dan rekomendasi.',
-          'Manfaatkan panel Acuan Capaian Pembinaan Keagamaan yang otomatis merangkum progres tahfidz, halaqah, mutaba’ah, dan setoran mufradat mahasantri tersebut agar penilaian berlangsung objektif.',
-          'Setelah nilai lengkap, lanjutkan proses verifikasi hingga publikasi agar rapor LHPM A4 resmi dapat diunduh dalam format PDF.',
-          'Buka menu Monitoring & Laporan untuk memantau rekap kehadiran, distribusi fakultas, serta mengunduh Riwayat Presensi per Rentang Tanggal (termasuk arsip di luar jendela aktif 60 hari) ke format Excel.',
+          'Buka menu Ujian Akhir & Wisuda untuk memantau capaian nilai tiap komponen evaluasi akhir, nilai rata-rata, status kelulusan otomatis (≥ 69,5), serta progres pengajuan tanda tangan resmi Mudir bagi mahasantri binaan.',
+          'Gunakan penyaring gedung asrama, lantai, atau pencarian nama/NIM untuk mengidentifikasi mahasantri yang memerlukan pendampingan remedial sebelum pelaksanaan wisuda.',
+          'Buka menu Monitoring & Laporan untuk memantau grafik statistik kehadiran dan distribusi fakultas, serta mengunduh Riwayat Presensi per Rentang Tanggal (termasuk arsip di luar jendela aktif 60 hari) ke format Excel.',
         ],
       },
     ],
@@ -432,9 +429,9 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     label: 'Panduan Pimpinan (Mudir & Sekretaris)',
     shortLabel: 'Pimpinan',
     audience: 'Kepala (Mudir) & Sekretaris UPT. Ma’had Al-Jami’ah',
-    scope: 'Executive Dashboard · Persetujuan Strategis · Penerbitan Surat · Laporan & Audit',
+    scope: 'Executive Dashboard · Persetujuan Strategis · Pengesahan Evaluasi Akhir · Laporan & Audit',
     intro:
-      'Portal Pimpinan difokuskan pada pengambilan keputusan strategis, persetujuan akhir perizinan berdurasi panjang, penerbitan surat resmi kelembagaan, publikasi LHPM, serta pengawasan menyeluruh melalui dashboard eksekutif, laporan, dan jejak audit.',
+      'Portal Pimpinan difokuskan pada pengambilan keputusan strategis, persetujuan akhir perizinan berdurasi panjang, penerbitan surat resmi kelembagaan, pengesahan Kartu Hasil Evaluasi Akhir (Mudir) & kelulusan wisuda, serta pengawasan menyeluruh melalui dashboard eksekutif, Database & Alumni, laporan, dan jejak audit.',
     steps: [
       {
         number: '01.',
@@ -474,27 +471,28 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '04.',
-        title: 'Pengawasan Pembinaan Keagamaan, Disiplin, Jurnal & Publikasi LHPM',
-        menuPath: 'Menu Pembinaan Keagamaan · Kedisiplinan · Jurnal Pengasuhan · Evaluasi & LHPM',
+        title: 'Pengawasan Pembinaan Keagamaan, Disiplin, Jurnal & Pengesahan Kartu Hasil Evaluasi Akhir',
+        menuPath: 'Menu Pembinaan Keagamaan · Kedisiplinan · Jurnal Pengasuhan · Ujian Akhir & Wisuda',
         summary:
-          'Awasi capaian seluruh program keagamaan, putuskan tindak lanjut disiplin berat, verifikasi jurnal, dan sahkan publikasi LHPM.',
+          'Awasi capaian seluruh program keagamaan, putuskan tindak lanjut disiplin berat, verifikasi jurnal, dan sahkan Kartu Hasil Evaluasi Akhir secara serentak.',
         details: [
-          'Menu Pembinaan Keagamaan (Tahfidz, Halaqah, Program Bahasa, Mutaba’ah) dapat dipantau menyeluruh dalam mode baca-saja untuk melihat performa pembinaan tanpa mengganggu operasional harian pengampu.',
+          'Menu Pembinaan Keagamaan (Tahfidz Al-Qur’an, Halaqah Tahsin & Kitab, dan Program Bahasa) dapat dipantau menyeluruh dalam mode baca-saja untuk melihat performa pembinaan tanpa mengganggu operasional harian pengampu.',
           'Pada menu Jurnal Pengasuhan, baca catatan pengasuhan rahasia lintas asrama dan klik Verifikasi Jurnal bila diperlukan.',
           'Pada menu Kedisiplinan & Prestasi, tinjau kronologi kasus dan tetapkan keputusan tindak lanjut pembinaan resmi.',
-          'Pada menu Evaluasi & LHPM, tinjau nilai akhir, verifikasi, dan publikasikan LHPM agar mahasantri dapat mengunduh rapor pembinaan resmi.',
+          'Pada menu Ujian Akhir & Wisuda, Mudir berwenang meninjau permohonan tanda tangan resmi dari mahasantri lalu mencentang satu atau banyak permohonan sekaligus untuk membubuhkan tanda tangan resmi secara serentak agar dokumen PDF Kartu Hasil Evaluasi Akhir langsung tersedia di akun mahasantri.',
         ],
       },
       {
         number: '05.',
-        title: 'Pengumuman Publik, Ekspor Laporan Eksekutif & Pemeriksaan Audit Log',
-        menuPath: 'Menu Pengumuman · Monitoring & Laporan · Audit Log',
+        title: 'Pengumuman Publik, Monitoring Laporan, Database & Alumni serta Audit Log',
+        menuPath: 'Menu Pengumuman · Monitoring & Laporan · Database & Alumni · Audit Log',
         summary:
-          'Terbitkan pengumuman beranda utama, unduh laporan PDF/Excel lintas periode, serta awasi seluruh jejak aktivitas sistem.',
+          'Terbitkan pengumuman beranda utama, pantau grafik statistik eksekutif, akses pusat unduhan Excel Database & Alumni, serta awasi jejak audit.',
         details: [
           'Pada menu Pengumuman, Pimpinan berwenang menerbitkan pengumuman bertarget Publik (otomatis tampil di halaman beranda utama SIMA’HAD) maupun pengumuman internal bagi seluruh civitas.',
-          'Pada menu Monitoring & Laporan, saring laporan berdasarkan gedung/lantai, ekspor rekap resmi ke PDF/Excel, serta gunakan fitur Riwayat Presensi per Rentang Tanggal untuk mengunduh data presensi lengkap ke Excel.',
-          'Pada menu Audit Log, periksa seluruh riwayat aktivitas penting sistem (login, perubahan data, persetujuan izin, presensi manual, penerbitan surat, dan ekspor laporan) untuk menjamin akuntabilitas kelembagaan.',
+          'Pada menu Monitoring & Laporan, pantau grafik statistik kehadiran lintas gedung/lantai dan distribusi fakultas, serta gunakan fitur Riwayat Presensi per Rentang Tanggal untuk mengunduh data presensi lengkap ke Excel.',
+          'Pada menu Database & Alumni, unduh data terpadu mahasantri aktif, daftar alumni, dan rekap wisuda dalam format Excel sebagai pusat arsip kelembagaan.',
+          'Pada menu Audit Log, periksa seluruh riwayat aktivitas penting sistem (login, perubahan data, persetujuan izin, presensi manual, penerbitan surat, pengesahan evaluasi akhir, dan ekspor data) untuk menjamin akuntabilitas kelembagaan.',
         ],
       },
     ],
@@ -548,15 +546,15 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '04.',
-        title: 'Tata Usaha Persuratan, Penomoran Surat, Pembukaan Kunci Evaluasi & Audit',
-        menuPath: 'Menu Administrasi Persuratan · Evaluasi & LHPM · Pengumuman · Monitoring & Laporan',
+        title: 'Tata Usaha Persuratan, Ujian Akhir & Wisuda, Database Alumni & Laporan',
+        menuPath: 'Menu Administrasi Persuratan · Ujian Akhir & Wisuda · Database & Alumni · Monitoring & Laporan',
         summary:
-          'Kelola tata usaha surat dan penomoran resmi, buka kunci evaluasi jika terjadi kekeliruan input, publikasikan pengumuman, dan unduh laporan.',
+          'Kelola tata usaha surat, nilai evaluasi akhir & data sertifikat wisuda, pusat unduhan Database & Alumni, pengumuman, dan laporan kehadiran.',
         details: [
           'Di menu Administrasi Persuratan, catat surat masuk, susun draf surat resmi & pembinaan atas persetujuan Pimpinan, isi/perbarui Nomor Surat Resmi melalui tombol Input Nomor, kirim surat pembinaan terbit ke WA Orang Tua, serta atur Format Penomoran Surat Izin Ma’had. (Keputusan persetujuan izin tetap berada pada Pengasuh & Pimpinan).',
-          'Di menu Evaluasi & LHPM, apabila ada evaluasi berstatus Terverifikasi/Final/Dipublikasikan yang keliru, Admin dan Super Admin memiliki tombol khusus Buka Kunci ke Draf agar pembina dapat merevisi nilai.',
-          'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, serta hapus pengumuman lama melalui ikon tempat sampah (dengan dialog konfirmasi).',
-          'Di menu Monitoring & Laporan, unduh laporan rekap PDF/Excel serta gunakan Riwayat Presensi per Rentang Tanggal untuk mengambil rincian presensi periode lama (lebih dari 60 hari) ke Excel.',
+          'Di menu Ujian Akhir & Wisuda, kelola daftar Komponen Evaluasi Akhir, isi nilai mahasantri secara langsung maupun melalui ekspor/impor template Excel (dengan penetapan status lulus otomatis ≥ 69,5, nilai rata-rata, dan predikat), serta ekspor berkas Excel landasan penerbitan sertifikat wisuda.',
+          'Di menu Database & Alumni, gunakan pusat unduhan Excel terpadu untuk mengekspor master data mahasantri aktif, daftar alumni, dan rekap wisuda secara terstruktur.',
+          'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, serta gunakan Monitoring & Laporan untuk grafik statistik kehadiran dan unduhan Riwayat Presensi per Rentang Tanggal ke Excel.',
         ],
       },
       {
@@ -564,11 +562,11 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         title: 'Identitas Resmi Lembaga & Pengelolaan Gambar Website (Khusus Super Admin)',
         menuPath: 'Menu Pengaturan Sistem → Tab Identitas & Logo Resmi · Tab Gambar Website',
         summary:
-          'Perbarui profil lembaga, periode pembinaan aktif, logo resmi, banner beranda, serta foto gedung Ma’had Putra dan Ma’had Putri.',
+          'Perbarui profil lembaga, logo resmi, foto utama beranda, serta foto gedung Ma’had Putra dan Ma’had Putri.',
         details: [
-          'Pada tab Identitas & Logo Resmi, perbarui Nama Aplikasi, Nama Unit, Perguruan Tinggi, Tagline, Alamat, Telepon, Email, Website, Tahun Pembinaan, Periode Aktif, serta unggah Logo Resmi lembaga.',
-          'Khusus Super Admin: buka tab Gambar Website untuk mengganti Banner Beranda, Logo Institusi, Foto Ma’had Putra, dan Foto Ma’had Putri. Seluruh gambar otomatis disimpan aman dalam penyimpanan permanen lembaga.',
-          'Perubahan identitas dan logo langsung tampil pada halaman beranda publik, sidebar portal, Kartu Mahasantri QR, kop Surat Izin & Surat Resmi A4, serta dokumen LHPM.',
+          'Pada tab Identitas & Logo Resmi, perbarui Nama Aplikasi, Nama Unit, Perguruan Tinggi, Tagline, Alamat, Telepon, Email, Website, serta unggah Logo Resmi lembaga. (Tahun pembinaan pada halaman publik menyesuaikan otomatis mengikuti kalender akademik kampus).',
+          'Khusus Super Admin: buka tab Gambar Website untuk mengganti Foto Banner Beranda Utama, Logo Institusi, serta Foto Gedung Ma’had Putra dan Ma’had Putri yang ditampilkan pada menu Manajemen Asrama.',
+          'Perubahan identitas dan logo langsung tampil pada halaman beranda publik, sidebar portal, Kartu Mahasantri QR, kop Surat Izin & Surat Resmi A4, serta Kartu Hasil Evaluasi Akhir.',
         ],
       },
       {
