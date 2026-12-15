@@ -3,6 +3,7 @@ import { ensureReligiousCollections } from './religiousCoaching.ts';
 import { ensureLetterCollections } from './letterAdministration.ts';
 import { ensureFinalExamCollections } from './finalExam.ts';
 import { normalizeDefaultDormitoryImageUrl } from './mahadDormitoryCatalog.ts';
+import { buildOfficialLockedOrgChartNodes, createDefaultLockedMahadProfile } from './mahadProfile.ts';
 
 export const PRIMARY_SUPER_ADMIN_ID = 'usr_super_admin';
 
@@ -70,13 +71,14 @@ export function buildSafeResetDataset(
 
   return {
     ...freshEmpty,
-    // Keep ALL institution settings, custom logo, and custom hero banner configured by Super Admin
+    // Keep ALL institution settings, custom mahadProfile, custom logo, and custom hero banner configured by Admin/Super Admin
     institution: {
       ...freshEmpty.institution,
       ...current.institution,
       logoDataUrl: current.institution.logoDataUrl ?? null,
       heroBannerDataUrl: current.institution.heroBannerDataUrl ?? null,
-      updatedAt: nowIso,
+      mahadProfile: current.institution.mahadProfile,
+      updatedAt: current.institution.updatedAt || nowIso,
     },
     users: preservedUsers,
     dormitories: [...preservedDormitories, ...extraDorms],
@@ -166,6 +168,22 @@ export function enforceCoreProtectionInvariants(
   ensureReligiousCollections(dataset, nowIso);
   ensureLetterCollections(dataset, nowIso);
   ensureFinalExamCollections(dataset, nowIso);
+
+  // Lock official UPT. Ma'had Al-Jami'ah org chart roster so no cold start or migration ever reverts to empty/demo names
+  if (dataset.institution) {
+    const unitName = dataset.institution.unitName || 'UPT. Ma’had Al-Jami’ah';
+    if (!dataset.institution.mahadProfile) {
+      dataset.institution.mahadProfile = createDefaultLockedMahadProfile(unitName);
+    } else if (
+      !Array.isArray(dataset.institution.mahadProfile.orgChartNodes) ||
+      dataset.institution.mahadProfile.orgChartNodes.length === 0
+    ) {
+      dataset.institution.mahadProfile = {
+        ...dataset.institution.mahadProfile,
+        orgChartNodes: buildOfficialLockedOrgChartNodes(unitName),
+      };
+    }
+  }
 
   const normalizedEmail = primarySuperAdminEmail.trim().toLowerCase();
   dataset.users = deduplicateUsers(dataset.users, normalizedEmail);

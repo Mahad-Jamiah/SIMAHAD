@@ -11,7 +11,8 @@ import {
   normalizeDefaultDormitoryImageUrl,
 } from '../src/lib/mahadDormitoryCatalog.ts';
 import { buildDefaultDataProtection, deduplicateUsers } from '../src/lib/dataProtection.ts';
-import type { SimahadDataset } from '../src/types/simahad.ts';
+import { sanitizeMahadProfilePayload } from '../src/lib/mahadProfile.ts';
+import type { MahadProfileContent, SimahadDataset } from '../src/types/simahad.ts';
 
 export interface PasswordHashRecord {
   salt: string;
@@ -419,8 +420,206 @@ export function savePersistedStore(payload: Omit<PersistedStorePayload, 'version
 // ============================================================================
 const SAFE_CLOUD_IMAGE_REGEX = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/;
 
+interface FirestoreRestValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+  nullValue?: null;
+  timestampValue?: string;
+  arrayValue?: { values?: FirestoreRestValue[] };
+  mapValue?: { fields?: Record<string, FirestoreRestValue> };
+}
+
 interface FirestoreRestDoc {
-  fields?: Record<string, { stringValue?: string; timestampValue?: string }>;
+  fields?: Record<string, FirestoreRestValue>;
+}
+
+export function fromFirestoreRestValue(val: FirestoreRestValue | undefined): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('arrayValue' in val) {
+    const items = val.arrayValue?.values;
+    return Array.isArray(items) ? items.map((item) => fromFirestoreRestValue(item)) : [];
+  }
+  if ('mapValue' in val) {
+    const fields = val.mapValue?.fields;
+    if (!fields || typeof fields !== 'object') return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function isDefaultSeedInstitution(
+  inst: Pick<SimahadDataset['institution'], 'leaderName' | 'phone' | 'email' | 'updatedAt'>
+): boolean {
+  const updatedMs = Date.parse(inst.updatedAt || '');
+  if (!Number.isFinite(updatedMs) || updatedMs <= Date.parse('1970-01-02T00:00:00.000Z')) {
+    return true;
+  }
+  return (
+    (inst.leaderName || '').trim() === 'Dr. H. Muh. Ikhsan, M.Ag.' &&
+    (inst.phone || '').trim() === '(0401) 3193710' &&
+    (inst.email || '').trim().toLowerCase() === 'mahad@iainkendari.ac.id'
+  );
+}
+
+export function mergeInstitutionWithCloudFields(
+  current: SimahadDataset['institution'],
+  fields: Record<string, FirestoreRestValue>
+): { merged: boolean; institution: SimahadDataset['institution'] } {
+  const str = (key: string): string | undefined => {
+    const val = fields[key]?.stringValue;
+    return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+  };
+
+  const cloudUpdatedAt = fields.updatedAt?.timestampValue || '';
+  const localUpdatedMs = Date.parse(current.updatedAt || '');
+  const cloudUpdatedMs = Date.parse(cloudUpdatedAt);
+  const localIsSeed = isDefaultSeedInstitution(current);
+  const cloudIsNewer =
+    Number.isFinite(cloudUpdatedMs) &&
+    (localIsSeed || !Number.isFinite(localUpdatedMs) || cloudUpdatedMs > localUpdatedMs);
+
+  const next = { ...current };
+  let merged = false;
+
+  const cloudLogo = str('logoDataUrl');
+  if (cloudLogo && SAFE_CLOUD_IMAGE_REGEX.test(cloudLogo) && cloudLogo.length <= 400000) {
+    if (!next.logoDataUrl || cloudIsNewer) {
+      if (next.logoDataUrl !== cloudLogo) {
+        next.logoDataUrl = cloudLogo;
+        merged = true;
+      }
+    }
+  }
+
+  const cloudHero = str('heroBannerDataUrl');
+  if (cloudHero && SAFE_CLOUD_IMAGE_REGEX.test(cloudHero) && cloudHero.length <= 1400000) {
+    if (!next.heroBannerDataUrl || cloudIsNewer) {
+      if (next.heroBannerDataUrl !== cloudHero) {
+        next.heroBannerDataUrl = cloudHero;
+        merged = true;
+      }
+    }
+  }
+
+  if (cloudIsNewer) {
+    const textFields: Array<
+      keyof Pick<
+        SimahadDataset['institution'],
+        | 'appName'
+        | 'fullName'
+        | 'unitName'
+        | 'parentInstitution'
+        | 'tagline'
+        | 'leaderName'
+        | 'leaderTitle'
+        | 'leaderNip'
+        | 'address'
+        | 'phone'
+        | 'email'
+        | 'website'
+        | 'activeCoachingYear'
+        | 'activePeriod'
+      >
+    > = [
+      'appName',
+      'fullName',
+      'unitName',
+      'parentInstitution',
+      'tagline',
+      'leaderName',
+      'leaderTitle',
+      'leaderNip',
+      'address',
+      'phone',
+      'email',
+      'website',
+      'activeCoachingYear',
+      'activePeriod',
+    ];
+    for (const key of textFields) {
+      const val = str(key);
+      if (val && val !== next[key]) {
+        next[key] = val;
+        merged = true;
+      }
+    }
+    if (cloudUpdatedAt && next.updatedAt !== cloudUpdatedAt) {
+      next.updatedAt = cloudUpdatedAt;
+    }
+  }
+
+  return { merged, institution: next };
+}
+
+export function mergeMahadProfileWithCloudFields(
+  current: SimahadDataset['institution'],
+  fields: Record<string, FirestoreRestValue>
+): { merged: boolean; institution: SimahadDataset['institution'] } {
+  const cloudUpdatedAt = fields.updatedAt?.timestampValue || '';
+  const cloudUpdatedMs = Date.parse(cloudUpdatedAt);
+  const localProfileUpdatedMs = Date.parse(current.mahadProfile?.updatedAt || '');
+  const localIsSeed =
+    !current.mahadProfile ||
+    !Number.isFinite(localProfileUpdatedMs) ||
+    localProfileUpdatedMs <= Date.parse('1970-01-02T00:00:00.000Z');
+
+  if (!Number.isFinite(cloudUpdatedMs)) {
+    return { merged: false, institution: current };
+  }
+  if (!localIsSeed && cloudUpdatedMs <= localProfileUpdatedMs) {
+    return { merged: false, institution: current };
+  }
+
+  const decoded: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    decoded[k] = fromFirestoreRestValue(v);
+  }
+  const actorName = typeof decoded.updatedBy === 'string' ? decoded.updatedBy : 'Administrator';
+  const sanitized = sanitizeMahadProfilePayload(
+    decoded as Partial<MahadProfileContent>,
+    actorName,
+    cloudUpdatedAt
+  );
+
+  return {
+    merged: true,
+    institution: {
+      ...current,
+      mahadProfile: sanitized,
+    },
+  };
+}
+
+async function fetchFirestorePublicDoc(
+  projectId: string,
+  databaseId: string,
+  docPath: string
+): Promise<Record<string, FirestoreRestValue> | null> {
+  try {
+    const dbSegment = encodeURIComponent(databaseId || '(default)');
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${dbSegment}/documents/${docPath}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const payload = (await res.json()) as FirestoreRestDoc;
+    return payload?.fields && typeof payload.fields === 'object' ? payload.fields : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function hydrateInstitutionFromFirestore(
@@ -428,98 +627,31 @@ export async function hydrateInstitutionFromFirestore(
   databaseId: string,
   current: SimahadDataset['institution']
 ): Promise<{ merged: boolean; institution: SimahadDataset['institution'] }> {
-  try {
-    const dbSegment = encodeURIComponent(databaseId || '(default)');
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${dbSegment}/documents/institutionSettings/main`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) {
-      return { merged: false, institution: current };
+  const [instFields, profileFields] = await Promise.all([
+    fetchFirestorePublicDoc(projectId, databaseId, 'institutionSettings/main'),
+    fetchFirestorePublicDoc(projectId, databaseId, 'mahadProfiles/main'),
+  ]);
+
+  let next = current;
+  let merged = false;
+
+  if (instFields) {
+    const instRes = mergeInstitutionWithCloudFields(next, instFields);
+    if (instRes.merged) {
+      next = instRes.institution;
+      merged = true;
     }
-    const payload = (await res.json()) as FirestoreRestDoc;
-    const fields = payload?.fields;
-    if (!fields || typeof fields !== 'object') {
-      return { merged: false, institution: current };
-    }
-
-    const str = (key: string): string | undefined => {
-      const val = fields[key]?.stringValue;
-      return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
-    };
-
-    const cloudUpdatedAt = fields.updatedAt?.timestampValue || '';
-    const localUpdatedMs = Date.parse(current.updatedAt || '');
-    const cloudUpdatedMs = Date.parse(cloudUpdatedAt);
-    const cloudIsNewer = Number.isFinite(cloudUpdatedMs) && (!Number.isFinite(localUpdatedMs) || cloudUpdatedMs > localUpdatedMs);
-
-    const next = { ...current };
-    let merged = false;
-
-    const cloudLogo = str('logoDataUrl');
-    if (cloudLogo && SAFE_CLOUD_IMAGE_REGEX.test(cloudLogo) && cloudLogo.length <= 400000) {
-      if (!next.logoDataUrl || cloudIsNewer) {
-        next.logoDataUrl = cloudLogo;
-        merged = true;
-      }
-    }
-
-    const cloudHero = str('heroBannerDataUrl');
-    if (cloudHero && SAFE_CLOUD_IMAGE_REGEX.test(cloudHero) && cloudHero.length <= 1400000) {
-      if (!next.heroBannerDataUrl || cloudIsNewer) {
-        next.heroBannerDataUrl = cloudHero;
-        merged = true;
-      }
-    }
-
-    if (cloudIsNewer) {
-      const textFields: Array<
-        keyof Pick<
-          SimahadDataset['institution'],
-          | 'appName'
-          | 'fullName'
-          | 'unitName'
-          | 'parentInstitution'
-          | 'tagline'
-          | 'leaderName'
-          | 'leaderTitle'
-          | 'address'
-          | 'phone'
-          | 'email'
-          | 'activeCoachingYear'
-          | 'activePeriod'
-        >
-      > = [
-        'appName',
-        'fullName',
-        'unitName',
-        'parentInstitution',
-        'tagline',
-        'leaderName',
-        'leaderTitle',
-        'address',
-        'phone',
-        'email',
-        'activeCoachingYear',
-        'activePeriod',
-      ];
-      for (const key of textFields) {
-        const val = str(key);
-        if (val && val !== next[key]) {
-          next[key] = val;
-          merged = true;
-        }
-      }
-      if (cloudUpdatedAt) {
-        next.updatedAt = cloudUpdatedAt;
-      }
-    }
-
-    return { merged, institution: next };
-  } catch {
-    return { merged: false, institution: current };
   }
+
+  if (profileFields) {
+    const profRes = mergeMahadProfileWithCloudFields(next, profileFields);
+    if (profRes.merged) {
+      next = profRes.institution;
+      merged = true;
+    }
+  }
+
+  return { merged, institution: next };
 }
 
 // ============================================================================

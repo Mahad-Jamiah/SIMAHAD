@@ -16,7 +16,9 @@ import {
   GraduationCap,
   HelpCircle,
   Home,
+  Info,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -54,6 +56,12 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Beranda',
     items: [
+      {
+        to: '/app/profil-mahad',
+        label: 'Profil',
+        icon: Landmark,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
+      },
       {
         to: '/app',
         label: 'Dashboard',
@@ -179,12 +187,18 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Bantuan',
+    title: 'Informasi & Bantuan',
     items: [
       {
         to: '/app/panduan',
         label: 'Panduan Aplikasi',
         icon: HelpCircle,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
+      },
+      {
+        to: '/app/tentang',
+        label: 'Tentang',
+        icon: Info,
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
       },
     ],
@@ -213,7 +227,9 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/verifikasi-akun': 'Verifikasi Akun & Reset Sandi',
   '/app/pengaturan': 'Pengaturan Kelembagaan & RBAC',
   '/app/profil': 'Profil Pengguna',
+  '/app/profil-mahad': 'Profil UPT. Ma’had Al-Jami’ah',
   '/app/panduan': 'Panduan Penggunaan Aplikasi',
+  '/app/tentang': 'Tentang Aplikasi',
   '/app/lengkapi-profil': 'Lengkapi Profil & Penempatan Asrama',
 };
 

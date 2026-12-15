@@ -1,7 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { buildFirestoreInstitutionPayload } from '../lib/featureHelpers';
+import {
+  buildFirestoreInstitutionPayload,
+  buildFirestoreMahadProfilePayload,
+} from '../lib/featureHelpers';
 import {
   auth,
   db,
@@ -46,6 +49,7 @@ interface SimahadContextValue {
     institution: InstitutionSettings;
     publicAnnouncements: SimahadDataset['announcements'];
     publicDormitories?: import('../lib/landingShowcase').PublicDormitoryShowcase[];
+    publicGovernance?: import('../lib/mahadProfile').PublicGovernanceDirectory;
     faculties?: SimahadDataset['faculties'];
     studyPrograms?: SimahadDataset['studyPrograms'];
     bootstrapRequired: boolean;
@@ -74,6 +78,31 @@ interface SimahadContextValue {
 const SimahadContext = createContext<SimahadContextValue | null>(null);
 const AUTO_DRIVE_DEBOUNCE_MS = 6000;
 const AUTO_DRIVE_MIN_COOLDOWN_MS = 45000;
+const PUBLIC_OVERVIEW_CACHE_KEY = 'simahad_public_overview_v1';
+
+function readCachedPublicOverview(): SimahadContextValue['publicOverview'] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PUBLIC_OVERVIEW_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SimahadContextValue['publicOverview'];
+    if (parsed && parsed.institution && typeof parsed.institution.appName === 'string') {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt/unavailable storage
+  }
+  return null;
+}
+
+function writeCachedPublicOverview(data: SimahadContextValue['publicOverview']): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !data) return;
+    window.localStorage.setItem(PUBLIC_OVERVIEW_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // ignore QuotaExceededError safely
+  }
+}
 
 export function SimahadProvider({ children }: { children: React.ReactNode }) {
   // Security rule: keep Bearer session token strictly in React memory (NEVER localStorage/sessionStorage)
@@ -84,7 +113,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   const [authMode, setAuthMode] = useState<'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV' | null>(null);
   const [dataset, setDataset] = useState<SimahadDataset | null>(null);
   const [loading, setLoading] = useState(false);
-  const [publicOverview, setPublicOverview] = useState<SimahadContextValue['publicOverview']>(null);
+  const [publicOverview, setPublicOverview] = useState<SimahadContextValue['publicOverview']>(() =>
+    readCachedPublicOverview()
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Automatic Google Drive backup state (token stays strictly in memory via firebase.ts)
@@ -144,28 +175,76 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/public/overview');
       if (res.ok) {
         const data = await res.json();
-        if (data?.institution && (!data.institution.logoDataUrl || !data.institution.heroBannerDataUrl)) {
-          try {
-            const snap = await getDoc(doc(db, 'institutionSettings', 'main'));
-            if (snap.exists()) {
-              const cloud = snap.data() as Record<string, unknown>;
-              const safeImg = /^data:image\/(png|jpeg|jpg|webp);base64,/;
-              if (!data.institution.logoDataUrl && typeof cloud.logoDataUrl === 'string' && safeImg.test(cloud.logoDataUrl)) {
-                data.institution.logoDataUrl = cloud.logoDataUrl;
+        if (data?.institution) {
+          const inst = data.institution as InstitutionSettings;
+          const localUpdatedMs = Date.parse(inst.updatedAt || '');
+          const isUntouchedSeed =
+            !Number.isFinite(localUpdatedMs) ||
+            localUpdatedMs <= Date.parse('1970-01-02T00:00:00.000Z') ||
+            ((inst.leaderName || '').trim() === 'Dr. H. Muh. Ikhsan, M.Ag.' &&
+              (inst.phone || '').trim() === '(0401) 3193710' &&
+              (inst.email || '').trim().toLowerCase() === 'mahad@iainkendari.ac.id');
+
+          if (isUntouchedSeed || !inst.logoDataUrl || !inst.heroBannerDataUrl) {
+            try {
+              const snap = await getDoc(doc(db, 'institutionSettings', 'main'));
+              if (snap.exists()) {
+                const cloud = snap.data() as Record<string, unknown>;
+                const cloudUpdatedAt =
+                  cloud.updatedAt && typeof (cloud.updatedAt as { toDate?: () => Date }).toDate === 'function'
+                    ? (cloud.updatedAt as { toDate: () => Date }).toDate().toISOString()
+                    : '';
+                const cloudUpdatedMs = Date.parse(cloudUpdatedAt);
+                const cloudWins =
+                  isUntouchedSeed ||
+                  (Number.isFinite(cloudUpdatedMs) && (!Number.isFinite(localUpdatedMs) || cloudUpdatedMs > localUpdatedMs));
+
+                const safeImg = /^data:image\/(png|jpeg|jpg|webp);base64,/;
+                if (typeof cloud.logoDataUrl === 'string' && safeImg.test(cloud.logoDataUrl) && (!inst.logoDataUrl || cloudWins)) {
+                  inst.logoDataUrl = cloud.logoDataUrl;
+                }
+                if (
+                  typeof cloud.heroBannerDataUrl === 'string' &&
+                  safeImg.test(cloud.heroBannerDataUrl) &&
+                  (!inst.heroBannerDataUrl || cloudWins)
+                ) {
+                  inst.heroBannerDataUrl = cloud.heroBannerDataUrl;
+                }
+                if (cloudWins) {
+                  const textKeys = [
+                    'appName',
+                    'fullName',
+                    'unitName',
+                    'parentInstitution',
+                    'tagline',
+                    'leaderName',
+                    'leaderTitle',
+                    'leaderNip',
+                    'address',
+                    'phone',
+                    'email',
+                    'website',
+                    'activeCoachingYear',
+                    'activePeriod',
+                  ] as const;
+                  for (const key of textKeys) {
+                    const val = cloud[key];
+                    if (typeof val === 'string' && val.trim().length > 0) {
+                      (inst as unknown as Record<string, unknown>)[key] = val.trim();
+                    }
+                  }
+                  if (cloudUpdatedAt) {
+                    inst.updatedAt = cloudUpdatedAt;
+                  }
+                }
               }
-              if (
-                !data.institution.heroBannerDataUrl &&
-                typeof cloud.heroBannerDataUrl === 'string' &&
-                safeImg.test(cloud.heroBannerDataUrl)
-              ) {
-                data.institution.heroBannerDataUrl = cloud.heroBannerDataUrl;
-              }
+            } catch {
+              // non-fatal cloud media/identity fallback
             }
-          } catch {
-            // non-fatal cloud media fallback
           }
         }
         setPublicOverview(data);
+        writeCachedPublicOverview(data);
       }
     } catch {
       // handled gracefully in UI
@@ -365,7 +444,21 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
+      // Admin Operator may update mahadProfiles/main even when institutionSettings/main is Super Admin-only
+      if (!inst.mahadProfile) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    }
+    if (inst.mahadProfile) {
+      const profilePath = 'mahadProfiles/main';
+      try {
+        await setDoc(doc(db, 'mahadProfiles', 'main'), {
+          ...buildFirestoreMahadProfilePayload(inst.mahadProfile),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, profilePath);
+      }
     }
   }, []);
 

@@ -216,6 +216,63 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMahadProfile(data) {
+      return data.keys().hasAll([
+          'overviewHeading',
+          'overviewParagraphs',
+          'vision',
+          'missions',
+          'coachingPillars',
+          'dailySchedule',
+          'serviceHours',
+          'serviceHoursNote',
+          'useCustomGovernance',
+          'customGovernance',
+          'orgChartNodes',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'overviewHeading',
+          'overviewParagraphs',
+          'vision',
+          'missions',
+          'coachingPillars',
+          'dailySchedule',
+          'serviceHours',
+          'serviceHoursNote',
+          'useCustomGovernance',
+          'customGovernance',
+          'orgChartNodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isValidStr(data.overviewHeading, 1, 180)
+        && data.overviewParagraphs is list
+        && data.overviewParagraphs.size() <= 6
+        && (data.overviewParagraphs.size() == 0 || data.overviewParagraphs[0] is string)
+        && isValidStr(data.vision, 1, 800)
+        && data.missions is list
+        && data.missions.size() <= 12
+        && (data.missions.size() == 0 || data.missions[0] is string)
+        && data.coachingPillars is list
+        && data.coachingPillars.size() <= 12
+        && (data.coachingPillars.size() == 0 || data.coachingPillars[0] is map)
+        && data.dailySchedule is list
+        && data.dailySchedule.size() <= 16
+        && (data.dailySchedule.size() == 0 || data.dailySchedule[0] is map)
+        && isValidStr(data.serviceHours, 1, 160)
+        && isValidStr(data.serviceHoursNote, 1, 320)
+        && data.useCustomGovernance is bool
+        && data.customGovernance is list
+        && data.customGovernance.size() <= 80
+        && (data.customGovernance.size() == 0 || data.customGovernance[0] is map)
+        && data.orgChartNodes is list
+        && data.orgChartNodes.size() <= 60
+        && (data.orgChartNodes.size() == 0 || data.orgChartNodes[0] is map)
+        && (!('updatedBy' in data) || isValidStr(data.updatedBy, 0, 150))
+        && data.updatedAt is timestamp;
+    }
+
     function isValidStudent(data) {
       return data.keys().hasAll(['id', 'nim', 'fullName', 'gender', 'facultyId', 'studyProgramId', 'coachingStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -599,6 +656,21 @@ service cloud.firestore {
         && isValidInstitutionSetting(incoming())
         && incoming().updatedAt == request.time
         && isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // MAHAD PROFILE & ORG CHART (Public profile readable, Admin/Super Admin writable)
+    // =========================================================================
+    match /mahadProfiles/{profileId} {
+      allow get: if isValidId(profileId) && profileId == 'main';
+      allow list: if false;
+      allow create, update: if isEmailVerified()
+        && isValidId(profileId)
+        && profileId == 'main'
+        && isValidMahadProfile(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
       allow delete: if false;
     }
 

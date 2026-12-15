@@ -11,6 +11,7 @@ import {
   DEFAULT_DORM_PUTRI_IMAGE_URL,
 } from './src/lib/mahadDormitoryCatalog.ts';
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
+import { buildPublicGovernanceDirectory, sanitizeMahadProfilePayload } from './src/lib/mahadProfile.ts';
 import {
   getLocalStoreDiagnostics,
   hydrateInstitutionFromFirestore,
@@ -1155,6 +1156,12 @@ export function createApiApp(): express.Express {
       institution: dataset.institution,
       publicAnnouncements: dataset.announcements.filter((a) => a.isPublic).slice(0, 6),
       publicDormitories: buildPublicDormitoryShowcase(dataset.dormitories, dataset.floors, dataset.rooms),
+      publicGovernance: buildPublicGovernanceDirectory(
+        dataset.institution,
+        deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL),
+        dataset.dormitories,
+        dataset.floors
+      ),
       faculties: dataset.faculties,
       studyPrograms: dataset.studyPrograms,
       bootstrapRequired: adminPasscodeRecord === null,
@@ -2865,6 +2872,76 @@ export function createApiApp(): express.Express {
     }
     appendAudit(req.currentUser!, 'UPDATE_INSTITUTION_SETTINGS', 'INSTITUTION', 'Memperbarui identitas kelembagaan / logo resmi.');
     res.json({ institution: dataset.institution });
+  });
+
+  // =========================================================================
+  // MA'HAD PROFILE & ORGANIZATIONAL CHART EDITOR (SUPER ADMIN & ADMIN OPERATOR)
+  // =========================================================================
+  app.put('/api/mahad-profile', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const instPatch = (body.institution && typeof body.institution === 'object' ? body.institution : body) as Record<string, unknown>;
+    const allowedInstFields: Array<
+      keyof Pick<
+        typeof dataset.institution,
+        | 'unitName'
+        | 'parentInstitution'
+        | 'tagline'
+        | 'leaderName'
+        | 'leaderTitle'
+        | 'leaderNip'
+        | 'address'
+        | 'phone'
+        | 'email'
+        | 'website'
+      >
+    > = [
+      'unitName',
+      'parentInstitution',
+      'tagline',
+      'leaderName',
+      'leaderTitle',
+      'leaderNip',
+      'address',
+      'phone',
+      'email',
+      'website',
+    ];
+    for (const f of allowedInstFields) {
+      if (typeof instPatch[f] === 'string' && instPatch[f].trim().length > 0) {
+        (dataset.institution as unknown as Record<string, unknown>)[f] = sanitizePlainText(instPatch[f], 300);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const rawProfile = body.mahadProfile && typeof body.mahadProfile === 'object' ? body.mahadProfile : body;
+    dataset.institution.mahadProfile = sanitizeMahadProfilePayload(
+      rawProfile,
+      req.currentUser!.fullName,
+      nowIso
+    );
+    dataset.institution.updatedAt = nowIso;
+
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncInstitutionSettingsToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, dataset.institution));
+    }
+
+    appendAudit(
+      req.currentUser!,
+      'UPDATE_MAHAD_PROFILE',
+      'INSTITUTION',
+      `${req.currentUser!.roleLabel} memperbarui profil UPT. Ma’had, visi & misi, bagan kepengurusan, atau informasi umum.`
+    );
+    res.json({
+      ok: true,
+      institution: dataset.institution,
+      publicGovernance: buildPublicGovernanceDirectory(
+        dataset.institution,
+        deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL),
+        dataset.dormitories,
+        dataset.floors
+      ),
+    });
   });
 
   // =========================================================================

@@ -28,7 +28,6 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { DEFAULT_HERO_BANNER_URL } from '../lib/mahadDormitoryCatalog';
 import {
   Bar,
   BarChart,
@@ -330,7 +329,6 @@ export function AuditLogsPage() {
 // ============================================================================
 // SYSTEM SETTINGS, OFFICIAL LOGO UPLOAD, RBAC & DEMO SEEDER PAGE
 // ============================================================================
-const DEFAULT_HERO_BANNER = DEFAULT_HERO_BANNER_URL;
 
 function compressImageToDataUrl(file: File, maxWidth: number, isLogo: boolean): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -1199,14 +1197,22 @@ export function SettingsPage() {
             {/* 1. Foto Banner Beranda Utama */}
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
               <div className="relative aspect-[16/9] bg-[#093F69] overflow-hidden">
-                <img
-                  src={dataset.institution.heroBannerDataUrl || DEFAULT_HERO_BANNER}
-                  alt="Pratinjau Foto Banner Beranda"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+                {dataset.institution.heroBannerDataUrl ? (
+                  <img
+                    src={dataset.institution.heroBannerDataUrl}
+                    alt="Pratinjau Foto Banner Beranda"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover block"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-[#073355] via-[#093F69] to-[#005F99] flex flex-col items-center justify-center p-6 text-center text-white">
+                    <ImageIcon className="w-8 h-8 text-[#EDC72A] mb-2" />
+                    <p className="text-xs font-semibold">Belum Ada Foto Beranda Diunggah</p>
+                    <p className="text-[11px] text-sky-100/80 mt-0.5">Unggah foto resmi agar menjadi satu-satunya tampilan beranda.</p>
+                  </div>
+                )}
                 <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-900/75 text-white">
-                  {dataset.institution.heroBannerDataUrl ? 'Foto Kustom Aktif' : 'Foto Bawaan'}
+                  {dataset.institution.heroBannerDataUrl ? 'Foto Unggahan Aktif' : 'Belum Diunggah'}
                 </div>
               </div>
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">

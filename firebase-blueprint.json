@@ -91,6 +91,40 @@
       },
       "required": ["appName", "fullName", "unitName", "parentInstitution", "updatedAt"]
     },
+    "MahadProfile": {
+      "title": "MahadProfile",
+      "description": "Konten profil kelembagaan UPT. Ma’had Al-Jami’ah, visi misi, pilar pembinaan, jadwal harian, dan bagan struktur organisasi dinamis.",
+      "type": "object",
+      "properties": {
+        "overviewHeading": { "type": "string", "maxLength": 180 },
+        "overviewParagraphs": { "type": "array", "maxLength": 6 },
+        "vision": { "type": "string", "maxLength": 800 },
+        "missions": { "type": "array", "maxLength": 12 },
+        "coachingPillars": { "type": "array", "maxLength": 12 },
+        "dailySchedule": { "type": "array", "maxLength": 16 },
+        "serviceHours": { "type": "string", "maxLength": 160 },
+        "serviceHoursNote": { "type": "string", "maxLength": 320 },
+        "useCustomGovernance": { "type": "boolean" },
+        "customGovernance": { "type": "array", "maxLength": 80 },
+        "orgChartNodes": { "type": "array", "maxLength": 60 },
+        "updatedBy": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "overviewHeading",
+        "overviewParagraphs",
+        "vision",
+        "missions",
+        "coachingPillars",
+        "dailySchedule",
+        "serviceHours",
+        "serviceHoursNote",
+        "useCustomGovernance",
+        "customGovernance",
+        "orgChartNodes",
+        "updatedAt"
+      ]
+    },
     "Student": {
       "title": "Student",
       "description": "Data induk mahasantri penerima Beasiswa KIP Kuliah di asrama Ma’had.",
@@ -401,6 +435,10 @@
     "/institutionSettings/{settingId}": {
       "schema": { "$ref": "#/entities/InstitutionSetting" },
       "description": "Konfigurasi identitas lembaga UPT. Ma’had Al-Jami’ah UIN Kendari."
+    },
+    "/mahadProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/MahadProfile" },
+      "description": "Profil lembaga dan bagan struktur organisasi UPT. Ma’had Al-Jami’ah UIN Kendari."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },

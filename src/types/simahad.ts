@@ -34,6 +34,79 @@ export type PermissionStatus =
 export type EvaluationStatus = 'DRAFT' | 'TERVERIFIKASI' | 'FINAL' | 'DIPUBLIKASIKAN' | 'ARSIP';
 export type LetterStatus = 'DRAFT' | 'DIAJUKAN' | 'DIVERIFIKASI' | 'DISETUJUI' | 'DITERBITKAN' | 'DIBATALKAN';
 
+export type MahadGovernanceTier =
+  | 'MUDIR'
+  | 'SEKRETARIS'
+  | 'KESEKRETARIATAN'
+  | 'PENGASUH_PUTRA'
+  | 'PENGASUH_PUTRI'
+  | 'MUDABBIR_PUTRA'
+  | 'MUDABBIRAH_PUTRI';
+
+export interface MahadGovernanceEntry {
+  id: string;
+  fullName: string;
+  positionLabel: string;
+  scopeLabel: string;
+  tier: MahadGovernanceTier;
+}
+
+export interface MahadProfilePillar {
+  index: string;
+  title: string;
+  description: string;
+}
+
+export interface MahadProfileScheduleItem {
+  timeWita: string;
+  activity: string;
+  location: string;
+}
+
+export type MahadOrgNodeKind = 'OFFICIAL_SK' | 'SUPPORT_NON_SK' | 'COACHING_OBJECT';
+
+export type MahadOrgLinkStyle = 'COMMAND' | 'COORDINATION';
+
+export type MahadOrgLayout = 'STANDARD' | 'SIDE_ASSISTANT' | 'GROUP_ROW' | 'GROUP_GRID';
+
+export interface MahadOrgMember {
+  id: string;
+  name: string;
+  roleTitle?: string;
+  photoDataUrl?: string | null;
+}
+
+export interface MahadOrgNode {
+  id: string;
+  parentId: string | null;
+  title: string;
+  subtitle?: string;
+  nodeKind: MahadOrgNodeKind;
+  linkStyle: MahadOrgLinkStyle;
+  layout?: MahadOrgLayout;
+  showHolderNames: boolean;
+  holders: string[];
+  members?: MahadOrgMember[];
+  order: number;
+}
+
+export interface MahadProfileContent {
+  overviewHeading: string;
+  overviewParagraphs: string[];
+  vision: string;
+  missions: string[];
+  coachingPillars: MahadProfilePillar[];
+  dailySchedule: MahadProfileScheduleItem[];
+  serviceHours: string;
+  serviceHoursNote: string;
+  useCustomGovernance?: boolean;
+  customGovernance?: MahadGovernanceEntry[];
+  /** Dynamic hierarchical organizational chart nodes (editable positions, parent-child links, non-SK support nodes, and coaching object foundation) */
+  orgChartNodes?: MahadOrgNode[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface InstitutionSettings {
   id: string;
   appName: string;
@@ -54,6 +127,7 @@ export interface InstitutionSettings {
   activePeriod: string;
   qrRotationMinutes: number;
   lateThresholdMinutes: number;
+  mahadProfile?: MahadProfileContent;
   updatedAt: string;
 }
 

@@ -553,7 +553,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Di menu Administrasi Persuratan, catat surat masuk, susun draf surat resmi & pembinaan atas persetujuan Pimpinan, isi/perbarui Nomor Surat Resmi melalui tombol Input Nomor, kirim surat pembinaan terbit ke WA Orang Tua, serta atur Format Penomoran Surat Izin Ma’had. (Keputusan persetujuan izin tetap berada pada Pengasuh & Pimpinan).',
           'Di menu Ujian Akhir & Wisuda, kelola daftar Komponen Evaluasi Akhir, isi nilai mahasantri secara langsung maupun melalui ekspor/impor template Excel (dengan penetapan status lulus otomatis ≥ 69,5, nilai rata-rata, dan predikat), serta ekspor berkas Excel landasan penerbitan sertifikat wisuda.',
           'Di menu Database & Alumni, gunakan pusat unduhan Excel terpadu untuk mengekspor master data mahasantri aktif, daftar alumni, dan rekap wisuda secara terstruktur.',
-          'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, serta gunakan Monitoring & Laporan untuk grafik statistik kehadiran dan unduhan Riwayat Presensi per Rentang Tanggal ke Excel.',
+          'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, gunakan Monitoring & Laporan untuk grafik statistik kehadiran dan unduhan Riwayat Presensi per Rentang Tanggal ke Excel, serta pantau menu Audit Log (khusus Admin & Super Admin) untuk menelusuri seluruh jejak aktivitas dan perubahan data sistem.',
         ],
       },
       {

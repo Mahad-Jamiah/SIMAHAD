@@ -17,19 +17,18 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
+import { MahadProfileSection } from '../components/MahadProfileSection';
+import { buildPublicGovernanceDirectory } from '../lib/mahadProfile';
 import { formatDateWita } from '../lib/domainLogic';
 import {
   computeAutomaticAcademicTerm,
   getDefaultPublicDormitoryShowcase,
-  resolveLandingHeroImage,
 } from '../lib/landingShowcase';
 import type { Announcement } from '../types/simahad';
-import editorialHeroCampusImg from '../assets/images/hero_mahad_campus_1796866910960.jpg';
 
-type LandingViewMode = 'BERANDA' | 'PANDUAN' | 'TENTANG';
+type LandingViewMode = 'BERANDA' | 'PROFIL' | 'PANDUAN' | 'TENTANG';
 
 const SECTION_NAV_LINKS = [
-  { id: 'informasi', label: 'Informasi' },
   { id: 'layanan', label: 'Layanan' },
   { id: 'pengumuman', label: 'Pengumuman' },
 ] as const;
@@ -74,6 +73,8 @@ export default function LandingPage() {
     unitName: 'UPT. Ma’had Al-Jami’ah',
     parentInstitution: 'Universitas Islam Negeri Kendari',
     tagline: 'Integrasi Digital Pembinaan dan Pengasuhan Mahasantri',
+    leaderName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+    leaderTitle: 'Kepala UPT. Ma’had Al-Jami’ah',
     address: 'Jl. Sultan Qaimuddin No. 17, Baruga, Kota Kendari, Sulawesi Tenggara 93116',
     phone: '(0401) 3193710',
     email: 'mahad@iainkendari.ac.id',
@@ -83,6 +84,17 @@ export default function LandingPage() {
     activeCoachingYear: autoAcademicTerm.coachingYear,
     activePeriod: autoAcademicTerm.periodLabel,
   };
+
+  const governance = useMemo(
+    () =>
+      publicOverview?.publicGovernance ??
+      buildPublicGovernanceDirectory({
+        leaderName: inst.leaderName || 'Dr. H. Muh. Ikhsan, M.Ag.',
+        leaderTitle: inst.leaderTitle || 'Kepala UPT. Ma’had Al-Jami’ah',
+        unitName: inst.unitName,
+      }),
+    [publicOverview?.publicGovernance, inst.leaderName, inst.leaderTitle, inst.unitName]
+  );
 
   const announcements = publicOverview?.publicAnnouncements ?? [];
   const leadAnnouncement = announcements[0] ?? null;
@@ -109,14 +121,14 @@ export default function LandingPage() {
     [dormitories]
   );
 
-  const heroMedia = useMemo(
-    () => resolveLandingHeroImage(inst.heroBannerDataUrl, editorialHeroCampusImg),
-    [inst.heroBannerDataUrl]
-  );
+  const customHeroSrc = useMemo(() => {
+    const raw = (inst.heroBannerDataUrl || '').trim();
+    return raw.length > 0 ? raw : null;
+  }, [inst.heroBannerDataUrl]);
 
   useEffect(() => {
     setHeroImageFailed(false);
-  }, [heroMedia.src]);
+  }, [customHeroSrc]);
 
   useEffect(() => {
     if (!selectedAnnouncement) return;
@@ -169,6 +181,18 @@ export default function LandingPage() {
             className="hidden md:flex items-center gap-7 text-sm font-medium text-[#334155]"
             aria-label="Navigasi Utama"
           >
+            <button
+              type="button"
+              onClick={() => openTabView('PROFIL')}
+              aria-current={viewMode === 'PROFIL' ? 'page' : undefined}
+              className={`py-1 border-b-2 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs ${
+                viewMode === 'PROFIL'
+                  ? 'border-[#005F99] text-[#093F69] font-semibold'
+                  : 'border-transparent hover:border-[#005F99] hover:text-[#093F69]'
+              }`}
+            >
+              Profil
+            </button>
             {SECTION_NAV_LINKS.map((link) => (
               <button
                 key={link.id}
@@ -240,6 +264,18 @@ export default function LandingPage() {
             className="md:hidden bg-white border-t border-slate-200 px-6 py-4"
           >
             <ul className="divide-y divide-slate-100">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => openTabView('PROFIL')}
+                  className={`w-full flex items-center justify-between py-3 min-h-[44px] text-sm font-semibold transition-colors ${
+                    viewMode === 'PROFIL' ? 'text-[#005F99]' : 'text-[#093F69] hover:text-[#005F99]'
+                  }`}
+                >
+                  <span>Profil</span>
+                  <ArrowRight className="w-4 h-4 text-[#64748B]" aria-hidden="true" />
+                </button>
+              </li>
               {SECTION_NAV_LINKS.map((link) => (
                 <li key={link.id}>
                   <button
@@ -334,16 +370,25 @@ export default function LandingPage() {
                   </div>
                 </div>
 
-                {/* Single Dominant Homepage Visual Anchor */}
+                {/* Single Dominant Homepage Visual Anchor — Strictly Single Uploaded Image, Zero Secondary Background Image */}
                 <div className="lg:col-span-6">
                   <figure className="relative h-full min-h-[290px] sm:min-h-[360px] lg:min-h-[420px] rounded-xl overflow-hidden border border-white/20 bg-[#073355] shadow-2xl shadow-[#041A2E]/35">
-                    {!heroImageFailed ? (
+                    {!publicOverview ? (
+                      <div
+                        aria-label="Memuat tampilan beranda lembaga"
+                        className="w-full h-full bg-gradient-to-br from-[#073355] via-[#093F69] to-[#005F99] flex flex-col items-center justify-center p-8 text-center"
+                      >
+                        <Building2 className="w-10 h-10 text-[#EDC72A]/80 mb-3" aria-hidden="true" />
+                        <p className="font-display text-lg font-bold text-white/90">{inst.unitName}</p>
+                      </div>
+                    ) : customHeroSrc && !heroImageFailed ? (
                       <img
-                        src={heroMedia.src}
-                        alt="Kompleks Asrama UPT. Ma’had Al-Jami’ah UIN Kendari"
+                        key={customHeroSrc.slice(0, 64)}
+                        src={customHeroSrc}
+                        alt="Dokumentasi Resmi UPT. Ma’had Al-Jami’ah UIN Kendari"
                         referrerPolicy="no-referrer"
                         onError={() => setHeroImageFailed(true)}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover block"
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-[#073355] via-[#093F69] to-[#005F99] flex flex-col items-center justify-center p-8 text-center">
@@ -353,11 +398,11 @@ export default function LandingPage() {
                       </div>
                     )}
 
-                    <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#041D33]/95 via-[#062947]/72 to-transparent p-6 pt-24">
+                    <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#041D33]/92 via-[#062947]/65 to-transparent p-6 pt-20">
                       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-white">
                         <div className="space-y-1">
                           <p className="text-xs font-semibold text-[#F4D654]">
-                            {heroMedia.isCustomAdminPhoto
+                            {customHeroSrc
                               ? 'Dokumentasi Resmi Lembaga'
                               : 'Lingkungan Pembinaan Berasrama'}
                           </p>
@@ -708,6 +753,47 @@ export default function LandingPage() {
               </div>
             </section>
           </>
+        )}
+
+        {/* Dedicated Profil UPT. Ma'had Tab View */}
+        {viewMode === 'PROFIL' && (
+          <section className="bg-[#F8FAFC] py-12 lg:py-16">
+            <div className="max-w-7xl mx-auto w-full px-6 space-y-10">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200">
+                <div className="space-y-3 max-w-2xl">
+                  <button
+                    type="button"
+                    onClick={() => openTabView('BERANDA')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#005F99] hover:text-[#093F69] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Kembali ke Beranda</span>
+                  </button>
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[#0075BA] tracking-wide">
+                      Profil Kelembagaan Resmi
+                    </p>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#093F69] tracking-tight">
+                      Profil {inst.unitName} {inst.parentInstitution}
+                    </h1>
+                    <div className="flex items-center gap-0.5 pt-1" aria-hidden="true">
+                      <span className="h-0.5 w-10 bg-[#093F69]" />
+                      <span className="h-0.5 w-10 bg-[#EDC72A]" />
+                    </div>
+                  </div>
+                </div>
+                <p className="text-xs sm:text-sm text-[#64748B] max-w-sm sm:text-right leading-relaxed">
+                  Profil kelembagaan, struktur kepengurusan, serta informasi umum fasilitas dan pembinaan {inst.unitName}.
+                </p>
+              </div>
+
+              <MahadProfileSection
+                institution={inst}
+                governance={governance}
+                dormitories={dormitories}
+              />
+            </div>
+          </section>
         )}
 
         {/* Dedicated Panduan Tab View (Only shown when user clicks "Panduan" tab) */}

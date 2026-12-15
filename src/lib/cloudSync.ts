@@ -5,6 +5,7 @@ import {
   buildFirestoreAnnouncementPayload,
   buildFirestoreDormitoryPayload,
   buildFirestoreInstitutionPayload,
+  buildFirestoreMahadProfilePayload,
   buildFirestoreStudentPayload,
 } from './featureHelpers';
 import type { SimahadDataset } from '../types/simahad';
@@ -77,6 +78,18 @@ export async function syncDatasetToFirestoreCloud(dataset: SimahadDataset): Prom
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, instPath);
+  }
+
+  if (dataset.institution.mahadProfile) {
+    const profilePath = 'mahadProfiles/main';
+    try {
+      await setDoc(doc(db, 'mahadProfiles', 'main'), {
+        ...buildFirestoreMahadProfilePayload(dataset.institution.mahadProfile),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, profilePath);
+    }
   }
 
   let syncedDormitories = 0;

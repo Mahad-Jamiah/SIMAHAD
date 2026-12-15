@@ -236,13 +236,21 @@ export default function DormitoryPage() {
           const pct = cap > 0 ? Math.round((occ / cap) * 100) : 0;
           return (
             <div key={dorm.id} className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col sm:flex-row">
-              <div className="sm:w-44 h-40 sm:h-auto bg-slate-100 shrink-0">
-                <img
-                  src={dorm.imageUrl}
-                  alt={dorm.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+              <div className="sm:w-44 h-40 sm:h-auto bg-slate-100 shrink-0 overflow-hidden">
+                {dorm.imageUrl ? (
+                  <img
+                    key={dorm.imageUrl.slice(0, 64)}
+                    src={dorm.imageUrl}
+                    alt={dorm.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover block"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-[#093F69]/10 flex flex-col items-center justify-center p-4 text-center text-[#093F69]">
+                    <Building2 className="w-7 h-7 mb-1.5 text-[#005F99]" />
+                    <span className="text-[11px] font-semibold">{dorm.name}</span>
+                  </div>
+                )}
               </div>
               <div className="p-5 flex-1 flex flex-col justify-between gap-3">
                 <div>

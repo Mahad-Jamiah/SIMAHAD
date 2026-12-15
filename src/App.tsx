@@ -25,6 +25,8 @@ import ProfilePage from './pages/ProfilePage';
 import MahasantriOnboardingPage from './pages/MahasantriOnboardingPage';
 import AccountVerificationPage from './pages/AccountVerificationPage';
 import GuidePage from './pages/GuidePage';
+import MahadProfilePage from './pages/MahadProfilePage';
+import AboutPage from './pages/AboutPage';
 import GraduationAlumniPage from './pages/GraduationAlumniPage';
 import DatabaseAlumniPage from './pages/DatabaseAlumniPage';
 import { AuditLogsPage, ReportsPage, SettingsPage } from './pages/ReportsAuditSettingsPage';
@@ -183,7 +185,9 @@ function SimahadRouter() {
           />
           <Route path="pengumuman" element={<AnnouncementsPage />} />
           <Route path="profil" element={<ProfilePage />} />
+          <Route path="profil-mahad" element={<MahadProfilePage />} />
           <Route path="panduan" element={<GuidePage />} />
+          <Route path="tentang" element={<AboutPage />} />
           <Route
             path="laporan"
             element={

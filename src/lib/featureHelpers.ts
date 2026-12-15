@@ -188,9 +188,11 @@ export function buildFirestoreInstitutionPayload(inst: InstitutionSettings) {
     tagline: clampStr(inst.tagline, 200),
     leaderName: clampStr(inst.leaderName, 150),
     leaderTitle: clampStr(inst.leaderTitle, 120),
+    leaderNip: clampStr(inst.leaderNip, 40),
     address: clampStr(inst.address, 300),
     phone: clampStr(inst.phone, 40),
     email: clampStr(inst.email, 150),
+    website: clampStr(inst.website, 200),
     activeCoachingYear: clampStr(inst.activeCoachingYear, 40),
     activePeriod: clampStr(inst.activePeriod, 60),
   };
@@ -201,6 +203,81 @@ export function buildFirestoreInstitutionPayload(inst: InstitutionSettings) {
     payload.heroBannerDataUrl = inst.heroBannerDataUrl;
   }
   return payload;
+}
+
+export function buildFirestoreMahadProfilePayload(profile: NonNullable<InstitutionSettings['mahadProfile']>) {
+  return {
+    overviewHeading: clampStr(profile.overviewHeading, 180, 'Kedudukan & Peran Strategis Ma’had Al-Jami’ah', 1),
+    overviewParagraphs: (Array.isArray(profile.overviewParagraphs) ? profile.overviewParagraphs : [])
+      .slice(0, 6)
+      .map((p) => clampStr(p, 1200))
+      .filter((p) => p.length > 0),
+    vision: clampStr(profile.vision, 800, 'Visi UPT. Ma’had Al-Jami’ah UIN Kendari', 1),
+    missions: (Array.isArray(profile.missions) ? profile.missions : [])
+      .slice(0, 12)
+      .map((m) => clampStr(m, 500))
+      .filter((m) => m.length > 0),
+    coachingPillars: (Array.isArray(profile.coachingPillars) ? profile.coachingPillars : [])
+      .slice(0, 12)
+      .map((p, idx) => ({
+        index: clampStr(p?.index, 10, `${String(idx + 1).padStart(2, '0')}.`, 1),
+        title: clampStr(p?.title, 120),
+        description: clampStr(p?.description, 450),
+      }))
+      .filter((p) => p.title.length > 0),
+    dailySchedule: (Array.isArray(profile.dailySchedule) ? profile.dailySchedule : [])
+      .slice(0, 16)
+      .map((item) => ({
+        timeWita: clampStr(item?.timeWita, 60),
+        activity: clampStr(item?.activity, 200),
+        location: clampStr(item?.location, 150),
+      }))
+      .filter((item) => item.timeWita.length > 0 && item.activity.length > 0),
+    serviceHours: clampStr(profile.serviceHours, 160, 'Senin – Jumat · 08:00 – 16:00 WITA', 1),
+    serviceHoursNote: clampStr(profile.serviceHoursNote, 320, 'Layanan pengasuhan asrama berjalan 24 jam.', 1),
+    useCustomGovernance: Boolean(profile.useCustomGovernance),
+    customGovernance: (Array.isArray(profile.customGovernance) ? profile.customGovernance : [])
+      .slice(0, 80)
+      .map((entry, idx) => ({
+        id: clampStr(entry?.id, 64, `gov_${idx + 1}`, 1),
+        fullName: clampStr(entry?.fullName, 150),
+        positionLabel: clampStr(entry?.positionLabel, 120),
+        scopeLabel: clampStr(entry?.scopeLabel, 150),
+        tier: clampStr(entry?.tier, 40, 'KESEKRETARIATAN', 1),
+      }))
+      .filter((e) => e.fullName.length > 0),
+    orgChartNodes: (Array.isArray(profile.orgChartNodes) ? profile.orgChartNodes : [])
+      .slice(0, 60)
+      .map((node, idx) => ({
+        id: clampStr(node?.id, 64, `org_${idx + 1}`, 1),
+        parentId: node?.parentId ? clampStr(node.parentId, 64) : null,
+        title: clampStr(node?.title, 140),
+        subtitle: clampStr(node?.subtitle, 220),
+        nodeKind: clampStr(node?.nodeKind, 40, 'OFFICIAL_SK', 1),
+        linkStyle: clampStr(node?.linkStyle, 40, 'COMMAND', 1),
+        layout: clampStr(node?.layout, 40, 'STANDARD', 1),
+        showHolderNames: Boolean(node?.showHolderNames),
+        holders: (Array.isArray(node?.holders) ? node.holders : [])
+          .slice(0, 40)
+          .map((h) => clampStr(h, 150))
+          .filter((h) => h.length > 0),
+        members: (Array.isArray(node?.members) ? node.members : [])
+          .slice(0, 40)
+          .map((m, mIdx) => ({
+            id: clampStr(m?.id, 64, `mem_${idx}_${mIdx + 1}`, 1),
+            name: clampStr(m?.name, 150),
+            roleTitle: clampStr(m?.roleTitle, 120),
+            photoDataUrl:
+              typeof m?.photoDataUrl === 'string' && m.photoDataUrl.length <= 160000
+                ? m.photoDataUrl
+                : null,
+          }))
+          .filter((m) => m.name.length > 0),
+        order: typeof node?.order === 'number' && Number.isFinite(node.order) ? node.order : idx + 1,
+      }))
+      .filter((n) => n.title.length > 0),
+    updatedBy: clampStr(profile.updatedBy, 150, 'Administrator', 0),
+  };
 }
 
 export function buildFirestoreStudentPayload(stu: Student) {
