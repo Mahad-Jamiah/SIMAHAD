@@ -34,6 +34,7 @@ import {
   SIMAHAD_SESSION_COOKIE,
 } from './server/sessionCookie.ts';
 import {
+  deleteActivityFromCloud,
   deleteStudentFromCloud,
   deleteUserAccountFromCloud,
   hydrateFullStateFromCloud,
@@ -76,7 +77,12 @@ import {
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
-import { mergeDefaultActivityCategories, syncScheduledActivitiesAndSessions } from './src/lib/activitySchedule.ts';
+import {
+  mergeDefaultActivityCategories,
+  reconcileEditedActivitySchedule,
+  removeActivityFromDataset,
+  syncScheduledActivitiesAndSessions,
+} from './src/lib/activitySchedule.ts';
 import { buildGraduationOutputRecord, validateGraduationOutputInput } from './src/lib/alumniOutput.ts';
 import { NightlyBackupService } from './server/nightlyBackup.ts';
 import { NOTIFICATION_RETENTION_DAYS, pruneOldNotifications } from './server/retention.ts';
@@ -507,7 +513,7 @@ let activeViteServer: { close: () => Promise<void> } | null = null;
     const pruned = applyRetention();
     const synced = syncScheduledActivitiesAndSessions(dataset, QR_TOKEN_SECRET);
     if (pruned || synced) persistAllState();
-  }, 60 * 1000);
+  }, 30 * 1000);
   maintenanceInterval.unref();
 }
 
@@ -4180,7 +4186,105 @@ export function createApiApp(): express.Express {
       runCloudSyncBg(() => syncActivityToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, act));
     }
     appendAudit(req.currentUser!, 'UPDATE_ACTIVITY_STATUS', 'ACTIVITY', `Status kegiatan "${act.title}" → ${nextStatus}.`);
+    persistAllState(true);
     res.json({ activity: act });
+  });
+
+  app.put('/api/activities/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const act = dataset.activities.find((a) => a.id === req.params.id);
+    if (!act) {
+      res.status(404).json({ error: 'Kegiatan tidak ditemukan.' });
+      return;
+    }
+
+    const b = req.body ?? {};
+    const title = sanitizePlainText(b.title ?? '', 160);
+    const date = sanitizePlainText(b.date ?? '', 20);
+    const startTime = sanitizePlainText(b.startTime ?? '', 10);
+    const endTime = sanitizePlainText(b.endTime ?? '', 10);
+    if (title.length < 3 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+      res.status(400).json({ error: 'Judul (min. 3 karakter), tanggal, jam mulai, dan jam selesai kegiatan wajib valid.' });
+      return;
+    }
+
+    const targetScope = ['SEMUA', 'PUTRA', 'PUTRI', 'LANTAI'].includes(b.targetScope) ? b.targetScope : act.targetScope;
+    const targetFloorId = targetScope === 'LANTAI' && b.targetFloorId ? sanitizePlainText(b.targetFloorId, 60) : undefined;
+    if (targetScope === 'LANTAI' && (!targetFloorId || !dataset.floors.some((f) => f.id === targetFloorId))) {
+      res.status(400).json({ error: 'Lantai sasaran kegiatan wajib dipilih dan valid.' });
+      return;
+    }
+
+    const categoryId = sanitizePlainText(b.categoryId || act.categoryId || 'cat_lain', 60);
+    const customCategoryName =
+      categoryId === 'cat_lain' ? sanitizePlainText(b.customCategoryName ?? '', 120) : undefined;
+    if (categoryId === 'cat_lain' && (!customCategoryName || customCategoryName.length < 3)) {
+      res.status(400).json({ error: 'Nama kategori kegiatan (isian manual) minimal 3 karakter saat memilih Kegiatan Lainnya.' });
+      return;
+    }
+
+    act.title = title;
+    act.categoryId = categoryId;
+    if (customCategoryName) {
+      act.customCategoryName = customCategoryName;
+    } else {
+      delete act.customCategoryName;
+    }
+    act.description = sanitizePlainText(b.description ?? '', 500);
+    act.date = date;
+    act.startTime = startTime;
+    act.endTime = endTime;
+    act.location = sanitizePlainText(b.location || 'Kompleks Ma’had Al-Jami’ah', 140);
+    if (typeof b.picName === 'string' && b.picName.trim().length >= 2) {
+      act.picName = sanitizePlainText(b.picName, 120);
+    }
+    act.targetScope = targetScope;
+    act.targetFloorId = targetFloorId;
+    act.mandatory = b.mandatory !== false;
+    act.recurrence = ['TUNGGAL', 'HARIAN', 'MINGGUAN'].includes(b.recurrence) ? b.recurrence : act.recurrence;
+    act.attendanceMethod = b.attendanceMethod === 'MANUAL' ? 'MANUAL' : 'QR_DINAMIS';
+
+    reconcileEditedActivitySchedule(dataset, act, QR_TOKEN_SECRET);
+
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncActivityToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, act));
+    }
+    appendAudit(
+      req.currentUser!,
+      'UPDATE_ACTIVITY',
+      'ACTIVITY',
+      `Mengedit jadwal kegiatan "${act.title}" (${act.date}, ${act.startTime}–${act.endTime} WITA).`,
+      true
+    );
+    persistAllState(true);
+    res.json({ activity: act });
+  });
+
+  app.delete('/api/activities/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    const summary = removeActivityFromDataset(dataset, req.params.id);
+    if (!summary) {
+      res.status(404).json({ error: 'Kegiatan tidak ditemukan.' });
+      return;
+    }
+
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      await deleteActivityFromCloud(FIREBASE_RUNTIME_CONFIG, fbToken, summary.deletedActivity.id).catch(() => false);
+    }
+
+    appendAudit(
+      req.currentUser!,
+      'DELETE_ACTIVITY',
+      'ACTIVITY',
+      `Menghapus jadwal kegiatan "${summary.deletedActivity.title}" (${summary.deletedActivity.date}, ${summary.deletedActivity.startTime}–${summary.deletedActivity.endTime} WITA).`,
+      true
+    );
+    persistAllState(true);
+    res.json({
+      ok: true,
+      deletedActivityId: summary.deletedActivity.id,
+      removedSessionIds: summary.removedSessionIds,
+    });
   });
 
   // =========================================================================

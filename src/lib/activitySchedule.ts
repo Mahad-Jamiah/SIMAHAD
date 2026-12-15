@@ -132,9 +132,19 @@ export function syncScheduledActivitiesAndSessions(
   for (const act of dataset.activities) {
     if (act.status === 'DIBATALKAN') continue;
     if (!doesActivityOccurOnDate(act, todayYmd)) {
-      // Single-occurrence activity in the past that stayed TERJADWAL/BERLANGSUNG should become SELESAI
-      if (act.recurrence === 'TUNGGAL' && act.date < todayYmd && act.status !== 'SELESAI') {
-        act.status = 'SELESAI';
+      if (act.recurrence === 'TUNGGAL') {
+        // Single-occurrence activity in the past that stayed TERJADWAL/BERLANGSUNG becomes SELESAI
+        if (act.date < todayYmd && act.status !== 'SELESAI') {
+          act.status = 'SELESAI';
+          changed = true;
+        } else if (act.date > todayYmd && act.status === 'BERLANGSUNG') {
+          // Rescheduled to a future date
+          act.status = 'TERJADWAL';
+          changed = true;
+        }
+      } else if (act.status === 'BERLANGSUNG') {
+        // Recurring activity not scheduled today returns to TERJADWAL
+        act.status = 'TERJADWAL';
         changed = true;
       }
       continue;
@@ -143,9 +153,21 @@ export function syncScheduledActivitiesAndSessions(
     const win = computeActivityWindowWitaMs(todayYmd, act.startTime, act.endTime);
     if (!win) continue;
 
+    if (nowMs < win.startMs) {
+      if (act.status === 'BERLANGSUNG') {
+        act.status = 'TERJADWAL';
+        changed = true;
+      }
+      continue;
+    }
+
     if (nowMs >= win.endMs) {
       if (act.recurrence === 'TUNGGAL' && act.status !== 'SELESAI') {
         act.status = 'SELESAI';
+        changed = true;
+      } else if (act.recurrence !== 'TUNGGAL' && act.status === 'BERLANGSUNG') {
+        // Recurring activity finished today's window -> back to TERJADWAL for next occurrence
+        act.status = 'TERJADWAL';
         changed = true;
       }
       continue;
@@ -223,3 +245,107 @@ export function syncScheduledActivitiesAndSessions(
 
   return changed;
 }
+
+/**
+ * Recalculates an activity's status and auto-opened QR sessions after an Admin/Pengasuh edits
+ * its schedule (date, time, recurrence, title, scope, or attendance method).
+ */
+export function reconcileEditedActivitySchedule(
+  dataset: SimahadDataset,
+  act: Activity,
+  qrSecret: string,
+  nowMs = Date.now()
+): void {
+  // Keep linked session titles in sync
+  for (const sess of dataset.attendanceSessions) {
+    if (sess.activityId === act.id) {
+      sess.activityTitle = act.title;
+    }
+  }
+
+  if (act.status === 'DIBATALKAN') return;
+
+  const todayYmd = witaDateYmd(nowMs);
+  const occursToday = doesActivityOccurOnDate(act, todayYmd);
+  const win = occursToday ? computeActivityWindowWitaMs(todayYmd, act.startTime, act.endTime) : null;
+  const inActiveWindow = Boolean(win && nowMs >= win.startMs && nowMs < win.endMs);
+
+  // Close stale auto-opened sessions if activity is no longer in window or switched to MANUAL
+  if (!inActiveWindow || act.attendanceMethod !== 'QR_DINAMIS') {
+    for (const sess of dataset.attendanceSessions) {
+      if (sess.activityId === act.id && sess.openedBy === 'system_scheduler' && sess.status === 'OPEN') {
+        sess.status = 'CLOSED';
+      }
+    }
+  } else if (win) {
+    // Update closing time of active auto-opened session to match the edited endTime
+    for (const sess of dataset.attendanceSessions) {
+      if (sess.activityId === act.id && sess.openedBy === 'system_scheduler' && sess.status === 'OPEN') {
+        sess.closesAt = new Date(win.endMs).toISOString();
+      }
+    }
+  }
+
+  if (inActiveWindow) {
+    act.status = 'BERLANGSUNG';
+  } else if (act.recurrence === 'TUNGGAL') {
+    if (act.date < todayYmd || (win && nowMs >= win.endMs)) {
+      act.status = 'SELESAI';
+    } else {
+      act.status = 'TERJADWAL';
+    }
+  } else {
+    act.status = 'TERJADWAL';
+  }
+
+  syncScheduledActivitiesAndSessions(dataset, qrSecret, nowMs);
+}
+
+export interface ActivityDeletionSummary {
+  deletedActivity: Activity;
+  removedSessionIds: string[];
+  closedSessionIds: string[];
+}
+
+/**
+ * Deletes an activity from the dataset and cleans up unused attendance sessions
+ * while preserving sessions that already contain historical attendance scans.
+ */
+export function removeActivityFromDataset(
+  dataset: SimahadDataset,
+  activityId: string
+): ActivityDeletionSummary | null {
+  const idx = dataset.activities.findIndex((a) => a.id === activityId);
+  if (idx < 0) return null;
+
+  const [deletedActivity] = dataset.activities.splice(idx, 1);
+
+  const usedSessionIds = new Set(dataset.attendances.map((att) => att.sessionId));
+  const removedSessionIds: string[] = [];
+  const closedSessionIds: string[] = [];
+  const remainingSessions: AttendanceSession[] = [];
+
+  for (const sess of dataset.attendanceSessions) {
+    if (sess.activityId !== deletedActivity.id) {
+      remainingSessions.push(sess);
+      continue;
+    }
+    if (!usedSessionIds.has(sess.id)) {
+      removedSessionIds.push(sess.id);
+      continue;
+    }
+    if (sess.status === 'OPEN') {
+      sess.status = 'CLOSED';
+      closedSessionIds.push(sess.id);
+    }
+    remainingSessions.push(sess);
+  }
+  dataset.attendanceSessions = remainingSessions;
+
+  return {
+    deletedActivity,
+    removedSessionIds,
+    closedSessionIds,
+  };
+}
+

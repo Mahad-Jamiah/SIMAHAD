@@ -712,6 +712,15 @@ export async function syncActivityToCloud(
   return upsertFirestoreDoc(cfg, idToken, `activities/${act.id}`, payload, { hasCreatedAt: true });
 }
 
+export async function deleteActivityFromCloud(
+  cfg: FirebaseRuntimeConfig,
+  idToken: string,
+  activityId: string
+): Promise<boolean> {
+  if (!isSafeFirestoreDocId(activityId)) return false;
+  return deleteFirestoreDoc(cfg, idToken, `activities/${activityId}`);
+}
+
 export async function syncPermissionToCloud(
   cfg: FirebaseRuntimeConfig,
   idToken: string,

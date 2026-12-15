@@ -828,7 +828,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isStaff()
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'categoryName', 'date', 'startTime', 'endTime', 'location', 'picName', 'targetAudience', 'mandatory', 'status', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isEmailVerified() && isValidId(activityId) && isAdmin();
     }
 
     match /attendanceSessions/{sessionId} {

@@ -1,21 +1,29 @@
-import React, { useState } from 'react';
-import { CalendarDays, Info, Plus, Tag } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CalendarDays, Clock, Info, Pencil, Plus, Tag, Trash2 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { todayWitaDate } from '../lib/religiousCoaching';
 import { filterActivitiesForView } from '../lib/studentCoachingHelpers';
+import type { Activity } from '../types/simahad';
 
-export default function ActivitiesPage() {
-  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
-  const [viewMode, setViewMode] = useState<'SEMUA' | 'HARIAN' | 'MINGGUAN' | 'BULANAN'>('SEMUA');
-  const [catFilter, setCatFilter] = useState('ALL');
-  const [addOpen, setAddOpen] = useState(false);
-  const [catModalOpen, setCatModalOpen] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+interface ActivityFormState {
+  title: string;
+  categoryId: string;
+  customCategoryName: string;
+  description: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  targetScope: 'SEMUA' | 'PUTRA' | 'PUTRI' | 'LANTAI';
+  targetFloorId: string;
+  mandatory: boolean;
+  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN';
+  attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
+}
 
-  const today = todayWitaDate();
-  const [form, setForm] = useState({
+function createDefaultForm(today: string): ActivityFormState {
+  return {
     title: '',
     categoryId: 'cat_tahsin',
     customCategoryName: '',
@@ -29,11 +37,38 @@ export default function ActivitiesPage() {
     mandatory: true,
     recurrence: 'TUNGGAL',
     attendanceMethod: 'QR_DINAMIS',
-  });
+  };
+}
+
+export default function ActivitiesPage() {
+  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
+  const [viewMode, setViewMode] = useState<'SEMUA' | 'HARIAN' | 'MINGGUAN' | 'BULANAN'>('SEMUA');
+  const [catFilter, setCatFilter] = useState('ALL');
+  const [addOpen, setAddOpen] = useState(false);
+  const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Activity | null>(null);
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const today = todayWitaDate();
+  const [form, setForm] = useState<ActivityFormState>(() => createDefaultForm(today));
+
+  // Auto-refresh every 30s so status transitions (TERJADWAL -> BERLANGSUNG -> SELESAI) appear live without manual reload
+  useEffect(() => {
+    if (loading || !user || addOpen || catModalOpen || Boolean(deleteTarget)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [loading, user, addOpen, catModalOpen, deleteTarget, refreshState]);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
-  const canCreate = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user.role);
+  const canManage = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH'].includes(user.role);
+  const canDelete = ['SUPER_ADMIN', 'ADMIN_OPERATOR'].includes(user.role);
   const canAddCategory = ['SUPER_ADMIN', 'ADMIN_OPERATOR'].includes(user.role);
   const myStudent =
     user.role === 'MAHASANTRI'
@@ -47,7 +82,39 @@ export default function ActivitiesPage() {
     today
   ).filter((a) => catFilter === 'ALL' || a.categoryId === catFilter);
 
-  async function handleStatusChange(id: string, status: 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN') {
+  function openCreateModal() {
+    setEditingActivityId(null);
+    setForm(createDefaultForm(todayWitaDate()));
+    setAddOpen(true);
+  }
+
+  function openEditModal(act: Activity) {
+    setEditingActivityId(act.id);
+    setForm({
+      title: act.title,
+      categoryId: act.categoryId,
+      customCategoryName: act.customCategoryName || '',
+      description: act.description || '',
+      date: act.date,
+      startTime: act.startTime,
+      endTime: act.endTime,
+      location: act.location || '',
+      targetScope: act.targetScope,
+      targetFloorId: act.targetFloorId || '',
+      mandatory: act.mandatory,
+      recurrence: act.recurrence,
+      attendanceMethod: act.attendanceMethod,
+    });
+    setAddOpen(true);
+  }
+
+  function closeActivityModal() {
+    if (submitting) return;
+    setAddOpen(false);
+    setEditingActivityId(null);
+  }
+
+  async function handleStatusChange(id: string, status: 'SELESAI' | 'DIBATALKAN') {
     try {
       await apiFetch(`/api/activities/${id}/status`, {
         method: 'PATCH',
@@ -60,7 +127,7 @@ export default function ActivitiesPage() {
     }
   }
 
-  async function handleCreateActivity(e: React.FormEvent) {
+  async function handleSaveActivity(e: React.FormEvent) {
     e.preventDefault();
     if (form.categoryId === 'cat_lain' && form.customCategoryName.trim().length < 3) {
       pushToast('error', 'Mohon isi nama kategori kegiatan secara manual minimal 3 karakter.');
@@ -68,20 +135,53 @@ export default function ActivitiesPage() {
     }
     setSubmitting(true);
     try {
-      await apiFetch('/api/activities', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          customCategoryName: form.categoryId === 'cat_lain' ? form.customCategoryName.trim() : undefined,
-          targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
-        }),
-      });
+      const payload = {
+        ...form,
+        customCategoryName: form.categoryId === 'cat_lain' ? form.customCategoryName.trim() : undefined,
+        targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
+      };
+      if (editingActivityId) {
+        await apiFetch(`/api/activities/${editingActivityId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        pushToast('success', 'Perubahan jadwal kegiatan berhasil disimpan.');
+      } else {
+        await apiFetch('/api/activities', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        pushToast('success', 'Jadwal kegiatan berhasil ditambahkan dan akan dimulai otomatis sesuai waktu WITA.');
+      }
       await refreshState();
       setAddOpen(false);
-      setForm({ ...form, title: '', customCategoryName: '', description: '', targetFloorId: '' });
-      pushToast('success', 'Jadwal kegiatan pembinaan berhasil ditambahkan.');
+      setEditingActivityId(null);
+      setForm(createDefaultForm(todayWitaDate()));
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Gagal menambah kegiatan.');
+      pushToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : editingActivityId
+            ? 'Gagal memperbarui jadwal kegiatan.'
+            : 'Gagal menambah kegiatan.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmDeleteActivity() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/activities/${target.id}`, { method: 'DELETE' });
+      await refreshState();
+      setDeleteTarget(null);
+      pushToast('success', `Jadwal kegiatan "${target.title}" berhasil dihapus.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menghapus jadwal kegiatan.');
     } finally {
       setSubmitting(false);
     }
@@ -126,10 +226,10 @@ export default function ActivitiesPage() {
               Tambah Kategori
             </button>
           )}
-          {canCreate && (
+          {canManage && (
             <button
               type="button"
-              onClick={() => setAddOpen(true)}
+              onClick={openCreateModal}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -142,7 +242,9 @@ export default function ActivitiesPage() {
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-start gap-3 text-xs text-[#334155]">
         <Info className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          <strong>Aktivasi Presensi Otomatis Sesuai Jadwal:</strong> Item kegiatan yang dijadwalkan menjadi <strong>dasar presensi</strong>. Untuk metode <em>QR Code Dinamis</em>, sistem otomatis mengaktifkan sesi presensi begitu memasuki tanggal dan jam WITA yang ditentukan (atau dapat dibuka langsung oleh <strong>Mudabbir/Mudabbirah</strong> lantai maupun <strong>Musyrif/Musyrifah &amp; Pengasuh</strong> di menu <strong>Presensi QR Digital</strong>).
+          <strong>Mulai &amp; Selesai Otomatis Sesuai Jadwal (WITA):</strong> Kegiatan akan otomatis berubah menjadi{' '}
+          <strong>Berlangsung</strong> tepat saat memasuki tanggal dan jam mulai (WITA) tanpa perlu menekan tombol mulai
+          secara manual, sekaligus mengaktifkan sesi <em>QR Code Dinamis</em> otomatis dan menandai selesai saat jam berakhir.
         </p>
       </div>
 
@@ -206,6 +308,7 @@ export default function ActivitiesPage() {
                 ? scopeFloor?.name || 'Lantai Tertentu'
                 : 'Seluruh Mahasantri';
             const hasOpenQr = dataset.attendanceSessions.some((s) => s.activityId === act.id && s.status === 'OPEN');
+            const isActiveOrScheduled = act.status === 'TERJADWAL' || act.status === 'BERLANGSUNG';
             return (
               <div key={act.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -237,31 +340,57 @@ export default function ActivitiesPage() {
                       : 'Manual'}
                   </p>
                 </div>
-                {canCreate && act.status !== 'SELESAI' && act.status !== 'DIBATALKAN' && (
-                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1.5">
-                    {act.status === 'TERJADWAL' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleStatusChange(act.id, 'BERLANGSUNG')}
-                        className="px-2.5 py-1 text-[11px] font-semibold text-[#005F99] border border-[#005F99]/30 rounded-md hover:bg-sky-50"
-                      >
-                        Mulai Kegiatan
-                      </button>
+
+                {(canManage || act.status === 'TERJADWAL') && (
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-[#64748B]">
+                      {act.status === 'TERJADWAL' && (
+                        <span className="inline-flex items-center gap-1 text-[#005F99] font-medium">
+                          <Clock className="w-3 h-3" />
+                          Otomatis mulai pukul {act.startTime} WITA
+                        </span>
+                      )}
+                    </div>
+                    {canManage && (
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(act)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#005F99] border border-[#005F99]/30 rounded-md hover:bg-sky-50"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          Edit
+                        </button>
+                        {isActiveOrScheduled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleStatusChange(act.id, 'SELESAI')}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1A9343] rounded-md hover:bg-emerald-700"
+                            >
+                              Tandai Selesai
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleStatusChange(act.id, 'DIBATALKAN')}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-[#B45309] border border-amber-200 rounded-md hover:bg-amber-50"
+                            >
+                              Batalkan
+                            </button>
+                          </>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(act)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Hapus
+                          </button>
+                        )}
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void handleStatusChange(act.id, 'SELESAI')}
-                      className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1A9343] rounded-md hover:bg-emerald-700"
-                    >
-                      Tandai Selesai
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleStatusChange(act.id, 'DIBATALKAN')}
-                      className="px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50"
-                    >
-                      Batalkan
-                    </button>
                   </div>
                 )}
               </div>
@@ -270,14 +399,24 @@ export default function ActivitiesPage() {
         </div>
       )}
 
-      {/* Add Activity Modal */}
-      <Modal open={addOpen} title="Jadwalkan Kegiatan Pembinaan" onClose={() => setAddOpen(false)}>
-        <form onSubmit={handleCreateActivity} className="space-y-4 text-xs">
+      {/* Add / Edit Activity Modal */}
+      <Modal
+        open={addOpen}
+        title={editingActivityId ? 'Edit Jadwal Kegiatan Pembinaan' : 'Jadwalkan Kegiatan Pembinaan'}
+        subtitle={
+          editingActivityId
+            ? 'Perbaiki detail jadwal yang salah input; status kegiatan otomatis menyesuaikan waktu WITA terbaru.'
+            : 'Kegiatan akan otomatis dimulai saat memasuki tanggal dan jam mulai (WITA).'
+        }
+        onClose={closeActivityModal}
+      >
+        <form onSubmit={handleSaveActivity} className="space-y-4 text-xs">
           <div>
             <label className="block font-medium mb-1">Nama Kegiatan</label>
             <input
               type="text"
               required
+              minLength={3}
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               placeholder="Contoh: Kajian Fiqih Ibadah"
@@ -339,7 +478,9 @@ export default function ActivitiesPage() {
               <label className="block font-medium mb-1">Pola Pelaksanaan</label>
               <select
                 value={form.recurrence}
-                onChange={(e) => setForm({ ...form, recurrence: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, recurrence: e.target.value as ActivityFormState['recurrence'] })
+                }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="TUNGGAL">Kegiatan Tunggal</option>
@@ -361,7 +502,13 @@ export default function ActivitiesPage() {
               <label className="block font-medium mb-1">Sasaran Peserta</label>
               <select
                 value={form.targetScope}
-                onChange={(e) => setForm({ ...form, targetScope: e.target.value, targetFloorId: '' })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    targetScope: e.target.value as ActivityFormState['targetScope'],
+                    targetFloorId: '',
+                  })
+                }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="SEMUA">Seluruh Mahasantri (Putra &amp; Putri)</option>
@@ -374,7 +521,12 @@ export default function ActivitiesPage() {
               <label className="block font-medium mb-1">Metode Presensi</label>
               <select
                 value={form.attendanceMethod}
-                onChange={(e) => setForm({ ...form, attendanceMethod: e.target.value })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    attendanceMethod: e.target.value as ActivityFormState['attendanceMethod'],
+                  })
+                }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="QR_DINAMIS">QR Code Dinamis</option>
@@ -434,15 +586,19 @@ export default function ActivitiesPage() {
             <span>Kegiatan Wajib (memengaruhi rekap kehadiran)</span>
           </label>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAddOpen(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+            <button
+              type="button"
+              onClick={closeActivityModal}
+              className="px-4 py-2 border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
               Batal
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
             >
-              Simpan Jadwal
+              {submitting ? 'Menyimpan...' : editingActivityId ? 'Simpan Perubahan' : 'Simpan Jadwal'}
             </button>
           </div>
         </form>
@@ -479,6 +635,23 @@ export default function ActivitiesPage() {
           </div>
         </form>
       </Modal>
+
+      {/* Delete Activity Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Hapus Jadwal Kegiatan?"
+        message={
+          deleteTarget
+            ? `Jadwal kegiatan "${deleteTarget.title}" (${deleteTarget.date}, ${deleteTarget.startTime}–${deleteTarget.endTime} WITA) akan dihapus permanen beserta sesi QR otomatis yang belum memiliki data presensi. Tindakan ini tidak dapat dibatalkan.`
+            : ''
+        }
+        confirmLabel={submitting ? 'Menghapus...' : 'Ya, Hapus Kegiatan'}
+        danger
+        onConfirm={() => void handleConfirmDeleteActivity()}
+        onCancel={() => {
+          if (!submitting) setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }
