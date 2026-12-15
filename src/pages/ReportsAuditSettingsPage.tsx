@@ -513,6 +513,7 @@ export function SettingsPage() {
     };
   }, [tab, driveBackup.connected, driveBackup.lastBackupAt]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<UserAccount | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const uniqueUsers = useMemo(
@@ -786,6 +787,26 @@ export function SettingsPage() {
       pushToast('success', `Status akun diperbarui menjadi ${next}.`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memperbarui status akun.');
+    }
+  }
+
+  async function handleConfirmDeleteUser() {
+    if (!deleteUserTarget) return;
+    const target = deleteUserTarget;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/users/${target.id}`, { method: 'DELETE' });
+      await refreshState();
+      await refreshPublicOverview();
+      setDeleteUserTarget(null);
+      pushToast(
+        'success',
+        `Akun ${target.fullName} berhasil dihapus permanen. Email/identitas yang sama kini dapat didaftarkan ulang.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menghapus akun pengguna.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -1563,6 +1584,18 @@ export function SettingsPage() {
                                   {u.status === 'ACTIVE' ? 'Nonaktifkan' : 'Aktifkan'}
                                 </button>
                               )}
+                            {u.id !== user.id &&
+                              !isProtectedPrimarySuperAdmin(u) &&
+                              (isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => setDeleteUserTarget(u)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC2626] hover:underline disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Hapus
+                                </button>
+                              )}
                           </div>
                         </td>
                       </tr>
@@ -2234,6 +2267,22 @@ export function SettingsPage() {
         danger
         onConfirm={() => void handleConfirmDeleteFromDrive()}
         onCancel={() => setDeleteDriveConfirmFile(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteUserTarget)}
+        title="Hapus Permanen Akun Pengguna?"
+        message={
+          deleteUserTarget
+            ? `Akun "${deleteUserTarget.fullName}" (${deleteUserTarget.roleLabel || deleteUserTarget.role} · status ${deleteUserTarget.status} · ${deleteUserTarget.email}${deleteUserTarget.nim ? ` · NIM ${deleteUserTarget.nim}` : deleteUserTarget.nip ? ` · NIP ${deleteUserTarget.nip}` : ''}) akan dihapus secara permanen${deleteUserTarget.studentId ? ' beserta profil mahasantri yang tertaut' : ''}. Setelah dihapus, email/NIM/NIP yang sama dapat langsung digunakan untuk mendaftar ulang.`
+            : ''
+        }
+        confirmLabel={submitting ? 'Menghapus...' : 'Ya, Hapus Akun'}
+        danger
+        onConfirm={() => void handleConfirmDeleteUser()}
+        onCancel={() => {
+          if (!submitting) setDeleteUserTarget(null);
+        }}
       />
     </div>
   );

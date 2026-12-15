@@ -515,6 +515,61 @@ export async function syncUserAccountToCloud(
   return ok;
 }
 
+async function deleteFirestoreDoc(
+  cfg: FirebaseRuntimeConfig,
+  idToken: string,
+  relPath: string
+): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout(
+      `${getDocsBaseUrl(cfg)}/${relPath}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      },
+      8000
+    );
+    if (res.ok || res.status === 404) {
+      return true;
+    }
+    const errBody = await res.text().catch(() => '');
+    console.warn(`[SIMA’HAD Cloud] Gagal menghapus ${relPath} (${res.status}): ${extractGoogleErrorSummary(errBody)}`);
+    return false;
+  } catch (err) {
+    console.warn(`[SIMA’HAD Cloud] Exception saat menghapus ${relPath}:`, err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+export async function deleteUserAccountFromCloud(
+  cfg: FirebaseRuntimeConfig,
+  idToken: string,
+  user: Pick<UserAccount, 'id' | 'uid'>
+): Promise<boolean> {
+  const docIds = new Set<string>();
+  if (isSafeFirestoreDocId(user.uid)) docIds.add(user.uid);
+  if (isSafeFirestoreDocId(user.id)) docIds.add(user.id);
+  if (docIds.size === 0) return false;
+
+  let allOk = true;
+  for (const docId of docIds) {
+    // Delete private PII subdocument first while parent user document still exists
+    const privOk = await deleteFirestoreDoc(cfg, idToken, `users/${docId}/private/info`);
+    const pubOk = await deleteFirestoreDoc(cfg, idToken, `users/${docId}`);
+    if (!privOk || !pubOk) allOk = false;
+  }
+  return allOk;
+}
+
+export async function deleteStudentFromCloud(
+  cfg: FirebaseRuntimeConfig,
+  idToken: string,
+  studentId: string
+): Promise<boolean> {
+  if (!isSafeFirestoreDocId(studentId)) return false;
+  return deleteFirestoreDoc(cfg, idToken, `students/${studentId}`);
+}
+
 export async function syncInstitutionSettingsToCloud(
   cfg: FirebaseRuntimeConfig,
   idToken: string,

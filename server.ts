@@ -26,6 +26,16 @@ import {
 import { buildStorageOverview } from './server/storageProfile.ts';
 import { createGracefulShutdownController } from './server/gracefulShutdown.ts';
 import {
+  buildClearSessionCookieHeader,
+  buildSessionSetCookieHeader,
+  hasTrustedCsrfSignal,
+  isMutatingHttpMethod,
+  parseCookieHeader,
+  SIMAHAD_SESSION_COOKIE,
+} from './server/sessionCookie.ts';
+import {
+  deleteStudentFromCloud,
+  deleteUserAccountFromCloud,
   hydrateFullStateFromCloud,
   hydrateSingleUserFromCloud,
   provisionFirebaseManualCredentials,
@@ -46,6 +56,7 @@ import {
   syncUserAccountToCloud,
   type FirebaseRuntimeConfig,
 } from './server/firestoreCloud.ts';
+import { canDeleteUserAccount, removeUserAccountFromDataset } from './server/userDeletion.ts';
 import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
@@ -752,25 +763,56 @@ interface AuthenticatedRequest extends Request {
   authMode?: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+function setSessionCookie(res: Response, token: string): void {
+  res.append('Set-Cookie', buildSessionSetCookieHeader(token));
+}
+
+function clearSessionCookie(res: Response): void {
+  res.append('Set-Cookie', buildClearSessionCookieHeader());
+}
+
+function extractRequestSessionToken(req: Request): { token: string; source: 'BEARER' | 'COOKIE' } | null {
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return { token, source: 'BEARER' };
+  }
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieToken = cookies[SIMAHAD_SESSION_COOKIE];
+  if (cookieToken) {
+    return { token: cookieToken, source: 'COOKIE' };
+  }
+  return null;
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const extracted = extractRequestSessionToken(req);
+  if (!extracted) {
     res.status(401).json({ error: 'Sesi autentikasi diperlukan. Silakan masuk terlebih dahulu.' });
     return;
   }
-  const token = authHeader.slice(7).trim();
-  const session = verifySessionToken(token);
+  if (extracted.source === 'COOKIE' && isMutatingHttpMethod(req.method) && !hasTrustedCsrfSignal(req.headers)) {
+    res.status(403).json({ error: 'Permintaan ditolak karena validasi keamanan sesi (CSRF) tidak terpenuhi.' });
+    return;
+  }
+  const session = verifySessionToken(extracted.token);
   if (!session) {
+    if (extracted.source === 'COOKIE') {
+      clearSessionCookie(res);
+    }
     res.status(401).json({ error: 'Sesi Anda telah berakhir atau tidak valid. Silakan login kembali.' });
     return;
   }
   const user = dataset.users.find((u) => u.id === session.userId);
   if (!user || user.status !== 'ACTIVE') {
+    if (extracted.source === 'COOKIE') {
+      clearSessionCookie(res);
+    }
     res.status(403).json({ error: 'Akun Anda tidak aktif atau telah dinonaktifkan oleh administrator.' });
     return;
   }
   req.currentUser = user;
-  req.sessionToken = token;
+  req.sessionToken = extracted.token;
   req.sessionJti = session.jti;
   req.authMode = session.authMode;
   next();
@@ -1383,6 +1425,7 @@ export function createApiApp(): express.Express {
     }
     user.lastLoginAt = new Date().toISOString();
     const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+    setSessionCookie(res, token);
     appendAudit(user, 'DEMO_SIMULATION_LOGIN', 'AUTH', `Masuk mode simulasi sebagai ${user.roleLabel} (${user.role}).`, true);
     res.json({ token, user, authMode: 'BOOTSTRAP_DEV' });
   });
@@ -1424,6 +1467,7 @@ export function createApiApp(): express.Express {
       }
 
       const token = issueSessionToken(superAdmin.id, 'BOOTSTRAP_DEV');
+      setSessionCookie(res, token);
       appendAudit(superAdmin, 'SUPER_ADMIN_BOOTSTRAP', 'AUTH', 'Inisialisasi aman akun Super Admin pertama selesai.');
       persistAllState(true);
       res.json({
@@ -1493,6 +1537,7 @@ export function createApiApp(): express.Express {
             recoveredAdmin.lastLoginAt = new Date().toISOString();
             persistAllState(true);
             const token = issueSessionToken(recoveredAdmin.id, 'BOOTSTRAP_DEV');
+            setSessionCookie(res, token);
             appendAudit(
               recoveredAdmin,
               'LOGIN_SUCCESS',
@@ -1535,6 +1580,7 @@ export function createApiApp(): express.Express {
             user.lastLoginAt = new Date().toISOString();
             persistAllState(true);
             const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+            setSessionCookie(res, token);
             appendAudit(
               user,
               'LOGIN_SUCCESS',
@@ -1555,6 +1601,7 @@ export function createApiApp(): express.Express {
             user.lastLoginAt = new Date().toISOString();
             persistAllState(true);
             const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+            setSessionCookie(res, token);
             appendAudit(
               user,
               'LOGIN_SUCCESS',
@@ -1643,6 +1690,7 @@ export function createApiApp(): express.Express {
 
     user.lastLoginAt = new Date().toISOString();
     const token = issueSessionToken(user.id, 'BOOTSTRAP_DEV');
+    setSessionCookie(res, token);
     appendAudit(user, 'LOGIN_SUCCESS', 'AUTH', `Login berhasil sebagai ${user.roleLabel} (${user.role}).`, true);
     res.json({
       token,
@@ -2224,6 +2272,7 @@ export function createApiApp(): express.Express {
     });
 
     const token = issueSessionToken(user.id, 'FIREBASE_GOOGLE');
+    setSessionCookie(res, token);
     appendAudit(user, 'FIREBASE_GOOGLE_LOGIN', 'AUTH', `Autentikasi Firebase Google terverifikasi untuk ${user.email} (${user.role}).`, true);
     res.json({ token, user, authMode: 'FIREBASE_GOOGLE' });
   });
@@ -2265,20 +2314,32 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, message: 'Kata sandi berhasil diperbarui.' });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionJti) {
-      revokedSessionJtis.add(req.sessionJti);
-      if (revokedSessionJtis.size > 5000) {
-        const oldest = revokedSessionJtis.values().next().value;
-        if (oldest) revokedSessionJtis.delete(oldest);
+  app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
+    const extracted = extractRequestSessionToken(req);
+    if (extracted?.source === 'COOKIE' && !hasTrustedCsrfSignal(req.headers)) {
+      res.status(403).json({ error: 'Permintaan keluar ditolak karena validasi keamanan sesi (CSRF) tidak terpenuhi.' });
+      return;
+    }
+    if (extracted) {
+      const session = verifySessionToken(extracted.token);
+      if (session) {
+        revokedSessionJtis.add(session.jti);
+        if (revokedSessionJtis.size > 5000) {
+          const oldest = revokedSessionJtis.values().next().value;
+          if (oldest) revokedSessionJtis.delete(oldest);
+        }
+        const user = dataset.users.find((u) => u.id === session.userId);
+        if (user) {
+          appendAudit(user, 'LOGOUT', 'AUTH', 'Pengguna keluar dari sesi SIMA’HAD.', true);
+        }
       }
     }
-    appendAudit(req.currentUser!, 'LOGOUT', 'AUTH', 'Pengguna keluar dari sesi SIMA’HAD.', true);
+    clearSessionCookie(res);
     res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({ user: req.currentUser, authMode: req.authMode });
+    res.json({ user: req.currentUser, authMode: req.authMode, token: req.sessionToken });
   });
 
   // =========================================================================
@@ -3385,6 +3446,71 @@ export function createApiApp(): express.Express {
     }
     appendAudit(actor, 'CHANGE_USER_ROLE', 'USER', `Mengubah peran ${target.email} dari ${prev} ke ${role}.`);
     res.json({ user: target });
+  });
+
+  app.delete('/api/users/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const target = dataset.users.find((u) => u.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+
+    const permission = canDeleteUserAccount(actor, target);
+    if (!permission.allowed) {
+      res.status(permission.statusCode ?? 403).json({
+        error: permission.reason || 'Anda tidak memiliki izin untuk menghapus akun ini.',
+      });
+      return;
+    }
+
+    const summary = removeUserAccountFromDataset(
+      dataset,
+      target.id,
+      { userPasswordRecords, pendingRegistrationPasswords },
+      actor.fullName
+    );
+    if (!summary) {
+      res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      await deleteUserAccountFromCloud(FIREBASE_RUNTIME_CONFIG, fbToken, summary.deletedUser).catch(() => false);
+      if (summary.removedStudentId) {
+        await deleteStudentFromCloud(FIREBASE_RUNTIME_CONFIG, fbToken, summary.removedStudentId).catch(() => false);
+      }
+      for (const regId of summary.updatedApprovedRegistrationIds) {
+        const reg = dataset.registrationRequests.find((r) => r.id === regId);
+        if (reg) {
+          runCloudSyncBg(() => syncRegistrationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, reg));
+        }
+      }
+    }
+
+    const identityInfo = [
+      summary.deletedUser.email,
+      summary.deletedUser.nim ? `NIM ${summary.deletedUser.nim}` : '',
+      summary.deletedUser.nip ? `NIP ${summary.deletedUser.nip}` : '',
+    ]
+      .filter(Boolean)
+      .join(' / ');
+
+    appendAudit(
+      actor,
+      'DELETE_USER',
+      'USER',
+      `Menghapus permanen akun ${summary.deletedUser.fullName} (${summary.deletedUser.role} · status sebelumnya ${summary.deletedUser.status} · ${identityInfo})${summary.removedStudentId ? ' beserta data mahasantri terkait' : ''}.`,
+      true
+    );
+    persistAllState(true);
+    res.json({
+      ok: true,
+      deletedUserId: summary.deletedUser.id,
+      deletedEmail: summary.deletedUser.email,
+      removedStudentId: summary.removedStudentId ?? null,
+    });
   });
 
   // =========================================================================

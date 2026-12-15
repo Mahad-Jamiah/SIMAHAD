@@ -629,7 +629,13 @@ service cloud.firestore {
           (isAdmin() && incoming().role != 'SUPER_ADMIN' && existing().role != 'SUPER_ADMIN' && incoming().diff(existing()).affectedKeys().hasOnly(['id', 'fullName', 'gender', 'role', 'roleLabel', 'staffCategory', 'employmentStatus', 'positionUnit', 'status', 'scopeDormitoryId', 'scopeFloorId', 'studentId', 'requiresProfileOnboarding', 'lastLoginAt', 'updatedAt'])) ||
           (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'positionUnit', 'lastLoginAt', 'updatedAt']))
         );
-      allow delete: if isSuperAdmin() && isValidId(userId) && userId != request.auth.uid;
+      allow delete: if isEmailVerified()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && (
+          isSuperAdmin()
+          || (isAdmin() && existing().role != 'SUPER_ADMIN')
+        );
 
       match /private/{docId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
@@ -640,7 +646,20 @@ service cloud.firestore {
           && isValidUserPrivateInfo(incoming(), userId)
           && incoming().updatedAt == request.time
           && (request.auth.uid == userId || isAdmin());
-        allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(docId);
+        allow delete: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(docId)
+          && userId != request.auth.uid
+          && (
+            isSuperAdmin()
+            || (
+              isAdmin()
+              && (
+                !exists(/databases/$(database)/documents/users/$(userId))
+                || get(/databases/$(database)/documents/users/$(userId)).data.role != 'SUPER_ADMIN'
+              )
+            )
+          );
       }
     }
 
@@ -718,7 +737,7 @@ service cloud.firestore {
             'profileCompleted', 'updatedAt'
           ]))
         );
-      allow delete: if false;
+      allow delete: if isEmailVerified() && isValidId(studentId) && isAdmin();
     }
 
     // =========================================================================

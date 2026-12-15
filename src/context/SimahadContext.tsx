@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   buildFirestoreInstitutionPayload,
@@ -43,6 +43,7 @@ export interface DriveAutoBackupState {
 interface SimahadContextValue {
   user: UserAccount | null;
   authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV' | null;
+  authLoading: boolean;
   dataset: SimahadDataset | null;
   loading: boolean;
   publicOverview: {
@@ -105,12 +106,15 @@ function writeCachedPublicOverview(data: SimahadContextValue['publicOverview']):
 }
 
 export function SimahadProvider({ children }: { children: React.ReactNode }) {
-  // Security rule: keep Bearer session token strictly in React memory (NEVER localStorage/sessionStorage)
+  // Security rule: keep Bearer session token strictly in React memory (NEVER localStorage/sessionStorage);
+  // reload persistence relies on server-set HttpOnly; Secure; SameSite=None; Partitioned session cookie + Firebase Auth fallback.
   const tokenRef = useRef<string | null>(null);
   const userRef = useRef<UserAccount | null>(null);
   const datasetRef = useRef<SimahadDataset | null>(null);
+  const manualAuthVersionRef = useRef(0);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [authMode, setAuthMode] = useState<'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV' | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [dataset, setDataset] = useState<SimahadDataset | null>(null);
   const [loading, setLoading] = useState(false);
   const [publicOverview, setPublicOverview] = useState<SimahadContextValue['publicOverview']>(() =>
@@ -260,6 +264,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     if (!headers.has('Content-Type') && options.body) {
       headers.set('Content-Type', 'application/json');
     }
+    if (!headers.has('X-Requested-With')) {
+      headers.set('X-Requested-With', 'SIMAHAD-SPA');
+    }
     if (tokenRef.current) {
       headers.set('Authorization', `Bearer ${tokenRef.current}`);
     }
@@ -273,7 +280,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         // Non-fatal if Firebase session needs refresh
       }
     }
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data?.error || `Permintaan gagal (${res.status})`);
@@ -435,6 +442,106 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [performRawFetch]);
 
+  // Restore active session seamlessly on page reload via server HttpOnly cookie,
+  // with automatic Firebase Auth token exchange fallback for serverless/cold-start restarts.
+  useEffect(() => {
+    let cancelled = false;
+    const startVersion = manualAuthVersionRef.current;
+
+    const waitForFirebaseUser = () =>
+      new Promise<import('firebase/auth').User | null>((resolve) => {
+        if (auth.currentUser) {
+          resolve(auth.currentUser);
+          return;
+        }
+        let settled = false;
+        const finish = (fbUser: import('firebase/auth').User | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          unsubscribe();
+          resolve(fbUser);
+        };
+        const timer = window.setTimeout(() => finish(auth.currentUser), 2000);
+        const unsubscribe = onAuthStateChanged(
+          auth,
+          (fbUser) => finish(fbUser),
+          () => finish(null)
+        );
+      });
+
+    (async () => {
+      try {
+        // 1. Primary path: verify server-set HttpOnly session cookie
+        const meRes = await fetch('/api/auth/me', {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'SIMAHAD-SPA' },
+        });
+        if (meRes.ok) {
+          const data = (await meRes.json()) as {
+            user: UserAccount;
+            authMode: 'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV';
+            token?: string;
+          };
+          if (!cancelled && manualAuthVersionRef.current === startVersion && data?.user) {
+            if (data.token) {
+              tokenRef.current = data.token;
+            }
+            userRef.current = data.user;
+            setUser(data.user);
+            setAuthMode(data.authMode || 'BOOTSTRAP_DEV');
+            await refreshState().catch(() => {});
+            return;
+          }
+        }
+
+        // 2. Cold-start fallback: if container rotated its ephemeral session secret,
+        // re-establish server session seamlessly from active Firebase Auth user.
+        if (cancelled || manualAuthVersionRef.current !== startVersion) return;
+        const fbUser = await waitForFirebaseUser();
+        if (cancelled || manualAuthVersionRef.current !== startVersion || !fbUser) return;
+
+        const idToken = await fbUser.getIdToken();
+        if (!idToken || cancelled || manualAuthVersionRef.current !== startVersion) return;
+
+        const exRes = await fetch('/api/auth/firebase-exchange', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'SIMAHAD-SPA',
+          },
+          body: JSON.stringify({ idToken }),
+        });
+        if (exRes.ok) {
+          const data = (await exRes.json()) as {
+            token: string;
+            user: UserAccount;
+            authMode: 'FIREBASE_GOOGLE';
+          };
+          if (!cancelled && manualAuthVersionRef.current === startVersion && data?.user && data?.token) {
+            tokenRef.current = data.token;
+            userRef.current = data.user;
+            setUser(data.user);
+            setAuthMode(data.authMode);
+            await refreshState().catch(() => {});
+          }
+        }
+      } catch {
+        // Unauthenticated visitor — keep logged out cleanly
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshState]);
+
   const syncInstitutionToFirestore = useCallback(async (inst: InstitutionSettings) => {
     if (!auth.currentUser || !auth.currentUser.emailVerified) return;
     const path = 'institutionSettings/main';
@@ -473,10 +580,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ fullName, password }),
       });
+      manualAuthVersionRef.current += 1;
       tokenRef.current = data.token;
       userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
+      setAuthLoading(false);
       if (data.firebaseAuthEmail && !auth.currentUser) {
         try {
           await signInWithEmailAndPassword(auth, data.firebaseAuthEmail, password);
@@ -503,10 +612,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ identifier, password }),
       });
+      manualAuthVersionRef.current += 1;
       tokenRef.current = data.token;
       userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
+      setAuthLoading(false);
       if (data.firebaseAuthEmail && !auth.currentUser) {
         try {
           await signInWithEmailAndPassword(auth, data.firebaseAuthEmail, password);
@@ -530,10 +641,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ userId }),
         }
       );
+      manualAuthVersionRef.current += 1;
       tokenRef.current = data.token;
       userRef.current = data.user;
       setUser(data.user);
       setAuthMode(data.authMode);
+      setAuthLoading(false);
       await refreshState();
       pushToast('success', `Mode simulasi aktif: ${data.user.fullName} (${data.user.roleLabel}).`);
       return data.user;
@@ -550,10 +663,12 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ idToken }),
       }
     );
+    manualAuthVersionRef.current += 1;
     tokenRef.current = data.token;
     userRef.current = data.user;
     setUser(data.user);
     setAuthMode(data.authMode);
+    setAuthLoading(false);
 
     // Ensure owner profile doc exists or updates cleanly in Cloud Firestore when authenticated via Google
     if (fbUser.emailVerified) {
@@ -603,14 +718,13 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   }, [performRawFetch, pushToast, refreshState, scheduleAutoDriveBackup]);
 
   const logout = useCallback(async () => {
+    manualAuthVersionRef.current += 1;
     if (autoDriveTimerRef.current !== null) {
       window.clearTimeout(autoDriveTimerRef.current);
       autoDriveTimerRef.current = null;
     }
     try {
-      if (tokenRef.current) {
-        await performRawFetch('/api/auth/logout', { method: 'POST' });
-      }
+      await performRawFetch('/api/auth/logout', { method: 'POST' });
       if (auth.currentUser) {
         await firebaseSignOut(auth);
       }
@@ -623,6 +737,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       datasetRef.current = null;
       setUser(null);
       setAuthMode(null);
+      setAuthLoading(false);
       setDataset(null);
       setDriveBackup((prev) => ({
         ...prev,
@@ -644,6 +759,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       authMode,
+      authLoading,
       dataset,
       loading,
       publicOverview,
@@ -668,6 +784,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       authMode,
+      authLoading,
       dataset,
       loading,
       publicOverview,

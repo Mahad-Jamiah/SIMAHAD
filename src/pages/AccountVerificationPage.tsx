@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Copy, KeyRound, MessageCircle, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, KeyRound, MessageCircle, ShieldCheck, Trash2, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
+import { ConfirmDialog, LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { buildAccountApprovalWaUrl, buildPasswordResetWaUrl } from '../lib/featureHelpers';
+import { isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
+import type { UserAccount } from '../types/simahad';
 
 type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
 
@@ -28,6 +30,7 @@ export default function AccountVerificationPage() {
     waUrl: string | null;
     message: string;
   } | null>(null);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<UserAccount | null>(null);
 
   const registrations = dataset?.registrationRequests ?? [];
   const passwordResets = dataset?.passwordResetRequests ?? [];
@@ -60,6 +63,25 @@ export default function AccountVerificationPage() {
   }, [passwordResets, statusFilter]);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
+
+  async function handleConfirmDeleteApprovedUser() {
+    if (!deleteUserTarget) return;
+    const target = deleteUserTarget;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/users/${target.id}`, { method: 'DELETE' });
+      await refreshState();
+      setDeleteUserTarget(null);
+      pushToast(
+        'success',
+        `Akun ${target.fullName} berhasil dihapus permanen. Email/identitas yang sama kini dapat didaftarkan ulang.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menghapus akun pengguna.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handleResolveRegistration(id: string, approve: boolean) {
     const reg = registrations.find((r) => r.id === id);
@@ -356,6 +378,22 @@ export default function AccountVerificationPage() {
                         ) : (
                           <div className="inline-flex items-center gap-2 whitespace-nowrap">
                             {reg.status === 'DISETUJUI' && (() => {
+                              const wasDeleted = Boolean(reg.reviewNote?.includes('[Akun dihapus'));
+                              const matchedUser = wasDeleted
+                                ? undefined
+                                : dataset.users.find(
+                                    (u) =>
+                                      u.email.toLowerCase() === reg.email.toLowerCase() ||
+                                      (Boolean(reg.nim) && u.nim?.toLowerCase() === reg.nim?.toLowerCase()) ||
+                                      (Boolean(reg.nip) && u.nip?.toLowerCase() === reg.nip?.toLowerCase())
+                                  );
+                              if (!matchedUser) {
+                                return (
+                                  <span className="text-[11px] font-medium text-[#DC2626]">
+                                    Akun dihapus
+                                  </span>
+                                );
+                              }
                               const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
                               const wa = buildAccountApprovalWaUrl({
                                 fullName: reg.fullName,
@@ -364,17 +402,36 @@ export default function AccountVerificationPage() {
                                 roleLabel: reg.requestedRole,
                                 portalUrl,
                               });
-                              return wa.url ? (
-                                <a
-                                  href={wa.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#16A34A] border border-emerald-200 rounded-md hover:bg-emerald-50"
-                                >
-                                  <MessageCircle className="w-3 h-3" />
-                                  Kirim WA
-                                </a>
-                              ) : null;
+                              const canDeleteMatched =
+                                matchedUser.id !== user.id &&
+                                !isProtectedPrimarySuperAdmin(matchedUser) &&
+                                (user.role === 'SUPER_ADMIN' || matchedUser.role !== 'SUPER_ADMIN');
+                              return (
+                                <>
+                                  {wa.url && (
+                                    <a
+                                      href={wa.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#16A34A] border border-emerald-200 rounded-md hover:bg-emerald-50"
+                                    >
+                                      <MessageCircle className="w-3 h-3" />
+                                      Kirim WA
+                                    </a>
+                                  )}
+                                  {canDeleteMatched && (
+                                    <button
+                                      type="button"
+                                      disabled={submitting}
+                                      onClick={() => setDeleteUserTarget(matchedUser)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      Hapus Akun
+                                    </button>
+                                  )}
+                                </>
+                              );
                             })()}
                             <span className="text-[11px] text-[#64748B]">{reg.reviewedBy || '-'}</span>
                           </div>
@@ -544,6 +601,22 @@ export default function AccountVerificationPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteUserTarget)}
+        title="Hapus Permanen Akun Pengguna?"
+        message={
+          deleteUserTarget
+            ? `Akun "${deleteUserTarget.fullName}" (${deleteUserTarget.roleLabel || deleteUserTarget.role} · status ${deleteUserTarget.status} · ${deleteUserTarget.email}${deleteUserTarget.nim ? ` · NIM ${deleteUserTarget.nim}` : deleteUserTarget.nip ? ` · NIP ${deleteUserTarget.nip}` : ''}) akan dihapus secara permanen${deleteUserTarget.studentId ? ' beserta data mahasantri terkait' : ''}. Setelah dihapus, email/NIM/NIP yang sama dapat langsung didaftarkan ulang.`
+            : ''
+        }
+        confirmLabel={submitting ? 'Menghapus...' : 'Ya, Hapus Akun'}
+        danger
+        onConfirm={() => void handleConfirmDeleteApprovedUser()}
+        onCancel={() => {
+          if (!submitting) setDeleteUserTarget(null);
+        }}
+      />
     </div>
   );
 }

@@ -39,8 +39,18 @@ function ProtectedRoute({
   children: React.ReactNode;
   allowedRoles?: SystemRole[];
 }) {
-  const { user } = useSimahad();
+  const { user, authLoading } = useSimahad();
   const location = useLocation();
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl px-6 py-5 shadow-sm flex items-center gap-3">
+          <div className="w-5 h-5 rounded-full border-2 border-[#005F99] border-t-transparent animate-spin" aria-hidden="true" />
+          <p className="text-sm font-medium text-[#093F69]">Memulihkan sesi SIMA’HAD...</p>
+        </div>
+      </div>
+    );
+  }
   if (!user) {
     return <Navigate to="/login" replace />;
   }
