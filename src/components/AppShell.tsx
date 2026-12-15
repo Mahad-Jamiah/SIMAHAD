@@ -57,15 +57,15 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Beranda',
     items: [
       {
-        to: '/app/profil-mahad',
-        label: 'Profil',
-        icon: Landmark,
-        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
-      },
-      {
         to: '/app',
         label: 'Dashboard',
         icon: LayoutDashboard,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
+      },
+      {
+        to: '/app/profil-mahad',
+        label: 'Profil',
+        icon: Landmark,
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI', 'ALUMNI'],
       },
     ],
