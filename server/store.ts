@@ -12,6 +12,7 @@ import {
 } from '../src/lib/mahadDormitoryCatalog.ts';
 import { buildDefaultDataProtection, deduplicateUsers } from '../src/lib/dataProtection.ts';
 import { sanitizeMahadProfilePayload } from '../src/lib/mahadProfile.ts';
+import { isTrustedVerifiedFirebasePayload } from './googleAuthMatch.ts';
 import type { MahadProfileContent, SimahadDataset } from '../src/types/simahad.ts';
 
 export interface PasswordHashRecord {
@@ -707,6 +708,9 @@ export async function verifyFirebaseIdToken(
     name?: string;
     exp?: number;
     iat?: number;
+    firebase?: {
+      sign_in_provider?: string;
+    };
   };
 
   if (header.alg !== 'RS256' || !header.kid) {
@@ -735,13 +739,13 @@ export async function verifyFirebaseIdToken(
   if (!payload.exp || payload.exp <= nowSec || !payload.iat || payload.iat > nowSec + 300) {
     throw new Error('Token Firebase telah kedaluwarsa atau waktu terbit tidak valid.');
   }
-  if (!payload.sub || !payload.email || payload.email_verified !== true) {
-    throw new Error('Akun Firebase harus memiliki email yang terverifikasi.');
+  if (!isTrustedVerifiedFirebasePayload(payload)) {
+    throw new Error('Akun Firebase harus menggunakan Google atau email yang terverifikasi.');
   }
 
   return {
-    uid: payload.sub,
-    email: payload.email.trim().toLowerCase(),
+    uid: payload.sub!,
+    email: payload.email!.trim().toLowerCase(),
     emailVerified: true,
     displayName: typeof payload.name === 'string' ? payload.name : '',
   };

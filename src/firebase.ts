@@ -17,6 +17,9 @@ const resolvedFirestoreDatabaseId =
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, resolvedFirestoreDatabaseId);
 export const auth = getAuth(app);
+export const googleLoginProvider = new GoogleAuthProvider();
+googleLoginProvider.setCustomParameters({ prompt: 'select_account' });
+
 export const googleProvider = new GoogleAuthProvider();
 GOOGLE_DRIVE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -68,6 +71,27 @@ export function subscribeDriveTokenChange(listener: () => void): () => void {
   };
 }
 
+/**
+ * Clean Google Sign-In for all registered SIMA’HAD users without requesting extra Google Drive scopes.
+ * Always force-refreshes the Firebase ID token so prior password sessions never return stale/revoked tokens.
+ */
+export async function signInWithGoogleAccount(): Promise<{
+  user: NonNullable<typeof auth.currentUser>;
+  idToken: string;
+}> {
+  isSigningInWithGoogle = true;
+  try {
+    const result = await signInWithPopup(auth, googleLoginProvider);
+    const idToken = await result.user.getIdToken(true);
+    return {
+      user: result.user,
+      idToken,
+    };
+  } finally {
+    isSigningInWithGoogle = false;
+  }
+}
+
 export async function signInWithGoogleForDrive(): Promise<{
   user: NonNullable<typeof auth.currentUser>;
   idToken: string;
@@ -78,7 +102,7 @@ export async function signInWithGoogleForDrive(): Promise<{
     const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const accessToken = credential?.accessToken || null;
-    const idToken = await result.user.getIdToken();
+    const idToken = await result.user.getIdToken(true);
     if (accessToken) {
       setDriveAccessToken(accessToken, result.user.email);
     }

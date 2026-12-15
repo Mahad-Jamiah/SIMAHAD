@@ -13,6 +13,7 @@ import {
   handleFirestoreError,
   OperationType,
   setDriveAccessToken,
+  signInWithGoogleAccount,
   signInWithGoogleForDrive,
   subscribeDriveTokenChange,
 } from '../firebase';
@@ -500,9 +501,17 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         // re-establish server session seamlessly from active Firebase Auth user.
         if (cancelled || manualAuthVersionRef.current !== startVersion) return;
         const fbUser = await waitForFirebaseUser();
-        if (cancelled || manualAuthVersionRef.current !== startVersion || !fbUser) return;
+        if (
+          cancelled ||
+          manualAuthVersionRef.current !== startVersion ||
+          !fbUser ||
+          !fbUser.email ||
+          fbUser.email.toLowerCase().endsWith('.simahad.internal')
+        ) {
+          return;
+        }
 
-        const idToken = await fbUser.getIdToken();
+        const idToken = await fbUser.getIdToken(true);
         if (!idToken || cancelled || manualAuthVersionRef.current !== startVersion) return;
 
         const exRes = await fetch('/api/auth/firebase-exchange', {
@@ -655,7 +664,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithFirebaseGoogle = useCallback(async (): Promise<UserAccount> => {
-    const { user: fbUser, idToken, accessToken } = await signInWithGoogleForDrive();
+    const { user: fbUser, idToken } = await signInWithGoogleAccount();
     const data = await performRawFetch<{ token: string; user: UserAccount; authMode: 'FIREBASE_GOOGLE' }>(
       '/api/auth/firebase-exchange',
       {
@@ -704,15 +713,15 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }
 
     await refreshState();
-    if (data.user.role === 'SUPER_ADMIN' && accessToken && driveAutoEnabledRef.current) {
-      // Automatically create a fresh Google Drive backup snapshot shortly after Super Admin Google login
+    const existingDriveToken = getDriveAccessToken();
+    if (data.user.role === 'SUPER_ADMIN' && existingDriveToken && driveAutoEnabledRef.current) {
       scheduleAutoDriveBackup(2500);
       pushToast(
         'success',
-        `Autentikasi berhasil (${data.user.roleLabel}). Pencadangan otomatis Firebase Cloud & Google Drive aktif.`
+        `Autentikasi Google berhasil (${data.user.roleLabel}). Pencadangan otomatis Firebase Cloud & Google Drive aktif.`
       );
     } else {
-      pushToast('success', `Autentikasi Firebase berhasil (${data.user.roleLabel}).`);
+      pushToast('success', `Berhasil masuk dengan Google sebagai ${data.user.fullName} (${data.user.roleLabel}).`);
     }
     return data.user;
   }, [performRawFetch, pushToast, refreshState, scheduleAutoDriveBackup]);

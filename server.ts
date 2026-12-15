@@ -58,6 +58,7 @@ import {
   type FirebaseRuntimeConfig,
 } from './server/firestoreCloud.ts';
 import { canDeleteUserAccount, removeUserAccountFromDataset } from './server/userDeletion.ts';
+import { findUserByVerifiedGoogleEmail } from './server/googleAuthMatch.ts';
 import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
@@ -1536,7 +1537,9 @@ export function createApiApp(): express.Express {
             dataset.users.find((u) => matchesLoginIdentifier(u, rawIdentifier)) ||
             dataset.users.find((u) => u.role === 'SUPER_ADMIN');
           if (recoveredAdmin && recoveredAdmin.status === 'ACTIVE') {
-            recoveredAdmin.uid = fbSignIn.uid;
+            if (!recoveredAdmin.uid || recoveredAdmin.uid === recoveredAdmin.id) {
+              recoveredAdmin.uid = fbSignIn.uid;
+            }
             const freshHash = hashPassword(password);
             userPasswordRecords.set(recoveredAdmin.id, freshHash);
             if (!adminPasscodeRecord) adminPasscodeRecord = freshHash;
@@ -1602,7 +1605,9 @@ export function createApiApp(): express.Express {
             });
             return;
           } else if (user && user.status === 'ACTIVE' && !hasStoredPasswordForUser) {
-            user.uid = fbSignIn.uid;
+            if (!user.uid || user.uid === user.id) {
+              user.uid = fbSignIn.uid;
+            }
             userPasswordRecords.set(user.id, hashPassword(password));
             user.lastLoginAt = new Date().toISOString();
             persistAllState(true);
@@ -2220,15 +2225,19 @@ export function createApiApp(): express.Express {
       }
     }
 
-    let user = dataset.users.find((u) => u.email.toLowerCase() === email);
+    const matchResult = findUserByVerifiedGoogleEmail(dataset, email, BOOTSTRAP_SUPER_ADMIN_EMAIL);
+    let user = matchResult.user ?? undefined;
+    if (user && matchResult.matchedVia === 'STUDENT_EMAIL' && (!user.email || user.email.endsWith('.simahad.internal'))) {
+      user.email = email;
+    }
     if (!user) {
       const restored = await hydrateSingleUserFromCloud(FIREBASE_RUNTIME_CONFIG, idToken, verified.uid);
-      if (restored && restored.user.email.toLowerCase() === email) {
+      if (restored && restored.user.email.trim().toLowerCase() === email) {
         const existingIdx = dataset.users.findIndex(
           (u) =>
             u.id === restored.user.id ||
             u.uid === restored.user.uid ||
-            u.email.toLowerCase() === email
+            u.email.trim().toLowerCase() === email
         );
         if (existingIdx >= 0) {
           dataset.users[existingIdx] = {
@@ -2243,8 +2252,8 @@ export function createApiApp(): express.Express {
           user = restored.user;
         }
         dataset.users = deduplicateUsers(dataset.users, BOOTSTRAP_SUPER_ADMIN_EMAIL);
-        user = dataset.users.find((u) => u.id === user!.id || u.email.toLowerCase() === email) || user;
-        if (restored.passwordRecord) {
+        user = dataset.users.find((u) => u.id === user!.id || u.email.trim().toLowerCase() === email) || user;
+        if (restored.passwordRecord && !userPasswordRecords.has(user.id)) {
           userPasswordRecords.set(user.id, restored.passwordRecord);
         }
         persistAllState();
@@ -2252,9 +2261,21 @@ export function createApiApp(): express.Express {
     }
 
     if (!user) {
+      if (matchResult.pendingRegistration) {
+        res.status(403).json({
+          error: `Pendaftaran akun Anda (${matchResult.pendingRegistration.ticketCode}) sedang menunggu verifikasi Administrator UPT. Ma’had.`,
+        });
+        return;
+      }
+      if (matchResult.rejectedRegistration) {
+        res.status(403).json({
+          error: `Pendaftaran akun Anda (${matchResult.rejectedRegistration.ticketCode}) ditolak oleh Administrator UPT. Ma’had${matchResult.rejectedRegistration.reviewNote ? `: ${matchResult.rejectedRegistration.reviewNote}` : '.'}`,
+        });
+        return;
+      }
       // No open self-registration that grants internal data access!
       res.status(403).json({
-        error: 'Akun Google Anda belum terdaftar dalam database SIMA’HAD. Gunakan menu Daftar Akun untuk verifikasi Administrator.',
+        error: `Email Google (${email}) belum terdaftar dalam database SIMA’HAD. Gunakan menu Daftar Akun untuk verifikasi Administrator.`,
       });
       return;
     }

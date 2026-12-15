@@ -325,6 +325,8 @@ export default function LoginPage() {
           'Jendela popup Login Google diblokir oleh browser. Izinkan popup atau masuk secara manual menggunakan NIP / NIM / Email dan kata sandi.';
       } else if (raw.includes('auth/popup-closed-by-user')) {
         msg = 'Login Google dibatalkan sebelum selesai. Silakan coba lagi atau masuk secara manual.';
+      } else if (raw.includes('auth/account-exists-with-different-credential') || raw.includes('auth/user-token-expired')) {
+        msg = 'Sesi Google perlu disegarkan. Silakan klik "Masuk dengan Google" sekali lagi atau masuk menggunakan email & kata sandi.';
       }
       setError(msg);
       pushToast('error', msg);

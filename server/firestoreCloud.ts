@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { deduplicateUsers } from '../src/lib/dataProtection.ts';
 import { normalizeIdentityCode } from '../src/lib/staffRoles.ts';
 import { normalizeDefaultDormitoryImageUrl } from '../src/lib/mahadDormitoryCatalog.ts';
@@ -51,10 +52,16 @@ export function isSafeFirestoreDocId(id: string | undefined | null): id is strin
   return typeof id === 'string' && VALID_DOC_ID_REGEX.test(id);
 }
 
+function buildSyntheticManualEmailAlias(rawEmail: string): string {
+  const clean = rawEmail.trim().toLowerCase();
+  const digest = crypto.createHash('sha256').update(clean).digest('hex').slice(0, 24);
+  return `email.${digest}@manual.simahad.internal`;
+}
+
 /**
- * Deterministic synthetic login email aliases for NIP, NIM, and Non-ASN Identity Numbers
- * so manual login with NIP/NIK/NIM + Password can recover seamlessly via Firebase Auth
- * even immediately after a Cloud Run cold start.
+ * Deterministic synthetic login email aliases for Email, NIP, NIM, and Non-ASN Identity Numbers
+ * so manual login + password survives Cloud Run cold starts WITHOUT ever creating an unverified
+ * Email/Password Firebase Auth record on the user's real Gmail (which would collide with Google Sign-In).
  */
 export function buildSyntheticAuthEmails(
   user: Pick<UserAccount, 'email' | 'nip' | 'nim' | 'identityNumber'>
@@ -62,7 +69,11 @@ export function buildSyntheticAuthEmails(
   const out = new Set<string>();
   const email = (user.email || '').trim().toLowerCase();
   if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    out.add(email);
+    if (email.endsWith('.simahad.internal')) {
+      out.add(email);
+    } else {
+      out.add(buildSyntheticManualEmailAlias(email));
+    }
   }
   const normNip = normalizeIdentityCode(user.nip);
   if (normNip.length >= 6) {
@@ -81,13 +92,17 @@ export function buildSyntheticAuthEmails(
 
 /**
  * Candidate Firebase Auth login emails for a raw manual login identifier
- * (Email, NIP, NIM, or NIK/ID Pengurus).
+ * (Email, NIP, NIM, or NIK/ID Pengurus). Checks the non-colliding synthetic alias first,
+ * and falls back to the raw email for read-only legacy compatibility.
  */
 export function buildCandidateAuthEmailsForIdentifier(rawIdentifier: string): string[] {
   const trimmed = rawIdentifier.trim().toLowerCase();
   if (!trimmed) return [];
   if (trimmed.includes('@')) {
-    return [trimmed];
+    if (trimmed.endsWith('.simahad.internal')) {
+      return [trimmed];
+    }
+    return [buildSyntheticManualEmailAlias(trimmed), trimmed];
   }
   const norm = normalizeIdentityCode(rawIdentifier);
   if (!norm) return [];

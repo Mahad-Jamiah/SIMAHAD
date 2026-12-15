@@ -20,8 +20,6 @@ import {
   User as UserIcon,
   Users,
 } from 'lucide-react';
-import { EmailAuthProvider, linkWithCredential, updatePassword } from 'firebase/auth';
-import { auth } from '../firebase';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
@@ -543,23 +541,10 @@ export default function ProfilePage() {
         method: 'POST',
         body: JSON.stringify({ newPassword }),
       });
-      if (auth.currentUser && auth.currentUser.email) {
-        try {
-          const hasPasswordProvider = auth.currentUser.providerData.some((p) => p.providerId === 'password');
-          if (hasPasswordProvider) {
-            await updatePassword(auth.currentUser, newPassword);
-          } else {
-            const cred = EmailAuthProvider.credential(auth.currentUser.email, newPassword);
-            await linkWithCredential(auth.currentUser, cred);
-          }
-        } catch {
-          // Non-fatal: server password hash & cloud sync already succeeded
-        }
-      }
       setNewPassword('');
       setConfirmPassword('');
       setPwdModalOpen(false);
-      pushToast('success', 'Kata sandi akun berhasil diperbarui.');
+      pushToast('success', 'Kata sandi akun berhasil diperbarui. Login dengan Google maupun kata sandi manual keduanya tetap aktif.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.');
     } finally {
