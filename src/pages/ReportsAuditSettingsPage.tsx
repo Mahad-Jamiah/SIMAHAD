@@ -517,6 +517,11 @@ export function SettingsPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const uniqueUsers = useMemo(
+    () => deduplicateUsers(dataset?.users ?? []),
+    [dataset?.users]
+  );
+
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   const activeInst = instForm || dataset.institution;
@@ -541,11 +546,6 @@ export function SettingsPage() {
 
   const availableFloorsForScope = dataset.floors.filter(
     (f) => !staffForm.scopeDormitoryId || f.dormitoryId === staffForm.scopeDormitoryId
-  );
-
-  const uniqueUsers = useMemo(
-    () => deduplicateUsers(dataset.users),
-    [dataset.users]
   );
 
   const staffUsers = uniqueUsers.filter((u) => u.role !== 'MAHASANTRI' && u.role !== 'ALUMNI');

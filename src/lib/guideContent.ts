@@ -484,15 +484,14 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '05.',
-        title: 'Pengumuman Publik, Monitoring Laporan, Database & Alumni serta Audit Log',
-        menuPath: 'Menu Pengumuman · Monitoring & Laporan · Database & Alumni · Audit Log',
+        title: 'Pengumuman Publik, Monitoring Laporan & Database Alumni',
+        menuPath: 'Menu Pengumuman · Monitoring & Laporan · Database & Alumni',
         summary:
-          'Terbitkan pengumuman beranda utama, pantau grafik statistik eksekutif, akses pusat unduhan Excel Database & Alumni, serta awasi jejak audit.',
+          'Terbitkan pengumuman beranda utama, pantau grafik statistik eksekutif, serta akses pusat unduhan Excel Database & Alumni.',
         details: [
           'Pada menu Pengumuman, Pimpinan berwenang menerbitkan pengumuman bertarget Publik (otomatis tampil di halaman beranda utama SIMA’HAD) maupun pengumuman internal bagi seluruh civitas.',
           'Pada menu Monitoring & Laporan, pantau grafik statistik kehadiran lintas gedung/lantai dan distribusi fakultas, serta gunakan fitur Riwayat Presensi per Rentang Tanggal untuk mengunduh data presensi lengkap ke Excel.',
           'Pada menu Database & Alumni, unduh data terpadu mahasantri aktif, daftar alumni, dan rekap wisuda dalam format Excel sebagai pusat arsip kelembagaan.',
-          'Pada menu Audit Log, periksa seluruh riwayat aktivitas penting sistem (login, perubahan data, persetujuan izin, presensi manual, penerbitan surat, pengesahan evaluasi akhir, dan ekspor data) untuk menjamin akuntabilitas kelembagaan.',
         ],
       },
     ],

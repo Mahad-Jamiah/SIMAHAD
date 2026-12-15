@@ -195,7 +195,7 @@ function SimahadRouter() {
           <Route
             path="audit"
             element={
-              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN']}>
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR']}>
                 <AuditLogsPage />
               </ProtectedRoute>
             }

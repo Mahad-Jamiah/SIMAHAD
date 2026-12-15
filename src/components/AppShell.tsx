@@ -162,7 +162,7 @@ const NAV_GROUPS: NavGroup[] = [
         to: '/app/audit',
         label: 'Audit Log',
         icon: ScrollText,
-        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN'],
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR'],
       },
       {
         to: '/app/verifikasi-akun',

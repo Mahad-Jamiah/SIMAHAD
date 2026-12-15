@@ -939,7 +939,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
           }));
 
   const visibleAuditLogs =
-    user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN'
+    user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR'
       ? dataset.auditLogs
       : [];
 

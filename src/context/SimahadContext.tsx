@@ -79,6 +79,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   // Security rule: keep Bearer session token strictly in React memory (NEVER localStorage/sessionStorage)
   const tokenRef = useRef<string | null>(null);
   const userRef = useRef<UserAccount | null>(null);
+  const datasetRef = useRef<SimahadDataset | null>(null);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [authMode, setAuthMode] = useState<'FIREBASE_GOOGLE' | 'BOOTSTRAP_DEV' | null>(null);
   const [dataset, setDataset] = useState<SimahadDataset | null>(null);
@@ -337,15 +338,21 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
 
   const refreshState = useCallback(async () => {
     if (!tokenRef.current) return;
-    setLoading(true);
+    const isInitialLoad = datasetRef.current === null;
+    if (isInitialLoad) {
+      setLoading(true);
+    }
     try {
       const data = await performRawFetch<SimahadDataset>('/api/state');
       if (data && Array.isArray(data.users)) {
         data.users = deduplicateUsers(data.users);
       }
+      datasetRef.current = data;
       setDataset(data);
     } finally {
-      setLoading(false);
+      if (isInitialLoad) {
+        setLoading(false);
+      }
     }
   }, [performRawFetch]);
 
@@ -520,6 +527,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       setDriveAccessToken(null);
       tokenRef.current = null;
       userRef.current = null;
+      datasetRef.current = null;
       setUser(null);
       setAuthMode(null);
       setDataset(null);
