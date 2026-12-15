@@ -7175,6 +7175,34 @@ export function createApiApp(): express.Express {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
+  const DEFAULT_ASSETLINKS_JSON = JSON.stringify([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'id.ac.uinkendari.simahad',
+        sha256_cert_fingerprints: [
+          '26:BB:71:CC:A2:EF:39:E4:E8:4E:CC:7C:25:B5:28:74:8D:01:8B:BA:9F:62:29:5D:8C:CB:AA:30:28:CB:81:E9',
+        ],
+      },
+    },
+  ]);
+
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const configured = process.env.ASSETLINKS_JSON?.trim();
+    let payload = DEFAULT_ASSETLINKS_JSON;
+    if (configured) {
+      try {
+        payload = JSON.stringify(JSON.parse(configured));
+      } catch {
+        payload = DEFAULT_ASSETLINKS_JSON;
+      }
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200).send(payload);
+  });
+
   return app;
 }
 
