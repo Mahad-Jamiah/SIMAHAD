@@ -97,6 +97,30 @@ export function generateDynamicQrToken(params: {
   };
 }
 
+/**
+ * Turunan token khusus satu lantai untuk sesi lingkup seluruh mahasantri/asrama (scopeFloorId 'ALL').
+ * Memakai tid/iat/exp yang sama dengan token aktif sesi sehingga ikut kedaluwarsa saat sesi dirotasi,
+ * namun fid terkunci pada lantai Mudabbir/Mudabbirah sehingga hanya mahasantri lantai itu yang diterima.
+ * Deterministik: masukan yang sama menghasilkan token yang sama (QR tidak berubah setiap muat ulang).
+ */
+export function deriveFloorBoundQrToken(
+  session: Pick<AttendanceSession, 'id' | 'activityId' | 'activeTokenId' | 'tokenIssuedAt' | 'tokenExpiresAt'>,
+  floorId: string,
+  secret: string
+): string {
+  const payload: SignedQrPayload = {
+    v: 1,
+    tid: session.activeTokenId,
+    sid: session.id,
+    aid: session.activityId,
+    fid: floorId,
+    iat: Date.parse(session.tokenIssuedAt),
+    exp: Date.parse(session.tokenExpiresAt),
+  };
+  const encoded = toBase64Url(JSON.stringify(payload));
+  return `SMH1.${encoded}.${signData(encoded, secret)}`;
+}
+
 export function verifyAndParseQrToken(
   rawToken: string,
   secret: string
@@ -191,8 +215,10 @@ export function validateQrAttendanceScan(input: QrValidationInput): QrValidation
   }
 
   const isAllStudentsScope = payload.fid === 'ALL' && input.session.scopeFloorId === 'ALL';
+  // Token khusus lantai dari sesi seluruh asrama (ditampilkan Mudabbir/Mudabbirah): hanya mahasantri lantai tersebut
+  const isFloorBoundFromBroadSession = payload.fid !== 'ALL' && input.session.scopeFloorId === 'ALL';
   if (
-    isAllStudentsScope &&
+    (isAllStudentsScope || isFloorBoundFromBroadSession) &&
     input.session.scopeDormitoryId &&
     input.session.scopeDormitoryId !== 'ALL' &&
     input.student.dormitoryId !== input.session.scopeDormitoryId
@@ -203,7 +229,11 @@ export function validateQrAttendanceScan(input: QrValidationInput): QrValidation
       message: 'Presensi ditolak: QR Code ini khusus untuk gedung asrama lain.',
     };
   }
-  if (!isAllStudentsScope && (input.student.floorId !== payload.fid || input.student.floorId !== input.session.scopeFloorId)) {
+  if (
+    !isAllStudentsScope &&
+    (input.student.floorId !== payload.fid ||
+      (!isFloorBoundFromBroadSession && input.student.floorId !== input.session.scopeFloorId))
+  ) {
     return {
       ok: false,
       code: 'SCOPE_MISMATCH',

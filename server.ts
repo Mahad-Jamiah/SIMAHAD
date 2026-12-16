@@ -74,6 +74,7 @@ import {
   validateStudentImportRows,
 } from './src/lib/domainLogic.ts';
 import {
+  deriveFloorBoundQrToken,
   generateDynamicQrToken,
   QR_ROTATION_TTL_MS,
   validateQrAttendanceScan,
@@ -934,7 +935,8 @@ function buildScopedState(user: UserAccount): SimahadDataset {
       return true;
     }
     if (user.role === 'MUDABBIR') {
-      if (user.scopeFloorId && sess.scopeFloorId === user.scopeFloorId) return true;
+      if (!user.scopeFloorId) return false;
+      if (sess.scopeFloorId === user.scopeFloorId) return true;
       // Sesi seluruh mahasantri / seluruh asrama (mis. aktivasi jadwal otomatis) juga mencakup lantai binaan Mudabbir
       if (sess.scopeFloorId === 'ALL') {
         const mudabbirDormitoryId =
@@ -963,7 +965,15 @@ function buildScopedState(user: UserAccount): SimahadDataset {
             activeToken: '',
             activeTokenId: '',
           }))
-      : visibleSessions;
+      : user.role === 'MUDABBIR'
+        ? // QR sesi seluruh asrama di layar Mudabbir diganti token khusus lantai binaannya,
+          // agar mahasantri lantai lain otomatis ditolak saat memindai.
+          visibleSessions.map((s) =>
+            s.scopeFloorId === 'ALL' && s.status === 'OPEN' && s.activeToken && user.scopeFloorId
+              ? { ...s, activeToken: deriveFloorBoundQrToken(s, user.scopeFloorId, QR_TOKEN_SECRET) }
+              : s
+          )
+        : visibleSessions;
 
   // Mahasantri / Alumni: pengajuannya sendiri + surat resmi terbit yang ditujukan kepadanya.
   const visibleLetters =
