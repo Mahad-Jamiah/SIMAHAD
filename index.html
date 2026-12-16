@@ -12,8 +12,70 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Lora:wght@500;600;700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,500;6..12,600;6..12,700&display=swap" rel="stylesheet" />
+    <link rel="preload" as="image" href="/assets/brand/logo-mahad.webp" />
+    <style>
+      /* Animasi pembuka: tampil seketika sebelum aplikasi dimuat, latar putih
+         menyambung layar pembuka aplikasi Android (logo Ma'had di latar putih). */
+      #simahad-splash {
+        position: fixed; inset: 0; z-index: 2147483000;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #ffffff; transition: opacity .45s ease, visibility .45s ease;
+        font-family: 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      #simahad-splash.is-hidden { opacity: 0; visibility: hidden; }
+      #simahad-splash .sp-logo-wrap { position: relative; width: 184px; height: 184px; }
+      #simahad-splash .sp-ring {
+        position: absolute; inset: -14px; border-radius: 50%;
+        background: conic-gradient(from 0deg, rgba(237,199,42,0) 0deg, rgba(237,199,42,.95) 70deg, rgba(0,117,186,.85) 150deg, rgba(237,199,42,0) 220deg);
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+        opacity: 0; animation: sp-ring-in .5s ease .35s forwards, sp-spin 1.6s linear .35s infinite;
+      }
+      #simahad-splash .sp-logo {
+        position: relative; width: 100%; height: 100%; object-fit: contain;
+        opacity: 0; transform: scale(.82);
+        animation: sp-logo-in .7s cubic-bezier(.2,.8,.2,1) forwards, sp-breathe 2.4s ease-in-out .9s infinite;
+      }
+      #simahad-splash .sp-title {
+        margin-top: 30px; font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: 26px;
+        letter-spacing: .08em; color: #093F69; opacity: 0; transform: translateY(8px);
+        animation: sp-fade-up .55s ease .45s forwards;
+      }
+      #simahad-splash .sp-title span { color: #EDC72A; }
+      #simahad-splash .sp-sub {
+        margin-top: 6px; font-size: 12px; color: #64748B; text-align: center; padding: 0 24px;
+        opacity: 0; transform: translateY(8px); animation: sp-fade-up .55s ease .6s forwards;
+      }
+      #simahad-splash .sp-dots { display: flex; gap: 7px; margin-top: 26px; opacity: 0; animation: sp-fade-up .4s ease .8s forwards; }
+      #simahad-splash .sp-dots i {
+        width: 7px; height: 7px; border-radius: 50%; background: #0075BA; display: block;
+        animation: sp-dot 1s ease-in-out infinite;
+      }
+      #simahad-splash .sp-dots i:nth-child(2) { background: #EDC72A; animation-delay: .15s; }
+      #simahad-splash .sp-dots i:nth-child(3) { background: #1A9343; animation-delay: .3s; }
+      @keyframes sp-logo-in { to { opacity: 1; transform: scale(1); } }
+      @keyframes sp-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+      @keyframes sp-ring-in { to { opacity: 1; } }
+      @keyframes sp-spin { to { transform: rotate(360deg); } }
+      @keyframes sp-fade-up { to { opacity: 1; transform: translateY(0); } }
+      @keyframes sp-dot { 0%, 100% { transform: translateY(0); opacity: .45; } 50% { transform: translateY(-6px); opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        #simahad-splash *, #simahad-splash { animation: none !important; transition: none !important; }
+        #simahad-splash .sp-logo, #simahad-splash .sp-title, #simahad-splash .sp-sub,
+        #simahad-splash .sp-dots, #simahad-splash .sp-ring { opacity: 1; transform: none; }
+      }
+    </style>
   </head>
   <body class="bg-[#F8FAFC] text-[#1E293B] antialiased">
+    <div id="simahad-splash" role="status" aria-live="polite" aria-label="Memuat SIMA’HAD">
+      <div class="sp-logo-wrap">
+        <div class="sp-ring"></div>
+        <img class="sp-logo" src="/assets/brand/logo-mahad.webp" alt="Logo Ma’had Al-Jami’ah UIN Kendari" width="184" height="184" />
+      </div>
+      <div class="sp-title">SIMA<span>’</span>HAD</div>
+      <div class="sp-sub">Sistem Informasi Ma’had Al-Jami’ah UIN Kendari</div>
+      <div class="sp-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
