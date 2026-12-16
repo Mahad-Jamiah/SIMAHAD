@@ -7307,6 +7307,13 @@ async function startServer() {
   const httpServer = http.createServer(app);
   activeHttpServer = httpServer;
 
+  // Unduh aplikasi Android: alihkan ke berkas APK (APK_DOWNLOAD_URL atau tautan Google Drive bawaan)
+  app.get('/unduh/android', (_req, res) => {
+    const apkUrl =
+      process.env.APK_DOWNLOAD_URL?.trim() || 'https://drive.google.com/uc?export=download&id=ID_FILE_DRIVE';
+    res.redirect(302, apkUrl);
+  });
+
   // =========================================================================
   // VITE DEV MIDDLEWARE OR PRODUCTION STATIC DIST
   // =========================================================================
