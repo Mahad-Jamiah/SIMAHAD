@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Activity, ActivityCategory, AttendanceSession, SimahadDataset } from '../types/simahad.ts';
 import { generateDynamicQrToken, QR_ROTATION_TTL_MS } from './qrTokenEngine.ts';
 import { computeActivityWindowWitaMs, doesActivityOccurOnDate, witaDateYmd } from './activityWindow.ts';
+import { reconcileSessionAttendance } from './attendanceReconcile.ts';
 
 export const DEFAULT_MAHAD_ACTIVITY_CATEGORIES: ActivityCategory[] = [
   { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
@@ -85,8 +86,10 @@ export function syncScheduledActivitiesAndSessions(
     if (sess.status !== 'OPEN') continue;
     const closesAtMs = Date.parse(sess.closesAt);
     if (Number.isFinite(closesAtMs) && nowMs >= closesAtMs) {
-      // Sesi otomatis maupun yang diterbitkan Mudabbir/Pengasuh ditutup tepat pada batas waktunya
-      sess.status = 'CLOSED';
+      // Sesi otomatis maupun yang diterbitkan Mudabbir/Pengasuh ditutup tepat pada batas waktunya,
+      // lalu langsung direkap: izin yang menutup seluruh waktu presensi -> IZIN/SAKIT, lainnya -> ALPA
+      sess.closedAt = sess.closesAt;
+      reconcileSessionAttendance(dataset, sess, 'system_scheduler', nowMs);
       changed = true;
       continue;
     }

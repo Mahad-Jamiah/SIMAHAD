@@ -51,7 +51,7 @@ test('auto-starts TERJADWAL activity at WITA startTime and auto-completes TUNGGA
 
   assert.equal(syncScheduledActivitiesAndSessions(dataset, TEST_SECRET, atEnd), true);
   assert.equal(act.status, 'SELESAI');
-  assert.equal(dataset.attendanceSessions[0].status, 'CLOSED');
+  assert.equal(dataset.attendanceSessions[0].status, 'RECONCILED'); // ditutup & direkap otomatis
 });
 
 test('recurring HARIAN activity auto-starts during window and resets to TERJADWAL after endTime', () => {

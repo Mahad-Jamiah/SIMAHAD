@@ -415,6 +415,8 @@ export interface AttendanceSession {
   openedByName: string;
   openedAt: string;
   closesAt: string;
+  /** Waktu presensi benar-benar ditutup (otomatis pada jam penutupan atau lebih awal oleh petugas). */
+  closedAt?: string;
   status: 'OPEN' | 'CLOSED' | 'RECONCILED';
   activeTokenId: string;
   activeToken: string;
@@ -453,6 +455,15 @@ export interface AttendanceCorrection {
   status: 'MENUNGGU' | 'DISETUJUI' | 'DITOLAK';
   createdAt: string;
   resolvedAt?: string;
+  /** IZIN_MANUAL: pengajuan izin/sakit manual oleh Mudabbir/Mudabbirah, diputuskan Musyrif (putra) / Musyrifah (putri). */
+  kind?: 'KOREKSI' | 'IZIN_MANUAL';
+  sessionId?: string;
+  activityId?: string;
+  studentGender?: 'PUTRA' | 'PUTRI';
+  floorId?: string;
+  requestedById?: string;
+  approvedById?: string;
+  resolutionNote?: string;
 }
 
 export interface ApprovalStepLog {

@@ -60,6 +60,12 @@ import {
 import { canDeleteUserAccount, removeUserAccountFromDataset } from './server/userDeletion.ts';
 import { findUserByVerifiedGoogleEmail } from './server/googleAuthMatch.ts';
 import {
+  findOccurrenceAttendance,
+  getSessionClosedAtMs,
+  MANUAL_EXCUSE_GRACE_MS,
+  reconcileSessionAttendance,
+} from './src/lib/attendanceReconcile.ts';
+import {
   calculateWeightedEvaluation,
   canEditEvaluationRecord,
   canOpenQrSessionForFloor,
@@ -67,7 +73,6 @@ import {
   canUnlockEvaluationRecord,
   canUserAccessStudent,
   formatDateTimeWita,
-  reconcileUnmarkedStudentStatus,
   sanitizePlainText,
   validateIndicatorWeights,
   validateRoomPlacement,
@@ -174,6 +179,7 @@ import type {
   AchievementVerificationStatus,
   Activity,
   Announcement,
+  AttendanceCorrection,
   AttendanceRecord,
   AttendanceSession,
   AuditLog,
@@ -4604,6 +4610,16 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    // Satu catatan per mahasantri per kegiatan per hari: tolak bila sudah tercatat pada sesi lain kegiatan yang sama
+    const occurrenceRecord = findOccurrenceAttendance(dataset, session, targetStudent.id);
+    if (occurrenceRecord && occurrenceRecord.sessionId !== session.id) {
+      res.status(400).json({
+        error: `Presensi ganda ditolak: kehadiran Anda pada kegiatan ini hari ini sudah tercatat (${occurrenceRecord.status}).`,
+        code: 'DUPLICATE_ATTENDANCE',
+      });
+      return;
+    }
+
     const outcome = validateQrAttendanceScan({
       rawToken,
       student: targetStudent,
@@ -4673,7 +4689,13 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Status kehadiran dan alasan kendala perangkat/jaringan (min 5 karakter) wajib diisi.' });
       return;
     }
-    const existing = dataset.attendances.find((a) => a.sessionId === session.id && a.studentId === student.id);
+    if (actor.role === 'MUDABBIR' && (status === 'IZIN' || status === 'SAKIT')) {
+      res.status(403).json({
+        error: 'Izin/Sakit dari Mudabbir/Mudabbirah diajukan melalui Pengajuan Izin/Sakit Manual dan memerlukan persetujuan Musyrif/Musyrifah.',
+      });
+      return;
+    }
+    const existing = findOccurrenceAttendance(dataset, session, student.id);
     if (existing) {
       res.status(409).json({ error: 'Kehadiran mahasantri pada sesi ini sudah tercatat. Gunakan fitur Koreksi Presensi.' });
       return;
@@ -4716,44 +4738,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const activity = dataset.activities.find((a) => a.id === session.activityId);
-    const activityDate = activity?.date || new Date().toISOString().slice(0, 10);
-    const scopedStudents = dataset.students.filter(
-      (s) =>
-        s.coachingStatus === 'AKTIF' &&
-        (session.scopeFloorId === 'ALL'
-          ? !session.scopeDormitoryId || session.scopeDormitoryId === 'ALL' || s.dormitoryId === session.scopeDormitoryId
-          : s.floorId === session.scopeFloorId)
-    );
-    const sessionRecords = dataset.attendances.filter((a) => a.sessionId === session.id);
-
-    let alpaCount = 0;
-    let izinCount = 0;
-    for (const stu of scopedStudents) {
-      const recon = reconcileUnmarkedStudentStatus(stu.id, session.activityId, activityDate, sessionRecords, dataset.permissionRequests);
-      if (!recon.alreadyMarked && recon.reconciledStatus && recon.method) {
-        dataset.attendances.unshift({
-          id: `att_${session.id}_${stu.id}`,
-          sessionId: session.id,
-          activityId: session.activityId,
-          studentId: stu.id,
-          userId: stu.userId,
-          studentName: stu.fullName,
-          nim: stu.nim,
-          floorId: stu.floorId,
-          status: recon.reconciledStatus,
-          method: recon.method,
-          recordedAt: new Date().toISOString(),
-          recordedBy: actor.id,
-          note: recon.method === 'REKONSILIASI_IZIN' ? 'Terintegrasi dari izin yang disetujui.' : 'Tidak tercatat hadir hingga sesi ditutup.',
-        });
-        if (recon.reconciledStatus === 'ALPA') alpaCount += 1;
-        else izinCount += 1;
-      }
-    }
-
-    session.status = 'RECONCILED';
-    session.activeToken = '';
+    session.closedAt = new Date().toISOString();
+    const { izinCount, alpaCount } = reconcileSessionAttendance(dataset, session, actor.id);
     appendAudit(
       actor,
       'QR_SESSION_CLOSED_RECONCILED',
@@ -4761,6 +4747,92 @@ export function createApiApp(): express.Express {
       `Menutup & rekonsiliasi sesi ${session.activityTitle} (${session.scopeFloorName}): ${izinCount} izin/sakit, ${alpaCount} alpa.`
     );
     res.json({ session, reconciled: { izinCount, alpaCount } });
+  });
+
+  // Pengajuan Izin/Sakit manual oleh Mudabbir/Mudabbirah (izin tidak diajukan lewat aplikasi).
+  // Hanya untuk mahasantri lantai binaannya, paling lambat 1 jam setelah presensi ditutup,
+  // dan diputuskan oleh Musyrif (mahasantri putra) / Musyrifah (mahasantri putri) yang lebih dulu memproses.
+  app.post('/api/qr/excuses', requireAuth, requireRoles('MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    const session = dataset.attendanceSessions.find((s) => s.id === req.body?.sessionId);
+    const student = dataset.students.find((s) => s.id === req.body?.studentId);
+    const newStatus = req.body?.status;
+    const reason = sanitizePlainText(req.body?.reason ?? '', 300);
+    if (!session || !student) {
+      res.status(404).json({ error: 'Sesi presensi atau mahasantri tidak ditemukan.' });
+      return;
+    }
+    if (newStatus !== 'IZIN' && newStatus !== 'SAKIT') {
+      res.status(400).json({ error: 'Status yang dapat diajukan hanya IZIN atau SAKIT.' });
+      return;
+    }
+    if (reason.length < 5) {
+      res.status(400).json({ error: 'Keterangan izin/sakit wajib diisi (min. 5 karakter).' });
+      return;
+    }
+    const studentInSession =
+      session.scopeFloorId === 'ALL'
+        ? !session.scopeDormitoryId || session.scopeDormitoryId === 'ALL' || student.dormitoryId === session.scopeDormitoryId
+        : student.floorId === session.scopeFloorId;
+    if (!actor.scopeFloorId || student.floorId !== actor.scopeFloorId || !studentInSession) {
+      res.status(403).json({ error: 'Pengajuan hanya dapat dilakukan untuk mahasantri pada lantai binaan Anda dalam sesi ini.' });
+      return;
+    }
+    if (student.coachingStatus !== 'AKTIF') {
+      res.status(400).json({ error: 'Status pembinaan mahasantri sudah tidak aktif.' });
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs > getSessionClosedAtMs(session) + MANUAL_EXCUSE_GRACE_MS) {
+      res.status(409).json({ error: 'Batas pengajuan izin/sakit manual sudah lewat (1 jam setelah presensi ditutup).' });
+      return;
+    }
+    const occurrenceRecord = findOccurrenceAttendance(dataset, session, student.id);
+    if (occurrenceRecord && occurrenceRecord.status !== 'ALPA') {
+      res.status(409).json({ error: `Kehadiran mahasantri pada kegiatan ini sudah tercatat (${occurrenceRecord.status}).` });
+      return;
+    }
+    const pending = dataset.attendanceCorrections.find(
+      (c) => c.kind === 'IZIN_MANUAL' && c.status === 'MENUNGGU' && c.sessionId === session.id && c.studentId === student.id
+    );
+    if (pending) {
+      res.status(409).json({ error: 'Pengajuan izin/sakit untuk mahasantri ini masih menunggu persetujuan Musyrif/Musyrifah.' });
+      return;
+    }
+
+    const corr: AttendanceCorrection = {
+      id: `corr_${crypto.randomBytes(5).toString('hex')}`,
+      kind: 'IZIN_MANUAL',
+      attendanceId: occurrenceRecord?.id ?? '',
+      sessionId: session.id,
+      activityId: session.activityId,
+      studentId: student.id,
+      studentName: student.fullName,
+      studentGender: student.gender,
+      floorId: student.floorId,
+      activityTitle: session.activityTitle,
+      previousStatus: occurrenceRecord?.status ?? 'BELUM_TERCATAT',
+      newStatus,
+      reason,
+      requestedBy: actor.fullName,
+      requestedById: actor.id,
+      status: 'MENUNGGU',
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    dataset.attendanceCorrections.unshift(corr);
+
+    const approverCategory = student.gender === 'PUTRI' ? 'MUSYRIFAH' : 'MUSYRIF';
+    for (const u of dataset.users) {
+      if (u.status !== 'ACTIVE' || u.role !== 'PENGASUH' || u.staffCategory !== approverCategory) continue;
+      pushNotification(
+        u.id,
+        `Pengajuan ${newStatus} manual: ${student.fullName}`,
+        `${actor.fullName} mengajukan ${newStatus} untuk ${student.fullName} (${student.nim}) pada ${session.activityTitle}. Keterangan: ${reason}`,
+        'PRESENSI'
+      );
+    }
+    appendAudit(actor, 'MANUAL_EXCUSE_REQUEST', 'ATTENDANCE', `Pengajuan ${newStatus} manual untuk ${student.fullName} pada ${session.activityTitle}: ${reason}.`);
+    res.status(201).json({ correction: corr });
   });
 
   // Attendance Correction Request & Approval
@@ -4772,6 +4844,12 @@ export function createApiApp(): express.Express {
 
     if (!attendance || !['HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'ALPA'].includes(newStatus) || reason.length < 5) {
       res.status(400).json({ error: 'Data presensi, status baru, dan alasan koreksi (min 5 karakter) wajib valid.' });
+      return;
+    }
+    if (actor.role === 'MUDABBIR' && (newStatus === 'IZIN' || newStatus === 'SAKIT')) {
+      res.status(403).json({
+        error: 'Izin/Sakit dari Mudabbir/Mudabbirah diajukan melalui Pengajuan Izin/Sakit Manual dan memerlukan persetujuan Musyrif/Musyrifah.',
+      });
       return;
     }
 
@@ -4802,6 +4880,67 @@ export function createApiApp(): express.Express {
       return;
     }
     const approve = Boolean(req.body?.approve);
+
+    if (corr.kind === 'IZIN_MANUAL') {
+      const approverCategory = corr.studentGender === 'PUTRI' ? 'MUSYRIFAH' : 'MUSYRIF';
+      if (actor.staffCategory !== approverCategory) {
+        res.status(403).json({
+          error: `Pengajuan izin/sakit manual mahasantri ${corr.studentGender === 'PUTRI' ? 'putri hanya dapat diputuskan oleh Musyrifah' : 'putra hanya dapat diputuskan oleh Musyrif'}.`,
+        });
+        return;
+      }
+      const session = dataset.attendanceSessions.find((s) => s.id === corr.sessionId);
+      const student = dataset.students.find((s) => s.id === corr.studentId);
+      const occurrenceRecord = session ? findOccurrenceAttendance(dataset, session, corr.studentId) : undefined;
+      if (approve && occurrenceRecord && occurrenceRecord.status !== 'ALPA') {
+        res.status(409).json({ error: `Kehadiran mahasantri sudah tercatat ${occurrenceRecord.status}; pengajuan tidak dapat disetujui.` });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      corr.status = approve ? 'DISETUJUI' : 'DITOLAK';
+      corr.approvedBy = actor.fullName;
+      corr.approvedById = actor.id;
+      corr.resolvedAt = nowIso;
+      corr.resolutionNote = sanitizePlainText(req.body?.note ?? '', 300) || undefined;
+      if (approve) {
+        const note = `${corr.newStatus} manual oleh ${corr.requestedBy}, disetujui ${actor.fullName}: ${corr.reason}`;
+        if (occurrenceRecord) {
+          occurrenceRecord.status = corr.newStatus;
+          occurrenceRecord.note = note;
+          corr.attendanceId = occurrenceRecord.id;
+        } else if (session && student) {
+          const record: AttendanceRecord = {
+            id: `att_${session.id}_${student.id}`,
+            sessionId: session.id,
+            activityId: session.activityId,
+            studentId: student.id,
+            userId: student.userId,
+            studentName: student.fullName,
+            nim: student.nim,
+            floorId: student.floorId,
+            status: corr.newStatus,
+            method: 'MANUAL_OTORISASI',
+            recordedAt: nowIso,
+            recordedBy: corr.requestedById || actor.id,
+            note,
+          };
+          dataset.attendances.unshift(record);
+          corr.attendanceId = record.id;
+        }
+      }
+      if (corr.requestedById) {
+        pushNotification(
+          corr.requestedById,
+          `Pengajuan ${corr.newStatus} ${corr.studentName} ${approve ? 'disetujui' : 'ditolak'}`,
+          `${actor.fullName} ${approve ? 'menyetujui' : 'menolak'} pengajuan ${corr.newStatus} untuk ${corr.studentName} pada ${corr.activityTitle}.`,
+          'PRESENSI'
+        );
+      }
+      appendAudit(actor, 'MANUAL_EXCUSE_RESOLVED', 'ATTENDANCE', `Pengajuan ${corr.newStatus} manual ${corr.studentName} ${corr.status} oleh ${actor.fullName}.`);
+      res.json({ correction: corr });
+      return;
+    }
+
     corr.status = approve ? 'DISETUJUI' : 'DITOLAK';
     corr.approvedBy = actor.fullName;
     corr.resolvedAt = new Date().toISOString();

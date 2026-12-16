@@ -22,6 +22,7 @@ import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { findOngoingActivityWindow } from '../lib/activityWindow';
+import { getSessionClosedAtMs, MANUAL_EXCUSE_GRACE_MS } from '../lib/attendanceReconcile';
 
 /** Menerjemahkan kegagalan aktivasi kamera menjadi alasan yang jelas bagi mahasantri */
 function describeCameraError(err: unknown): string {
@@ -67,6 +68,7 @@ export default function QrAttendancePage() {
   const isPengasuh = user?.role === 'PENGASUH';
   const canOpenSession = ['PENGASUH', 'MUDABBIR'].includes(user?.role || '');
   const canApproveCorrection = user?.role === 'PENGASUH';
+  const isMudabbir = user?.role === 'MUDABBIR';
 
   const [tab, setTab] = useState<'LIVE' | 'RIWAYAT' | 'KOREKSI'>('LIVE');
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
@@ -85,6 +87,10 @@ export default function QrAttendancePage() {
   const [corrForm, setCorrForm] = useState({ attendanceId: '', newStatus: 'HADIR', reason: '' });
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatusFilter, setHistoryStatusFilter] = useState('ALL');
+
+  // Pengajuan izin/sakit manual Mudabbir (disetujui Musyrif/Musyrifah)
+  const [excuseModal, setExcuseModal] = useState(false);
+  const [excuseForm, setExcuseForm] = useState({ sessionId: '', studentId: '', status: 'IZIN', reason: '' });
 
   // Close session confirm dialog
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
@@ -342,6 +348,33 @@ export default function QrAttendancePage() {
     }
   }
 
+  // Sesi lantai binaan yang masih dapat diajukan izin/sakit manual (berjalan atau maks. 1 jam setelah ditutup)
+  const mudabbirFloor = isMudabbir ? dataset.floors.find((f) => f.id === user.scopeFloorId) : undefined;
+  const excuseSessions = mudabbirFloor
+    ? dataset.attendanceSessions.filter((s) => {
+        const coversFloor =
+          s.scopeFloorId === mudabbirFloor.id ||
+          (s.scopeFloorId === 'ALL' && (!s.scopeDormitoryId || s.scopeDormitoryId === 'ALL' || s.scopeDormitoryId === mudabbirFloor.dormitoryId));
+        return coversFloor && Date.parse(s.openedAt) <= nowMs && nowMs <= getSessionClosedAtMs(s) + MANUAL_EXCUSE_GRACE_MS;
+      })
+    : [];
+  const excuseStudents = mudabbirFloor
+    ? dataset.students.filter((s) => s.floorId === mudabbirFloor.id && s.coachingStatus === 'AKTIF')
+    : [];
+
+  async function handleSubmitExcuse(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/qr/excuses', { method: 'POST', body: JSON.stringify(excuseForm) });
+      await refreshState();
+      setExcuseModal(false);
+      setExcuseForm({ sessionId: '', studentId: '', status: 'IZIN', reason: '' });
+      pushToast('success', 'Pengajuan izin/sakit dikirim dan menunggu persetujuan Musyrif/Musyrifah.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin/sakit.');
+    }
+  }
+
   async function handleResolveCorrection(id: string, approve: boolean) {
     try {
       await apiFetch(`/api/qr/corrections/${id}/resolve`, {
@@ -378,6 +411,19 @@ export default function QrAttendancePage() {
           >
             <Plus className="w-3.5 h-3.5" />
             Buka Sesi Presensi Baru
+          </button>
+        )}
+        {isMudabbir && mudabbirFloor && (
+          <button
+            type="button"
+            onClick={() => {
+              setExcuseForm({ sessionId: excuseSessions[0]?.id || '', studentId: '', status: 'IZIN', reason: '' });
+              setExcuseModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#005F99] bg-white border border-[#005F99] rounded-lg hover:bg-sky-50 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Ajukan Izin/Sakit Manual
           </button>
         )}
       </div>
@@ -837,6 +883,11 @@ export default function QrAttendancePage() {
                     <p className="text-[11px] text-[#64748B]">{c.activityTitle}</p>
                   </td>
                   <td className="py-2.5 px-3 font-mono">
+                    {c.kind === 'IZIN_MANUAL' && (
+                      <p className="font-sans text-[11px] font-semibold text-[#B45309]">
+                        Izin/Sakit Manual · {c.studentGender === 'PUTRI' ? 'Musyrifah' : 'Musyrif'}
+                      </p>
+                    )}
                     {c.previousStatus} → <strong className="text-[#005F99]">{c.newStatus}</strong>
                   </td>
                   <td className="py-2.5 px-3">
@@ -846,7 +897,13 @@ export default function QrAttendancePage() {
                   <td className="py-2.5 px-3"><StatusText status={c.status} /></td>
                   {canApproveCorrection && (
                     <td className="py-2.5 px-3 text-right">
-                      {c.status === 'MENUNGGU' ? (
+                      {c.status === 'MENUNGGU' &&
+                      c.kind === 'IZIN_MANUAL' &&
+                      user.staffCategory !== (c.studentGender === 'PUTRI' ? 'MUSYRIFAH' : 'MUSYRIF') ? (
+                        <span className="text-[#64748B]">
+                          Menunggu {c.studentGender === 'PUTRI' ? 'Musyrifah' : 'Musyrif'}
+                        </span>
+                      ) : c.status === 'MENUNGGU' ? (
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
@@ -979,9 +1036,14 @@ export default function QrAttendancePage() {
             >
               <option value="HADIR">HADIR</option>
               <option value="TERLAMBAT">TERLAMBAT</option>
-              <option value="IZIN">IZIN</option>
-              <option value="SAKIT">SAKIT</option>
+              {!isMudabbir && <option value="IZIN">IZIN</option>}
+              {!isMudabbir && <option value="SAKIT">SAKIT</option>}
             </select>
+            {isMudabbir && (
+              <p className="text-[11px] text-[#64748B] mt-1">
+                Izin/Sakit diajukan melalui tombol <strong>Ajukan Izin/Sakit Manual</strong> dan disetujui Musyrif/Musyrifah.
+              </p>
+            )}
           </div>
           <div>
             <label className="block font-medium mb-1">Alasan Kendala Perangkat / Jaringan</label>
@@ -1017,8 +1079,8 @@ export default function QrAttendancePage() {
             >
               <option value="HADIR">HADIR</option>
               <option value="TERLAMBAT">TERLAMBAT</option>
-              <option value="IZIN">IZIN</option>
-              <option value="SAKIT">SAKIT</option>
+              {!isMudabbir && <option value="IZIN">IZIN</option>}
+              {!isMudabbir && <option value="SAKIT">SAKIT</option>}
               <option value="ALPA">ALPA</option>
             </select>
           </div>
@@ -1039,6 +1101,94 @@ export default function QrAttendancePage() {
             </button>
             <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
               Kirim Pengajuan Koreksi
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Pengajuan Izin/Sakit Manual (Mudabbir/Mudabbirah) */}
+      <Modal open={excuseModal} title="Ajukan Izin/Sakit Manual" onClose={() => setExcuseModal(false)} maxWidth="max-w-md">
+        <form onSubmit={handleSubmitExcuse} className="space-y-4 text-xs">
+          <p className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[#475569] leading-relaxed">
+            Untuk mahasantri lantai binaan yang izin/sakit tanpa pengajuan di aplikasi. Dapat diajukan selama presensi
+            berlangsung hingga <strong>1 jam setelah presensi ditutup</strong>, lalu diputuskan oleh{' '}
+            <strong>Musyrif</strong> (mahasantri putra) atau <strong>Musyrifah</strong> (mahasantri putri).
+          </p>
+          <div>
+            <label htmlFor="excuse-session" className="block font-medium mb-1">Kegiatan / Sesi Presensi</label>
+            {excuseSessions.length > 0 ? (
+              <select
+                id="excuse-session"
+                required
+                value={excuseForm.sessionId}
+                onChange={(e) => setExcuseForm({ ...excuseForm, sessionId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                {excuseSessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.activityTitle} · {formatDateTimeWita(s.openedAt)}
+                    {s.status === 'OPEN' ? ' (berlangsung)' : ' (ditutup)'}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p role="alert" className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-[#92400E]">
+                Tidak ada presensi yang masih dapat diajukan (berlangsung atau ditutup kurang dari 1 jam lalu).
+              </p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="excuse-student" className="block font-medium mb-1">Mahasantri</label>
+            <select
+              id="excuse-student"
+              required
+              value={excuseForm.studentId}
+              onChange={(e) => setExcuseForm({ ...excuseForm, studentId: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">-- Pilih Mahasantri --</option>
+              {excuseStudents.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.nim} — {s.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="excuse-status" className="block font-medium mb-1">Status</label>
+            <select
+              id="excuse-status"
+              value={excuseForm.status}
+              onChange={(e) => setExcuseForm({ ...excuseForm, status: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="IZIN">IZIN</option>
+              <option value="SAKIT">SAKIT</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="excuse-reason" className="block font-medium mb-1">Keterangan</label>
+            <textarea
+              id="excuse-reason"
+              required
+              minLength={5}
+              rows={3}
+              value={excuseForm.reason}
+              onChange={(e) => setExcuseForm({ ...excuseForm, reason: e.target.value })}
+              placeholder="contoh: Sakit demam sejak pagi, dirawat di kamar"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setExcuseModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={excuseSessions.length === 0}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Kirim Pengajuan
             </button>
           </div>
         </form>

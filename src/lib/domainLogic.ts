@@ -286,14 +286,33 @@ export function canTransitionEvaluationStatus(
 }
 
 /**
+ * Izin yang disetujui hanya berlaku bila masa izinnya menutup SELURUH waktu presensi kegiatan,
+ * dari jam mulai kegiatan sampai jam penutupan presensi. Bila mahasantri sudah kembali
+ * (izin selesai) sebelum presensi ditutup, izin tidak lagi menutup kegiatan tersebut.
+ */
+export function doesPermissionCoverPresence(
+  perm: Pick<PermissionRequest, 'status' | 'startTime' | 'endTime' | 'returnedAt'>,
+  presence: { startMs: number; endMs: number }
+): boolean {
+  if (perm.status !== 'DISETUJUI' && perm.status !== 'SELESAI') return false;
+  const startMs = Date.parse(perm.startTime);
+  let endMs = Date.parse(perm.endTime);
+  const returnedMs = perm.returnedAt ? Date.parse(perm.returnedAt) : NaN;
+  if (Number.isFinite(returnedMs) && returnedMs < endMs) endMs = returnedMs;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return false;
+  return startMs <= presence.startMs && endMs >= presence.endMs;
+}
+
+/**
  * Reconciles unmarked eligible students when a session closes:
- * - Approved permission covering the activity -> IZIN (or SAKIT if type is Izin Sakit)
- * - Unapproved permission does NOT grant IZIN -> becomes ALPA
+ * - Approved permission covering the whole presence window -> IZIN (or SAKIT if type is Izin Sakit)
+ * - Otherwise (no permission, unapproved, or only partly covering) -> ALPA
+ * `existingRecords` berisi catatan mahasantri untuk kegiatan yang sama pada hari pelaksanaan yang sama.
  */
 export function reconcileUnmarkedStudentStatus(
   studentId: string,
   activityId: string,
-  activityDate: string,
+  presence: { startMs: number; endMs: number },
   existingRecords: AttendanceRecord[],
   permissions: PermissionRequest[]
 ): { alreadyMarked: boolean; reconciledStatus?: AttendanceStatus; method?: 'REKONSILIASI_IZIN' | 'REKONSILIASI_ALPA' } {
@@ -302,14 +321,7 @@ export function reconcileUnmarkedStudentStatus(
     return { alreadyMarked: true };
   }
 
-  const approvedPerm = permissions.find((p) => {
-    if (p.studentId !== studentId) return false;
-    if (p.status !== 'DISETUJUI' && p.status !== 'SELESAI') return false;
-    if (p.affectedActivityIds.includes(activityId)) return true;
-    const startDay = p.startTime.slice(0, 10);
-    const endDay = p.endTime.slice(0, 10);
-    return activityDate >= startDay && activityDate <= endDay;
-  });
+  const approvedPerm = permissions.find((p) => p.studentId === studentId && doesPermissionCoverPresence(p, presence));
 
   if (approvedPerm) {
     const isSick = approvedPerm.type.toLowerCase().includes('sakit');

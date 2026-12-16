@@ -418,13 +418,15 @@ test('Session reconciliation grants IZIN only for approved permissions and ALPA 
     updatedAt: '',
   };
 
-  const unapprovedResult = reconcileUnmarkedStudentStatus('stu_001', 'act_1', '2026-12-02', [], [pendingPerm]);
+  // Presensi kegiatan 10:00-11:00 UTC berada sepenuhnya di dalam masa izin 08:00-18:00 UTC
+  const presence = { startMs: Date.parse('2026-12-02T10:00:00.000Z'), endMs: Date.parse('2026-12-02T11:00:00.000Z') };
+  const unapprovedResult = reconcileUnmarkedStudentStatus('stu_001', 'act_1', presence, [], [pendingPerm]);
   assert.equal(unapprovedResult.reconciledStatus, 'ALPA');
 
   const approvedResult = reconcileUnmarkedStudentStatus(
     'stu_001',
     'act_1',
-    '2026-12-02',
+    presence,
     [],
     [{ ...pendingPerm, status: 'DISETUJUI' }]
   );
@@ -1393,9 +1395,9 @@ test('19 Ma’had activity categories merge cleanly into legacy datasets and sch
   assert.equal(empty.attendanceSessions[0].scopeDormitoryId, 'dorm_putra');
   assert.equal(empty.attendanceSessions[0].status, 'OPEN');
 
-  // After end (06:35 WITA) -> auto SELESAI & auto CLOSED session
+  // After end (06:35 WITA) -> auto SELESAI & session auto-closed and reconciled
   const afterMs = Date.parse('2026-12-08T06:35:00+08:00');
   assert.equal(syncScheduledActivitiesAndSessions(empty, TEST_SECRET, afterMs), true);
   assert.equal(empty.activities[0].status, 'SELESAI');
-  assert.equal(empty.attendanceSessions[0].status, 'CLOSED');
+  assert.equal(empty.attendanceSessions[0].status, 'RECONCILED'); // ditutup & direkap otomatis
 });
