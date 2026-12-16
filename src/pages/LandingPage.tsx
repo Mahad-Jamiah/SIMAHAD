@@ -11,7 +11,6 @@ import {
   MapPin,
   Menu,
   Phone,
-  Smartphone,
   Users,
   X,
 } from 'lucide-react';
@@ -59,10 +58,6 @@ const SERVICE_ITEMS = [
 
 export default function LandingPage() {
   const { publicOverview, user } = useSimahad();
-  // Tombol unduh APK disembunyikan bila halaman sudah dibuka dari dalam aplikasi (mode standalone)
-  const [isStandaloneApp] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches
-  );
   const navigate = useNavigate();
 
   const [viewMode, setViewMode] = useState<LandingViewMode>('BERANDA');
@@ -235,16 +230,6 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!isStandaloneApp && (
-              <a
-                href="/unduh/android"
-                aria-label="Unduh Aplikasi Android"
-                className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-sm font-semibold text-[#005F99] bg-white border border-[#005F99] rounded-lg hover:bg-sky-50 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#005F99]"
-              >
-                <Smartphone className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Unduh Aplikasi Android</span>
-              </a>
-            )}
             <button
               type="button"
               onClick={() => navigate(user ? '/app' : '/login')}
