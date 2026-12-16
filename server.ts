@@ -5043,6 +5043,11 @@ export function createApiApp(): express.Express {
       });
       return;
     }
+    if (sessionNeedsMudabbirCheckIn(actor, session)) {
+      const activityLocation = dataset.activities.find((a) => a.id === session.activityId)?.location ?? 'kegiatan';
+      res.status(403).json({ error: `Lakukan ceklok di lokasi kegiatan (${activityLocation}) terlebih dahulu sebelum mencatat presensi manual.` });
+      return;
+    }
     const existing = findOccurrenceAttendance(dataset, session, student.id);
     if (existing) {
       res.status(409).json({ error: 'Kehadiran mahasantri pada sesi ini sudah tercatat. Gunakan fitur Koreksi Presensi.' });
