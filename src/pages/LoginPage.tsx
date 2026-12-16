@@ -343,58 +343,39 @@ export default function LoginPage() {
   }
 
   const inst = publicOverview?.institution;
+  const heroSrc = (inst?.heroBannerDataUrl || '').trim() || null;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col lg:flex-row">
-      {/* Left Institutional Marine-Ocean Blue Panel (mahad.uinkendari.ac.id palette) */}
-      <div className="lg:w-5/12 bg-gradient-to-br from-[#093F69] via-[#055A92] to-[#0075BA] text-white p-8 lg:p-12 flex flex-col justify-between gap-10">
-        <div className="space-y-8">
-          <Link to="/" className="inline-flex items-center gap-2 text-xs font-medium text-sky-100/90 hover:text-white">
+      {/* Panel kiri: foto lembaga dengan sapaan singkat */}
+      <div className="relative lg:w-5/12 overflow-hidden bg-[#093F69] text-white">
+        {heroSrc && (
+          <img
+            src={heroSrc}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        )}
+        <div className="absolute inset-0 bg-[#093F69]/80" aria-hidden="true" />
+        <div className="relative h-full p-8 lg:p-12 flex flex-col justify-between gap-8 lg:gap-10">
+          <Link to="/" className="inline-flex items-center gap-2 text-xs font-medium text-sky-100/90 hover:text-white w-fit">
             <ArrowLeft className="w-4 h-4" />
-            Kembali ke Beranda SIMA’HAD
+            Kembali ke Beranda
           </Link>
 
-          <div className="flex items-center gap-3.5">
+          <div className="space-y-4">
             <InstitutionLogo logoDataUrl={inst?.logoDataUrl} size="lg" />
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">{inst?.appName || 'SIMA’HAD'}</h1>
-              <p className="text-xs text-[#EDC72A]">{inst?.unitName || 'UPT. Ma’had Al-Jami’ah'}</p>
-              <p className="text-xs text-sky-100/90">{inst?.parentInstitution || 'Universitas Islam Negeri Kendari'}</p>
-            </div>
-          </div>
-
-          <div className="space-y-4 pt-6 border-t border-white/20">
-            <p className="text-xs font-semibold text-[#EDC72A]">Satu Akun untuk Seluruh Peran</p>
-            <h2 className="text-2xl font-bold leading-snug">Satu Pintu Masuk untuk Seluruh Civitas Ma’had</h2>
-            <p className="text-sm text-sky-100/90 leading-relaxed">
-              Masukkan NIP, Nomor Identitas, NIM, atau Email terdaftar Anda. Sistem akan mengenali peran secara otomatis dari database dan langsung mengarahkan ke dashboard yang sesuai.
+            <h1 className="font-display text-3xl font-bold leading-tight">Assalamu’alaikum.</h1>
+            <p className="text-sm text-sky-100/90 leading-relaxed max-w-sm">
+              Silakan masuk ke {inst?.appName || 'SIMA’HAD'} dengan akun yang sudah terdaftar.
             </p>
-            <div className="pt-2 space-y-2 text-xs text-sky-100/90">
-              <p className="flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
-                <span>
-                  <strong className="text-white">Mudir, Sekretaris &amp; Pengasuh (ASN):</strong> Login menggunakan <strong>NIP</strong> terdaftar.
-                </span>
-              </p>
-              <p className="flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
-                <span>
-                  <strong className="text-white">Pengasuh (Non-ASN), Musyrif/Musyrifah &amp; Mudabbir/ah:</strong> Gunakan <strong>NIM</strong> (untuk Mudabbir/ah), <strong>NIP / Nomor Identitas lain</strong>, atau Email terdaftar.
-                </span>
-              </p>
-              <p className="flex items-start gap-2">
-                <Users className="w-4 h-4 text-[#EDC72A] shrink-0 mt-0.5" />
-                <span>
-                  <strong className="text-white">Mahasantri (Ma’had Putra &amp; Ma’had Putri):</strong> Gunakan <strong>NIM</strong> atau Email terdaftar.
-                </span>
-              </p>
-            </div>
           </div>
-        </div>
 
-        <div className="space-y-2 text-xs text-sky-100/85 border-t border-white/20 pt-6">
-          <p>Belum memiliki akun? Gunakan menu <strong>Daftar Akun</strong>; pendaftaran otomatis masuk ke antrean verifikasi Administrator UPT. Ma’had.</p>
-          <p>Lupa kata sandi? Ajukan pemulihan melalui menu <strong>Lupa Sandi</strong> untuk verifikasi resmi Administrator.</p>
+          <p className="text-xs font-semibold text-[#F4D654]">
+            {inst?.unitName || 'UPT. Ma’had Al-Jami’ah'} · {inst?.parentInstitution || 'Universitas Islam Negeri Kendari'}
+          </p>
         </div>
       </div>
 
@@ -449,16 +430,14 @@ export default function LoginPage() {
               {/* VIEW 1: LOGIN & BOOTSTRAP */}
               {authModeView === 'LOGIN' && (
                 <>
-                  <div className="space-y-1">
-                    <h2 className="text-xl font-bold text-[#093F69]">
-                      {showBootstrapForm ? 'Inisialisasi Sandi Super Admin Pertama' : 'Login SIMA’HAD'}
-                    </h2>
-                    <p className="text-xs text-[#64748B] leading-relaxed">
-                      {showBootstrapForm
-                        ? 'Tetapkan kata sandi awal yang kuat (min. 8 karakter) untuk mengaktifkan login manual lokal.'
-                        : 'Masukkan NIP, Nomor Identitas, NIM, atau Email terdaftar Anda. Peran dan dashboard akan dideteksi otomatis.'}
-                    </p>
-                  </div>
+                  {showBootstrapForm && (
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-bold text-[#093F69]">Inisialisasi Sandi Super Admin Pertama</h2>
+                      <p className="text-xs text-[#64748B] leading-relaxed">
+                        Tetapkan kata sandi awal yang kuat (min. 8 karakter) untuk mengaktifkan login manual lokal.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Firebase Google Auth Button */}
                   <button
@@ -986,6 +965,30 @@ export default function LoginPage() {
               )}
             </div>
           </div>
+
+          {/* Bantuan masuk: aturan identitas login per peran */}
+          <details className="group bg-white border border-slate-200 rounded-xl px-5 py-3.5 text-xs text-[#475569]">
+            <summary className="cursor-pointer list-none flex items-center justify-between gap-2 font-semibold text-[#005F99]">
+              <span>Bantuan masuk: pakai NIM, NIP, atau email?</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
+            </summary>
+            <div className="pt-3 space-y-2 leading-relaxed">
+              <p className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
+                <span><strong className="text-[#1E293B]">Mudir, Sekretaris &amp; Pengasuh (ASN):</strong> masuk menggunakan <strong>NIP</strong> terdaftar.</span>
+              </p>
+              <p className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
+                <span><strong className="text-[#1E293B]">Pengasuh (Non-ASN), Musyrif/Musyrifah &amp; Mudabbir/ah:</strong> gunakan <strong>NIM</strong> (untuk Mudabbir/ah), <strong>NIP / Nomor Identitas lain</strong>, atau email terdaftar.</span>
+              </p>
+              <p className="flex items-start gap-2">
+                <Users className="w-4 h-4 text-[#005F99] shrink-0 mt-0.5" />
+                <span><strong className="text-[#1E293B]">Mahasantri (Ma’had Putra &amp; Ma’had Putri):</strong> gunakan <strong>NIM</strong> atau email terdaftar.</span>
+              </p>
+              <p className="pt-2 border-t border-slate-100">Belum memiliki akun? Gunakan menu <strong>Daftar Akun</strong>; pendaftaran masuk ke antrean verifikasi Administrator UPT. Ma’had.</p>
+              <p>Lupa kata sandi? Ajukan pemulihan melalui menu <strong>Lupa Sandi</strong> untuk diverifikasi Administrator.</p>
+            </div>
+          </details>
 
           {/* Dev/Demo Simulation Accounts Panel (Strictly Hidden in Production) */}
           {simulationEnabled && demoAccounts.length > 0 && (

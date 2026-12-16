@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   Clock,
   LogIn,
   Mail,
@@ -14,7 +15,8 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
-import { MahadProfileSection } from '../components/MahadProfileSection';
+import { MahadProfileSection, type ProfileSectionFilter } from '../components/MahadProfileSection';
+import { ROLE_GUIDES, type RoleGuideId } from '../lib/guideContent';
 import HadithOfTheDay from '../components/HadithOfTheDay';
 import { buildPublicGovernanceDirectory } from '../lib/mahadProfile';
 import {
@@ -24,12 +26,38 @@ import {
 
 type LandingViewMode = 'BERANDA' | 'PROFIL' | 'PANDUAN' | 'TENTANG';
 
+const PROFILE_MENU: { id: Exclude<ProfileSectionFilter, 'SEMUA'>; label: string; hint: string }[] = [
+  { id: 'PROFIL', label: 'Profil UPT. Ma’had', hint: 'Sejarah, visi, misi, dan tujuan' },
+  { id: 'STRUKTUR', label: 'Struktur Kepengurusan', hint: 'Bagan pimpinan dan pembina' },
+  { id: 'INFORMASI', label: 'Informasi Umum', hint: 'Asrama, kontak, dan jam layanan' },
+];
+
+const GUIDE_MENU_LABELS: Record<RoleGuideId, string> = {
+  UMUM: 'Akses & Umum',
+  MAHASANTRI: 'Mahasantri',
+  MUDABBIR: 'Mudabbir & Mudabbirah',
+  PENGASUH: 'Pengasuh, Musyrif & Musyrifah',
+  PIMPINAN: 'Pimpinan (Mudir & Sekretaris)',
+  ADMIN: 'Admin & Super Admin',
+};
+
+const GUIDE_MENU: { id: RoleGuideId; label: string }[] = ROLE_GUIDES.map((g) => ({
+  id: g.id,
+  label: GUIDE_MENU_LABELS[g.id] ?? g.shortLabel,
+}));
+
 export default function LandingPage() {
   const { publicOverview, user } = useSimahad();
   const navigate = useNavigate();
 
   const [viewMode, setViewMode] = useState<LandingViewMode>('BERANDA');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<'PROFIL' | 'PANDUAN' | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState<'PROFIL' | 'PANDUAN' | null>(null);
+  const [profileSection, setProfileSection] = useState<ProfileSectionFilter>('PROFIL');
+  const [guideRole, setGuideRole] = useState<RoleGuideId>('UMUM');
+  const [guideOpenCount, setGuideOpenCount] = useState(0);
+  const desktopNavRef = useRef<HTMLElement | null>(null);
   const [heroImageFailed, setHeroImageFailed] = useState(false);
 
   const autoAcademicTerm = useMemo(() => computeAutomaticAcademicTerm(), []);
@@ -83,9 +111,42 @@ export default function LandingPage() {
 
   function openTabView(nextMode: LandingViewMode) {
     setMobileMenuOpen(false);
+    setOpenDropdown(null);
     setViewMode(nextMode);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  function openProfileSection(section: ProfileSectionFilter) {
+    setProfileSection(section);
+    openTabView('PROFIL');
+  }
+
+  function openGuideRole(role: RoleGuideId) {
+    setGuideRole(role);
+    setGuideOpenCount((n) => n + 1);
+    openTabView('PANDUAN');
+  }
+
+  useEffect(() => {
+    if (!openDropdown) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (desktopNavRef.current && !desktopNavRef.current.contains(event.target as Node)) setOpenDropdown(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenDropdown(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openDropdown]);
+
+  const navTabClass = (active: boolean) =>
+    `py-1 border-b-2 transition-colors duration-150 whitespace-nowrap shrink-0 inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs ${
+      active ? 'border-[#005F99] text-[#093F69] font-semibold' : 'border-transparent hover:border-[#005F99] hover:text-[#093F69]'
+    }`;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] flex flex-col">
@@ -104,42 +165,57 @@ export default function LandingPage() {
           </button>
 
           <nav
+            ref={desktopNavRef}
             className="hidden md:flex items-center gap-7 text-sm font-medium text-[#334155]"
             aria-label="Navigasi Utama"
           >
             <button
               type="button"
-              onClick={() => openTabView('PROFIL')}
-              aria-current={viewMode === 'PROFIL' ? 'page' : undefined}
-              className={`py-1 border-b-2 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs ${
-                viewMode === 'PROFIL'
-                  ? 'border-[#005F99] text-[#093F69] font-semibold'
-                  : 'border-transparent hover:border-[#005F99] hover:text-[#093F69]'
-              }`}
+              onClick={() => openTabView('BERANDA')}
+              aria-current={viewMode === 'BERANDA' ? 'page' : undefined}
+              className={navTabClass(viewMode === 'BERANDA')}
             >
-              Profil
+              Beranda
             </button>
-            <button
-              type="button"
-              onClick={() => openTabView('PANDUAN')}
-              aria-current={viewMode === 'PANDUAN' ? 'page' : undefined}
-              className={`py-1 border-b-2 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs ${
-                viewMode === 'PANDUAN'
-                  ? 'border-[#005F99] text-[#093F69] font-semibold'
-                  : 'border-transparent hover:border-[#005F99] hover:text-[#093F69]'
-              }`}
-            >
-              Panduan
-            </button>
+            {([
+              { key: 'PROFIL' as const, label: 'Profil', items: PROFILE_MENU.map((m) => ({ id: m.id, label: m.label, hint: m.hint, onSelect: () => openProfileSection(m.id) })) },
+              { key: 'PANDUAN' as const, label: 'Panduan', items: GUIDE_MENU.map((m) => ({ id: m.id, label: m.label, hint: undefined as string | undefined, onSelect: () => openGuideRole(m.id) })) },
+            ]).map((menu) => (
+              <div key={menu.key} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenDropdown((prev) => (prev === menu.key ? null : menu.key))}
+                  aria-expanded={openDropdown === menu.key}
+                  aria-haspopup="menu"
+                  aria-current={viewMode === menu.key ? 'page' : undefined}
+                  className={navTabClass(viewMode === menu.key || openDropdown === menu.key)}
+                >
+                  {menu.label}
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${openDropdown === menu.key ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+                {openDropdown === menu.key && (
+                  <div role="menu" className="absolute left-0 top-full mt-3 w-72 bg-white border border-slate-200 rounded-xl shadow-lg shadow-[#093F69]/10 p-1.5 z-40">
+                    {menu.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={item.onSelect}
+                        className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-slate-50"
+                      >
+                        <span className="block text-sm font-semibold text-[#093F69]">{item.label}</span>
+                        {item.hint && <span className="block text-xs font-normal text-[#64748B]">{item.hint}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
             <button
               type="button"
               onClick={() => openTabView('TENTANG')}
               aria-current={viewMode === 'TENTANG' ? 'page' : undefined}
-              className={`py-1 border-b-2 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005F99] rounded-xs ${
-                viewMode === 'TENTANG'
-                  ? 'border-[#005F99] text-[#093F69] font-semibold'
-                  : 'border-transparent hover:border-[#005F99] hover:text-[#093F69]'
-              }`}
+              className={navTabClass(viewMode === 'TENTANG')}
             >
               Tentang
             </button>
@@ -183,27 +259,48 @@ export default function LandingPage() {
               <li>
                 <button
                   type="button"
-                  onClick={() => openTabView('PROFIL')}
+                  onClick={() => openTabView('BERANDA')}
                   className={`w-full flex items-center justify-between py-3 min-h-[44px] text-sm font-semibold transition-colors ${
-                    viewMode === 'PROFIL' ? 'text-[#005F99]' : 'text-[#093F69] hover:text-[#005F99]'
+                    viewMode === 'BERANDA' ? 'text-[#005F99]' : 'text-[#093F69] hover:text-[#005F99]'
                   }`}
                 >
-                  <span>Profil</span>
+                  <span>Beranda</span>
                   <ArrowRight className="w-4 h-4 text-[#64748B]" aria-hidden="true" />
                 </button>
               </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => openTabView('PANDUAN')}
-                  className={`w-full flex items-center justify-between py-3 min-h-[44px] text-sm font-semibold transition-colors ${
-                    viewMode === 'PANDUAN' ? 'text-[#005F99]' : 'text-[#093F69] hover:text-[#005F99]'
-                  }`}
-                >
-                  <span>Panduan</span>
-                  <ArrowRight className="w-4 h-4 text-[#64748B]" aria-hidden="true" />
-                </button>
-              </li>
+              {([
+                { key: 'PROFIL' as const, label: 'Profil', items: PROFILE_MENU.map((m) => ({ id: m.id, label: m.label, onSelect: () => openProfileSection(m.id) })) },
+                { key: 'PANDUAN' as const, label: 'Panduan', items: GUIDE_MENU.map((m) => ({ id: m.id, label: m.label, onSelect: () => openGuideRole(m.id) })) },
+              ]).map((menu) => (
+                <li key={menu.key}>
+                  <button
+                    type="button"
+                    onClick={() => setMobileExpanded((prev) => (prev === menu.key ? null : menu.key))}
+                    aria-expanded={mobileExpanded === menu.key}
+                    className={`w-full flex items-center justify-between py-3 min-h-[44px] text-sm font-semibold transition-colors ${
+                      viewMode === menu.key ? 'text-[#005F99]' : 'text-[#093F69] hover:text-[#005F99]'
+                    }`}
+                  >
+                    <span>{menu.label}</span>
+                    <ChevronDown className={`w-4 h-4 text-[#64748B] transition-transform ${mobileExpanded === menu.key ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  {mobileExpanded === menu.key && (
+                    <ul className="pb-2 pl-3">
+                      {menu.items.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={item.onSelect}
+                            className="w-full text-left py-2 text-sm text-[#475569] hover:text-[#005F99]"
+                          >
+                            {item.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
               <li>
                 <button
                   type="button"
@@ -301,6 +398,8 @@ export default function LandingPage() {
                 institution={inst}
                 governance={governance}
                 dormitories={dormitories}
+                activeSection={profileSection}
+                onSectionChange={setProfileSection}
               />
             </div>
           </section>
@@ -338,7 +437,7 @@ export default function LandingPage() {
                 </p>
               </div>
 
-              <ApplicationGuideContent />
+              <ApplicationGuideContent key={guideOpenCount} defaultRoleId={guideRole} />
             </div>
           </section>
         )}

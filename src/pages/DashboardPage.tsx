@@ -49,6 +49,27 @@ import { getDefaultRoleGuideId } from '../lib/guideContent';
 import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
 import { formatDateWita } from '../lib/domainLogic';
 
+/** Baris angka ringkas: satu bingkai, 2×2 di HP dan 4 kolom di layar lebar. */
+function StatStrip({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-slate-200 [&>*]:border-slate-200 [&>*:nth-child(2n)]:border-l [&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(n+3)]:border-t-0 lg:[&>*:not(:first-child)]:border-l">
+      {children}
+    </div>
+  );
+}
+
+/** Tanggal Masehi dan Hijriah (WITA) untuk sapaan dashboard. */
+function todayGreetingDate(): string {
+  const now = new Date();
+  const masehi = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' }).format(now);
+  try {
+    const hijri = new Intl.DateTimeFormat('id-ID-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' }).format(now);
+    return `${masehi} · ${hijri}`;
+  } catch {
+    return masehi;
+  }
+}
+
 function StatCard({
   label,
   value,
@@ -59,10 +80,10 @@ function StatCard({
   sub: string;
 }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">
-      <p className="text-xs font-medium text-[#64748B]">{label}</p>
-      <p className="text-2xl font-bold text-[#093F69] tabular-nums">{value}</p>
-      <p className="text-xs text-[#64748B] truncate">{sub}</p>
+    <div className="px-4 sm:px-5 py-4 space-y-1 min-w-0">
+      <p className="text-xs font-medium text-[#64748B] truncate">{label}</p>
+      <p className="font-display text-2xl font-bold text-[#093F69] tabular-nums truncate">{value}</p>
+      <p className="text-[11px] text-[#64748B] truncate">{sub}</p>
     </div>
   );
 }
@@ -147,64 +168,6 @@ export default function DashboardPage() {
 
   const inst = dataset.institution;
 
-  const infoQuickBar = (
-    <>
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-sm font-semibold text-[#093F69]">Pusat Informasi &amp; Bantuan SIMA’HAD</p>
-          <p className="text-xs text-[#64748B]">
-            Baca panduan lengkap penggunaan setiap fitur sesuai peran atau lihat informasi tentang aplikasi dan tim pengembang.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setInfoModal('GUIDE')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#005F99] bg-white border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>Panduan Penggunaan</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setInfoModal('ABOUT')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1E293B] bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"
-          >
-            <Info className="w-4 h-4 text-[#0075BA]" />
-            <span>Tentang Aplikasi</span>
-          </button>
-        </div>
-      </div>
-
-      <Modal
-        open={infoModal === 'GUIDE'}
-        onClose={() => setInfoModal(null)}
-        title="Panduan Penggunaan Aplikasi SIMA’HAD"
-        subtitle="Petunjuk langkah demi langkah berdasarkan peran pengguna"
-        maxWidth="max-w-5xl"
-      >
-        <ApplicationGuideContent compact defaultRoleId={getDefaultRoleGuideId(user.role)} />
-      </Modal>
-
-      <Modal
-        open={infoModal === 'ABOUT'}
-        onClose={() => setInfoModal(null)}
-        title="Tentang Aplikasi & Tim Pengembang"
-        subtitle="Profil sistem dan tim penyusun SIMA’HAD UPT. Ma’had Al-Jami’ah UIN Kendari"
-        maxWidth="max-w-5xl"
-      >
-        <AboutApplicationContent
-          appName={inst.appName}
-          fullName={inst.fullName}
-          unitName={inst.unitName}
-          parentInstitution={inst.parentInstitution}
-          website={inst.website || 'mahad.uinkendari.ac.id'}
-          activeCoachingYear={computeAutomaticAcademicTerm().coachingYear}
-        />
-      </Modal>
-    </>
-  );
-
   // =========================================================================
   // ALUMNI READ-ONLY PORTAL
   // =========================================================================
@@ -234,6 +197,7 @@ export default function DashboardPage() {
         {/* Personal Greeting Header */}
         <div className="bg-gradient-to-r from-[#093F69] via-[#055A92] to-[#0075BA] text-white rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">
+            <p className="text-[11px] text-sky-100/80">{todayGreetingDate()}</p>
             <p className="text-xs font-medium text-[#EDC72A]">Assalamu’alaikum Warahmatullahi Wabarakatuh</p>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{me?.fullName || user.fullName}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200">
@@ -273,7 +237,7 @@ export default function DashboardPage() {
         )}
 
         {/* Personal KPIs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatStrip>
           <StatCard label="Kehadiran Pribadi" value={`${metrics.attendanceRate}%`} sub={`${metrics.totalAtt} catatan sesi`} />
           <StatCard label="Status Pembinaan" value={me?.coachingStatus || 'AKTIF'} sub={me?.kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Reguler'} />
           <StatCard label="Pengajuan Izin" value={dataset.permissionRequests.length} sub={`${metrics.pendingPermissions} menunggu proses`} />
@@ -282,7 +246,7 @@ export default function DashboardPage() {
             value={myExamScore?.averageScore !== null && myExamScore?.averageScore !== undefined ? myExamScore.averageScore : '-'}
             sub={myExamScore?.predicate || 'Belum dinilai'}
           />
-        </div>
+        </StatStrip>
 
         {openSessions.length > 0 && (
           <div className="bg-white border border-[#0075BA]/40 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -353,8 +317,6 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-
-        {infoQuickBar}
       </div>
     );
   }
@@ -370,16 +332,18 @@ export default function DashboardPage() {
     MUDABBIR: 'Dashboard Pendampingan Lantai Binaan, Presensi QR Dinamis, dan Jurnal Harian',
   };
 
+  const ongoingActivity = dataset.activities.find((a) => a.status === 'BERLANGSUNG') ?? null;
+
   return (
     <div className="space-y-6">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-semibold text-[#0075BA]">{user.roleLabel}</p>
-          <h1 className="text-2xl font-bold text-[#093F69] tracking-tight">
-            {user.role === 'PIMPINAN' ? 'Executive Dashboard Pimpinan Ma’had' : 'Ringkasan Pembinaan & Keasramaan'}
-          </h1>
-          <p className="text-sm text-[#64748B]">{roleSubtitle[user.role]}</p>
+          <p className="text-xs text-[#64748B]">{todayGreetingDate()}</p>
+          <h1 className="text-2xl font-bold text-[#093F69] tracking-tight">Assalamu’alaikum, {user.fullName}</h1>
+          <p className="text-sm text-[#64748B]">
+            <span className="font-semibold text-[#0075BA]">{user.roleLabel}</span> · {roleSubtitle[user.role]}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {(user.role === 'MUDABBIR' || user.role === 'PENGASUH' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR') && (
@@ -403,8 +367,30 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Kegiatan yang sedang berlangsung hari ini */}
+      {ongoingActivity && (
+        <div className="bg-white border border-slate-200 border-l-4 border-l-[#EDC72A] rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[#B45309]">Hari ini · sedang berlangsung</p>
+            <p className="text-base font-bold text-[#1E293B] truncate">{ongoingActivity.title}</p>
+            <p className="text-xs text-[#64748B] tabular-nums">
+              {ongoingActivity.startTime}–{ongoingActivity.endTime} WITA · {ongoingActivity.location}
+            </p>
+          </div>
+          {(user.role === 'MUDABBIR' || user.role === 'PENGASUH' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR') && (
+            <Link
+              to="/app/presensi"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#093F69] rounded-lg hover:bg-[#005F99] transition-colors whitespace-nowrap"
+            >
+              <QrCode className="w-4 h-4" />
+              {user.role === 'MUDABBIR' ? 'Ceklok & Buka QR' : 'Buka Presensi'}
+            </Link>
+          )}
+        </div>
+      )}
+
       {/* KPI Strip — 100% Computed from Live Dataset */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <StatStrip>
         <StatCard
           label="Mahasantri Aktif (Cakupan Anda)"
           value={metrics.activeCount}
@@ -425,7 +411,7 @@ export default function DashboardPage() {
           value={metrics.pendingPermissions}
           sub={`Izin diproses · ${metrics.ongoingActivities} kegiatan berlangsung`}
         />
-      </div>
+      </StatStrip>
 
       {/* Secondary Institutional KPIs for Admin & Pimpinan */}
       {(user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN') && (
@@ -597,30 +583,6 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Quick Verification Check for Pimpinan / Pengasuh */}
-      {(user.role === 'PIMPINAN' || user.role === 'PENGASUH') && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className="w-5 h-5 text-[#0075BA] shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm font-semibold text-[#1E293B]">
-                Integritas Data &amp; Audit Trail Terjaga
-              </p>
-              <p className="text-xs text-[#64748B]">
-                Seluruh keputusan persetujuan perizinan, verifikasi jurnal, finalisasi evaluasi, dan disposisi surat tercatat secara permanen pada jejak audit lembaga.
-              </p>
-            </div>
-          </div>
-          <Link
-            to="/app/ujian-wisuda"
-            className="px-4 py-2 text-xs font-semibold text-[#005F99] border border-[#005F99]/30 rounded-lg hover:bg-[#005F99] hover:text-white transition-colors whitespace-nowrap"
-          >
-            Tinjau Ujian Akhir &amp; Wisuda
-          </Link>
-        </div>
-      )}
-
-      {infoQuickBar}
     </div>
   );
 }

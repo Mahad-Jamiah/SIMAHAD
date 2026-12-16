@@ -416,7 +416,7 @@ export default function AppShell() {
                   className={({ isActive }) =>
                     `flex items-center gap-3 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
                       isActive
-                        ? 'bg-[#0075BA] text-white'
+                        ? 'bg-white/12 text-white shadow-[inset_3px_0_0_#EDC72A]'
                         : 'text-slate-300 hover:text-white hover:bg-white/8'
                     }`
                   }
@@ -544,8 +544,7 @@ export default function AppShell() {
                 <span className="text-[#1E293B] font-semibold truncate">{currentTitle}</span>
               </div>
               <p className="hidden sm:block text-[11px] text-[#64748B] truncate">
-                {inst?.activePeriod || 'Semester Ganjil 2025/2026'} ·{' '}
-                {authMode === 'FIREBASE_GOOGLE' ? 'Firebase Google' : 'Autentikasi SIMA’HAD'}
+                {inst?.activePeriod || 'Semester Ganjil 2025/2026'}
               </p>
             </div>
           </div>
