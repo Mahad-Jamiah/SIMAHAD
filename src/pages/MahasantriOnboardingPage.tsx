@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton } from '../components/UiPrimitives';
+import { PhotoCropModal } from '../components/PhotoCropModal';
 import {
   composeSportsInterest,
   ENTRY_HADITH_MEMORIZATION_OPTIONS,
@@ -71,6 +72,7 @@ export default function MahasantriOnboardingPage() {
     return 'dorm_putra';
   }, [myStudent?.dormitoryId, user?.gender]);
 
+  const [cropSource, setCropSource] = useState<string | null>(null);
   const [form, setForm] = useState({
     // Penempatan Asrama
     dormitoryId: '',
@@ -245,7 +247,8 @@ export default function MahasantriOnboardingPage() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setField('photoDataUrl', reader.result);
+        // Buka jendela crop dulu; foto dipakai setelah pengguna menekan "Gunakan Foto".
+        setCropSource(reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -1426,6 +1429,15 @@ export default function MahasantriOnboardingPage() {
           </button>
         </div>
       </form>
+
+      <PhotoCropModal
+        imageSrc={cropSource}
+        onCancel={() => setCropSource(null)}
+        onConfirm={(dataUrl) => {
+          setCropSource(null);
+          setField('photoDataUrl', dataUrl);
+        }}
+      />
     </div>
   );
 }

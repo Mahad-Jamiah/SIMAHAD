@@ -25,6 +25,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { SignatureUploadCard } from '../components/SignatureUploadCard';
+import { PhotoCropModal } from '../components/PhotoCropModal';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import {
   composeSportsInterest,
@@ -377,6 +378,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [cropSource, setCropSource] = useState<{ src: string; autoSave: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('UMUM');
   const [form, setForm] = useState<ProfileFormState>(EMPTY_FORM);
   const [idCardOpen, setIdCardOpen] = useState(false);
@@ -442,14 +444,20 @@ export default function ProfilePage() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        const dataUrl = reader.result;
-        setField('photoDataUrl', dataUrl);
-        if (autoSave) {
-          void persistPhotoImmediately(dataUrl);
-        }
+        // Buka jendela crop dulu; foto disimpan setelah pengguna menekan "Gunakan Foto".
+        setCropSource({ src: reader.result, autoSave });
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  function handleCroppedPhoto(dataUrl: string) {
+    const autoSave = cropSource?.autoSave ?? false;
+    setCropSource(null);
+    setField('photoDataUrl', dataUrl);
+    if (autoSave) {
+      void persistPhotoImmediately(dataUrl);
+    }
   }
 
   async function handleSaveProfile(e: React.FormEvent) {
@@ -1820,6 +1828,12 @@ export default function ProfilePage() {
           onDownloaded={() => pushToast('success', 'Kartu Identitas Mahasantri & QR (PDF) berhasil diunduh.')}
         />
       )}
+
+      <PhotoCropModal
+        imageSrc={cropSource?.src ?? null}
+        onCancel={() => setCropSource(null)}
+        onConfirm={handleCroppedPhoto}
+      />
     </div>
   );
 }

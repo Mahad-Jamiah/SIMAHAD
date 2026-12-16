@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { DynamicOrgChart } from './DynamicOrgChart';
+import { PhotoCropModal } from './PhotoCropModal';
 import {
   ORG_LAYOUT_LABELS,
   ORG_LINK_STYLE_LABELS,
@@ -39,7 +40,7 @@ interface OrgChartStructureEditorProps {
   onResetFromLiveStaff: () => void;
 }
 
-function compressOrgPhotoFile(file: File): Promise<string> {
+function readOrgPhotoFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       reject(new Error('Format foto harus JPG, PNG, atau WEBP.'));
@@ -47,31 +48,7 @@ function compressOrgPhotoFile(file: File): Promise<string> {
     }
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca berkas foto.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Berkas gambar tidak valid.'));
-      img.onload = () => {
-        const size = 160;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Browser tidak mendukung pemrosesan foto.'));
-          return;
-        }
-        // Center-crop to 1:1 square for crisp portrait avatar framing
-        const minDim = Math.min(img.width, img.height);
-        const sx = Math.max(0, (img.width - minDim) / 2);
-        const sy = Math.max(0, (img.height - minDim) / 2);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, size, size);
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        resolve(dataUrl);
-      };
-      img.src = String(reader.result || '');
-    };
+    reader.onload = () => resolve(String(reader.result || ''));
     reader.readAsDataURL(file);
   });
 }
@@ -93,6 +70,7 @@ export function OrgChartStructureEditor({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState<boolean>(true);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoCrop, setPhotoCrop] = useState<{ nodeId: string; memberIdx: number; src: string } | null>(null);
 
   const tree = useMemo(
     () => buildOrgChartTree(nodes, { preserveDrafts: true }),
@@ -123,15 +101,24 @@ export function OrgChartStructureEditor({
     if (!file) return;
     setPhotoError(null);
     try {
-      const compressed = await compressOrgPhotoFile(file);
-      const currentMembers = resolveNodeMembers(node);
-      const nextMembers = currentMembers.map((m, idx) =>
-        idx === memberIdx ? { ...m, photoDataUrl: compressed } : m
-      );
-      updateNodeMembers(node, nextMembers);
+      // Buka jendela crop dulu; foto dipasang setelah pengguna menekan "Gunakan Foto".
+      const src = await readOrgPhotoFile(file);
+      setPhotoCrop({ nodeId: node.id, memberIdx, src });
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : 'Gagal mengunggah foto.');
     }
+  }
+
+  function handleCroppedMemberPhoto(dataUrl: string) {
+    const target = photoCrop;
+    setPhotoCrop(null);
+    if (!target) return;
+    const node = nodes.find((n) => n.id === target.nodeId);
+    if (!node) return;
+    const nextMembers = resolveNodeMembers(node).map((m, idx) =>
+      idx === target.memberIdx ? { ...m, photoDataUrl: dataUrl } : m
+    );
+    updateNodeMembers(node, nextMembers);
   }
 
   function handleKindChange(node: MahadOrgNode, nextKind: MahadOrgNodeKind) {
@@ -720,6 +707,15 @@ export function OrgChartStructureEditor({
           </div>
         )}
       </div>
+
+      <PhotoCropModal
+        imageSrc={photoCrop?.src ?? null}
+        title="Sesuaikan Foto Pejabat"
+        outputSize={320}
+        maxDataUrlLength={150_000}
+        onCancel={() => setPhotoCrop(null)}
+        onConfirm={handleCroppedMemberPhoto}
+      />
     </div>
   );
 }
