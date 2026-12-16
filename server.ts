@@ -466,6 +466,27 @@ function persistAllState(immediate = false): void {
   cloudStore.schedule();
 }
 
+/**
+ * Mencocokkan ulang permohonan lupa sandi yang masih menunggu dengan daftar akun terbaru.
+ * Pencocokan saat permohonan dikirim bisa gagal (data cloud belum selesai dimuat, atau
+ * pendaftaran baru disetujui belakangan), dan akun yang tercocok bisa saja sudah dihapus.
+ * Mengembalikan true bila ada permohonan yang berubah.
+ */
+function refreshPasswordResetMatches(): boolean {
+  let changed = false;
+  for (const r of dataset.passwordResetRequests) {
+    if (r.status !== 'MENUNGGU_VERIFIKASI') continue;
+    const current = r.matchedUserId ? dataset.users.find((u) => u.id === r.matchedUserId) : undefined;
+    const user = current ?? dataset.users.find((u) => matchesLoginIdentifier(u, r.identifier));
+    if (user?.id === r.matchedUserId && user?.fullName === r.matchedUserName && user?.roleLabel === r.matchedUserRole) continue;
+    r.matchedUserId = user?.id;
+    r.matchedUserName = user?.fullName;
+    r.matchedUserRole = user?.roleLabel;
+    changed = true;
+  }
+  return changed;
+}
+
 // Salinan cloud: savedAt diambil dari dokumen penunjuk, sehingga isi yang tidak berubah tidak ditulis ulang.
 cloudStore.attach(() => ({ version: 2, ...buildPersistPayload() }));
 
@@ -1126,7 +1147,9 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     registrationRequests:
       user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' ? dataset.registrationRequests : [],
     passwordResetRequests:
-      user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' ? dataset.passwordResetRequests : [],
+      user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR'
+        ? (refreshPasswordResetMatches() && persistAllState(), dataset.passwordResetRequests)
+        : [],
     auditLogs: visibleAuditLogs,
     tahfidzRecords: visibleTahfidz,
     halaqahGroups: visibleHalaqahGroups,
@@ -1931,6 +1954,8 @@ export function createApiApp(): express.Express {
       success: true,
       createdAt: nowIso,
     });
+    // Simpan permanen segera agar permohonan tidak hilang bila server tertidur/berganti instans.
+    persistAllState(true);
 
     // Generic non-enumerating response (never reveals whether email/NIM exists)
     res.json({
@@ -2143,6 +2168,7 @@ export function createApiApp(): express.Express {
   app.post('/api/admin/password-resets/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const fbToken = extractFirebaseIdToken(req);
+    if (refreshPasswordResetMatches()) persistAllState();
     const resetReq = dataset.passwordResetRequests.find((r) => r.id === req.params.id);
     if (!resetReq || resetReq.status !== 'MENUNGGU_VERIFIKASI') {
       res.status(404).json({ error: 'Permohonan reset sandi tidak ditemukan atau sudah diproses.' });
