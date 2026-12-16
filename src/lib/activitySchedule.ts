@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Activity, ActivityCategory, AttendanceSession, SimahadDataset } from '../types/simahad.ts';
 import { generateDynamicQrToken, QR_ROTATION_TTL_MS } from './qrTokenEngine.ts';
+import { computeActivityWindowWitaMs, doesActivityOccurOnDate, witaDateYmd } from './activityWindow.ts';
 
 export const DEFAULT_MAHAD_ACTIVITY_CATEGORIES: ActivityCategory[] = [
   { id: 'cat_salat', name: 'Salat Berjamaah & Qiyamul Lail', mandatoryDefault: true, active: true },
@@ -44,46 +45,7 @@ export function mergeDefaultActivityCategories(existing: ActivityCategory[] | un
   return list;
 }
 
-export function witaDateYmd(nowMs = Date.now()): string {
-  const wita = new Date(nowMs + 8 * 3600 * 1000);
-  const y = wita.getUTCFullYear();
-  const m = String(wita.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(wita.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-export function computeActivityWindowWitaMs(
-  dateYmd: string,
-  startTime: string,
-  endTime: string
-): { startMs: number; endMs: number } | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateYmd)) return null;
-  if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) return null;
-  const startMs = Date.parse(`${dateYmd}T${startTime}:00+08:00`);
-  let endMs = Date.parse(`${dateYmd}T${endTime}:00+08:00`);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
-  if (endMs <= startMs) {
-    endMs += 24 * 3600 * 1000;
-  }
-  return { startMs, endMs };
-}
-
-export function doesActivityOccurOnDate(
-  act: Pick<Activity, 'date' | 'recurrence'>,
-  targetDateYmd: string
-): boolean {
-  if (!act.date || !/^\d{4}-\d{2}-\d{2}$/.test(act.date)) return false;
-  if (act.recurrence === 'HARIAN') {
-    return targetDateYmd >= act.date;
-  }
-  if (act.recurrence === 'MINGGUAN') {
-    if (targetDateYmd < act.date) return false;
-    const baseDow = new Date(`${act.date}T00:00:00Z`).getUTCDay();
-    const targetDow = new Date(`${targetDateYmd}T00:00:00Z`).getUTCDay();
-    return baseDow === targetDow;
-  }
-  return act.date === targetDateYmd;
-}
+export { computeActivityWindowWitaMs, doesActivityOccurOnDate, findOngoingActivityWindow, witaDateYmd } from './activityWindow.ts';
 
 /**
  * Automatically activates attendance sessions when a scheduled activity reaches its WITA date & time window,
@@ -102,10 +64,9 @@ export function syncScheduledActivitiesAndSessions(
     if (sess.status !== 'OPEN') continue;
     const closesAtMs = Date.parse(sess.closesAt);
     if (Number.isFinite(closesAtMs) && nowMs >= closesAtMs) {
-      if (sess.openedBy === 'system_scheduler') {
-        sess.status = 'CLOSED';
-        changed = true;
-      }
+      // Sesi otomatis maupun yang diterbitkan Mudabbir/Pengasuh ditutup tepat pada batas waktunya
+      sess.status = 'CLOSED';
+      changed = true;
       continue;
     }
     const expiresAtMs = Date.parse(sess.tokenExpiresAt);

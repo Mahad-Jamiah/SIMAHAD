@@ -21,6 +21,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
+import { findOngoingActivityWindow } from '../lib/activityWindow';
 
 /** Menerjemahkan kegagalan aktivasi kamera menjadi alasan yang jelas bagi mahasantri */
 function describeCameraError(err: unknown): string {
@@ -73,7 +74,7 @@ export default function QrAttendancePage() {
 
   // Open new session modal
   const [openModal, setOpenModal] = useState(false);
-  const [newSessionForm, setNewSessionForm] = useState({ activityId: '', scopeFloorId: '', durationMinutes: 90 });
+  const [newSessionForm, setNewSessionForm] = useState({ activityId: '', scopeFloorId: '' });
 
   // Manual fallback attendance modal
   const [manualModal, setManualModal] = useState(false);
@@ -175,21 +176,30 @@ export default function QrAttendancePage() {
     ? dataset.attendances.filter((a) => a.sessionId === activeSession.id)
     : [];
 
+  // Hanya kegiatan yang sedang berlangsung (jam mulai s.d. jam selesai) yang dapat diterbitkan QR-nya
+  const ongoingActivities = dataset.activities
+    .map((a) => ({ activity: a, window: findOngoingActivityWindow(a, nowMs) }))
+    .filter((x): x is { activity: typeof x.activity; window: { startMs: number; endMs: number } } => x.window !== null);
+
   async function handleOpenSession(e: React.FormEvent) {
     e.preventDefault();
+    const activityId = newSessionForm.activityId || ongoingActivities[0]?.activity.id;
+    if (!activityId) {
+      pushToast('error', 'Tidak ada kegiatan yang sedang berlangsung. QR hanya dapat diterbitkan selama jam kegiatan.');
+      return;
+    }
     try {
       const res = await apiFetch<{ session: { id: string } }>('/api/qr/sessions', {
         method: 'POST',
         body: JSON.stringify({
-          activityId: newSessionForm.activityId || dataset!.activities[0]?.id,
+          activityId,
           scopeFloorId: newSessionForm.scopeFloorId || (isPengasuh ? 'ALL' : eligibleFloorsForUser[0]?.id),
-          durationMinutes: newSessionForm.durationMinutes,
         }),
       });
       await refreshState();
       setSelectedSessionId(res.session.id);
       setOpenModal(false);
-      pushToast('success', 'Sesi presensi QR Code dinamis (20 menit) berhasil dibuka.');
+      pushToast('success', 'QR presensi diterbitkan dan berlaku hingga jam selesai kegiatan.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal membuka sesi QR.');
     }
@@ -359,9 +369,8 @@ export default function QrAttendancePage() {
             type="button"
             onClick={() => {
               setNewSessionForm({
-                activityId: dataset.activities[0]?.id || '',
+                activityId: ongoingActivities[0]?.activity.id || '',
                 scopeFloorId: isPengasuh ? 'ALL' : eligibleFloorsForUser[0]?.id || '',
-                durationMinutes: 90,
               });
               setOpenModal(true);
             }}
@@ -870,21 +879,25 @@ export default function QrAttendancePage() {
       <Modal open={openModal} title="Buka Sesi Presensi QR Code Dinamis" onClose={() => setOpenModal(false)} maxWidth="max-w-md">
         <form onSubmit={handleOpenSession} className="space-y-4 text-xs">
           <div>
-            <label className="block font-medium mb-1">Kegiatan Pembinaan</label>
-            <select
-              required
-              value={newSessionForm.activityId}
-              onChange={(e) => setNewSessionForm({ ...newSessionForm, activityId: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-            >
-              {dataset.activities
-                .filter((a) => a.status !== 'DIBATALKAN')
-                .map((a) => (
+            <label className="block font-medium mb-1">Kegiatan yang Sedang Berlangsung</label>
+            {ongoingActivities.length > 0 ? (
+              <select
+                required
+                value={newSessionForm.activityId}
+                onChange={(e) => setNewSessionForm({ ...newSessionForm, activityId: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                {ongoingActivities.map(({ activity: a }) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} ({a.date} {a.startTime}) · {a.status}
+                    {a.title} ({a.startTime}–{a.endTime} WITA)
                   </option>
                 ))}
-            </select>
+              </select>
+            ) : (
+              <p role="alert" className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-[#92400E]">
+                Tidak ada kegiatan yang sedang berlangsung. QR presensi hanya dapat diterbitkan selama jam kegiatan.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="qr-scope-select" className="block font-medium mb-1">
@@ -912,22 +925,18 @@ export default function QrAttendancePage() {
                 : 'Mudabbir/Mudabbirah hanya menyediakan QR Presensi khusus mahasantri pada lantai binaannya.'}
             </p>
           </div>
-          <div>
-            <label className="block font-medium mb-1">Durasi Sesi (Menit)</label>
-            <input
-              type="number"
-              min={20}
-              max={240}
-              value={newSessionForm.durationMinutes}
-              onChange={(e) => setNewSessionForm({ ...newSessionForm, durationMinutes: Number(e.target.value) })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
-            />
-          </div>
+          <p className="text-[11px] text-[#64748B]">
+            QR berlaku hingga jam selesai kegiatan dan otomatis tertutup setelahnya.
+          </p>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOpenModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
               Batal
             </button>
-            <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg">
+            <button
+              type="submit"
+              disabled={ongoingActivities.length === 0}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               Terbitkan QR Dinamis
             </button>
           </div>

@@ -80,10 +80,14 @@ import {
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
 import {
+  computeActivityWindowWitaMs,
+  doesActivityOccurOnDate,
+  findOngoingActivityWindow,
   mergeDefaultActivityCategories,
   reconcileEditedActivitySchedule,
   removeActivityFromDataset,
   syncScheduledActivitiesAndSessions,
+  witaDateYmd,
 } from './src/lib/activitySchedule.ts';
 import { buildGraduationOutputRecord, validateGraduationOutputInput } from './src/lib/alumniOutput.ts';
 import { NightlyBackupService } from './server/nightlyBackup.ts';
@@ -4391,11 +4395,26 @@ export function createApiApp(): express.Express {
     const actor = req.currentUser!;
     const activityId = String(req.body?.activityId ?? '');
     const rawScopeFloorId = String(req.body?.scopeFloorId || (actor.role === 'PENGASUH' ? 'ALL' : actor.scopeFloorId || ''));
-    const durationMinutes = Math.max(20, Math.min(240, Number(req.body?.durationMinutes) || 90));
 
     const activity = dataset.activities.find((a) => a.id === activityId);
     if (!activity) {
       res.status(404).json({ error: 'Kegiatan pembinaan tidak ditemukan.' });
+      return;
+    }
+
+    // QR hanya dapat diterbitkan selama jam kegiatan berlangsung; sesi berakhir tepat pada jam selesai kegiatan
+    const nowMs = Date.now();
+    const activityWindow = findOngoingActivityWindow(activity, nowMs);
+    if (!activityWindow) {
+      const todayWindow = doesActivityOccurOnDate(activity, witaDateYmd(nowMs))
+        ? computeActivityWindowWitaMs(witaDateYmd(nowMs), activity.startTime, activity.endTime)
+        : null;
+      const notStarted = activity.status !== 'DIBATALKAN' && todayWindow && nowMs < todayWindow.startMs;
+      res.status(409).json({
+        error: notStarted
+          ? `Waktu presensi kegiatan ini belum dimulai. QR dapat diterbitkan mulai pukul ${activity.startTime} WITA.`
+          : 'Waktu presensi kegiatan ini sudah berakhir atau kegiatan tidak dijadwalkan saat ini. QR tidak dapat diterbitkan.',
+      });
       return;
     }
 
@@ -4427,8 +4446,7 @@ export function createApiApp(): express.Express {
       resolvedFloorName = floor.name;
     }
 
-    const nowMs = Date.now();
-    const closesAtMs = nowMs + durationMinutes * 60 * 1000;
+    const closesAtMs = activityWindow.endMs;
     const sessionId = `sess_${crypto.randomBytes(6).toString('hex')}`;
     const generated = generateDynamicQrToken({
       sessionId,
