@@ -27,12 +27,15 @@ import { StudentIdCardModal } from '../components/StudentIdCardModal';
 import { SignatureUploadCard } from '../components/SignatureUploadCard';
 import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
 import {
+  composeSportsInterest,
+  ENTRY_HADITH_MEMORIZATION_OPTIONS,
+  ENTRY_QURAN_MEMORIZATION_OPTIONS,
   FOREIGN_LANGUAGE_OPTIONS,
   formatForeignLanguages,
   formatHadithMemorization,
   formatQuranMemorization,
-  HADITH_MEMORIZATION_OPTIONS,
-  QURAN_MEMORIZATION_OPTIONS,
+  parseSportsInterest,
+  SPORTS_OPTIONS,
   validateParentWhatsappNumbers,
   validateStudentInterests,
 } from '../lib/studentCoachingHelpers';
@@ -124,6 +127,8 @@ interface ProfileFormState {
   foreignLanguages: string[];
   foreignLanguageCustom: string;
   sportsInterest: string;
+  sportsSelected: string[];
+  sportsCustom: string;
   // Photo
   photoDataUrl: string | null;
 }
@@ -174,6 +179,8 @@ const EMPTY_FORM: ProfileFormState = {
   foreignLanguages: [],
   foreignLanguageCustom: '',
   sportsInterest: '',
+  sportsSelected: [],
+  sportsCustom: '',
   photoDataUrl: null,
 };
 
@@ -226,6 +233,8 @@ function buildFormFromBundle(data: ProfileBundle): ProfileFormState {
     foreignLanguages: student?.foreignLanguages || [],
     foreignLanguageCustom: student?.foreignLanguageCustom || '',
     sportsInterest: student?.sportsInterest || '',
+    sportsSelected: parseSportsInterest(student?.sportsInterest).selected,
+    sportsCustom: parseSportsInterest(student?.sportsInterest).custom,
     photoDataUrl: user.photoDataUrl || null,
   };
 }
@@ -451,6 +460,10 @@ export default function ProfilePage() {
       });
       if (!parentCheck.ok) {
         pushToast('error', parentCheck.error);
+        return;
+      }
+      if (form.sportsSelected.includes('Lainnya') && !form.sportsCustom.trim()) {
+        pushToast('error', 'Mohon isi cabang olahraga lainnya pada kolom pengisian manual.');
         return;
       }
       const interestCheck = validateStudentInterests(form, { requireReligiousSelection: false });
@@ -1425,7 +1438,7 @@ export default function ProfilePage() {
                             quranMemorizationCustom: v === 'Lainnya' ? prev.quranMemorizationCustom : '',
                           }))
                         }
-                        options={[...QURAN_MEMORIZATION_OPTIONS]}
+                        options={[...ENTRY_QURAN_MEMORIZATION_OPTIONS]}
                       />
                       {form.quranMemorizationCategory === 'Lainnya' && (
                         <div className="mt-2">
@@ -1452,7 +1465,7 @@ export default function ProfilePage() {
                             hadithMemorizationCustom: v === 'Lainnya' ? prev.hadithMemorizationCustom : '',
                           }))
                         }
-                        options={[...HADITH_MEMORIZATION_OPTIONS]}
+                        options={[...ENTRY_HADITH_MEMORIZATION_OPTIONS]}
                       />
                       {form.hadithMemorizationCategory === 'Lainnya' && (
                         <div className="mt-2">
@@ -1518,13 +1531,62 @@ export default function ProfilePage() {
                       </div>
                     )}
                   </div>
-                  <FormField
-                    id="edit-sports"
-                    label="Bidang Olahraga"
-                    value={form.sportsInterest}
-                    onChange={(v) => setField('sportsInterest', v)}
-                    placeholder="Contoh: Futsal, Bulu Tangkis, Panahan"
-                  />
+                  <div className="space-y-2 text-xs">
+                    <p className="font-medium text-[#1E293B]">Bidang Olahraga</p>
+                    <div className="flex flex-wrap gap-2">
+                      {SPORTS_OPTIONS.map((sport) => {
+                        const checked = form.sportsSelected.includes(sport);
+                        return (
+                          <label
+                            key={sport}
+                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer ${
+                              checked
+                                ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                                : 'border-slate-200 bg-white text-[#1E293B]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setForm((prev) => {
+                                  const sportsSelected = checked
+                                    ? prev.sportsSelected.filter((s) => s !== sport)
+                                    : [...prev.sportsSelected, sport];
+                                  const sportsCustom = sportsSelected.includes('Lainnya') ? prev.sportsCustom : '';
+                                  return {
+                                    ...prev,
+                                    sportsSelected,
+                                    sportsCustom,
+                                    sportsInterest: composeSportsInterest(sportsSelected, sportsCustom),
+                                  };
+                                })
+                              }
+                            />
+                            <span>{sport}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {form.sportsSelected.includes('Lainnya') && (
+                      <div className="pt-1">
+                        <FormField
+                          id="edit-sports-custom"
+                          label="Olahraga Lainnya *"
+                          value={form.sportsCustom}
+                          onChange={(v) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              sportsCustom: v,
+                              sportsInterest: composeSportsInterest(prev.sportsSelected, v),
+                            }))
+                          }
+                          placeholder="Contoh: Sepak Takraw, Tenis Lapangan"
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </>
             ) : (

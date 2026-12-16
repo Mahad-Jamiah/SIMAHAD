@@ -22,6 +22,56 @@ export const HADITH_MEMORIZATION_OPTIONS = [
   'Lainnya',
 ] as const;
 
+/** Pilihan "Tidak Ada" untuk hafalan pada formulir minat & bakat login pertama mahasantri. */
+export const MEMORIZATION_NONE = 'Tidak Ada';
+export const ENTRY_QURAN_MEMORIZATION_OPTIONS = [MEMORIZATION_NONE, ...QURAN_MEMORIZATION_OPTIONS] as const;
+export const ENTRY_HADITH_MEMORIZATION_OPTIONS = [MEMORIZATION_NONE, ...HADITH_MEMORIZATION_OPTIONS] as const;
+
+/** Pilihan cabang olahraga pada formulir minat & bakat login pertama mahasantri. */
+export const SPORTS_OPTIONS = [
+  'Sepak Bola',
+  'Futsal',
+  'Bola Voli',
+  'Bola Basket',
+  'Bulu Tangkis',
+  'Tenis Meja',
+  'Atletik / Lari',
+  'Renang',
+  'Pencak Silat',
+  'Panahan',
+  'Catur',
+  'Lainnya',
+] as const;
+
+/** Menyusun isian bidang olahraga dari pilihan, mis. "Futsal, Bulu Tangkis, Lainnya (Sepak Takraw)". */
+export function composeSportsInterest(selected: string[], custom: string): string {
+  const valid = new Set<string>(SPORTS_OPTIONS as readonly string[]);
+  return SPORTS_OPTIONS.filter((o) => valid.has(o) && selected.includes(o))
+    .map((o) => (o === 'Lainnya' ? (custom.trim() ? `Lainnya (${custom.trim()})` : 'Lainnya') : o))
+    .join(', ');
+}
+
+/** Membaca kembali isian bidang olahraga menjadi pilihan; teks di luar daftar dianggap "Lainnya". */
+export function parseSportsInterest(value?: string): { selected: string[]; custom: string } {
+  let rest = String(value ?? '').trim();
+  const customParts: string[] = [];
+  const lainnya = rest.match(/Lainnya\s*\((.*)\)/);
+  let hasLainnya = /(^|,\s*)Lainnya(\s*\(|\s*,|\s*$)/.test(rest);
+  if (lainnya) {
+    customParts.push(lainnya[1].trim());
+    rest = rest.replace(lainnya[0], '');
+  }
+  const selected = new Set<string>();
+  for (const part of rest.split(',').map((p) => p.trim()).filter(Boolean)) {
+    const known = (SPORTS_OPTIONS as readonly string[]).find((o) => o.toLowerCase() === part.toLowerCase());
+    if (known && known !== 'Lainnya') selected.add(known);
+    else if (part !== 'Lainnya') customParts.push(part);
+  }
+  if (customParts.length > 0) hasLainnya = true;
+  if (hasLainnya) selected.add('Lainnya');
+  return { selected: SPORTS_OPTIONS.filter((o) => selected.has(o)), custom: customParts.filter(Boolean).join(', ') };
+}
+
 export const FOREIGN_LANGUAGE_OPTIONS = [
   'Bahasa Inggris',
   'Bahasa Arab',
@@ -60,14 +110,14 @@ function cleanText(val: unknown, maxLen: number): string {
 
 export function normalizeStudentInterestsInput(input: StudentInterestsInput): NormalizedStudentInterests {
   const rawQuranCat = cleanText(input.quranMemorizationCategory, 40);
-  const quranMemorizationCategory = (QURAN_MEMORIZATION_OPTIONS as readonly string[]).includes(rawQuranCat)
+  const quranMemorizationCategory = (ENTRY_QURAN_MEMORIZATION_OPTIONS as readonly string[]).includes(rawQuranCat)
     ? rawQuranCat
     : '';
   const quranMemorizationCustom =
     quranMemorizationCategory === 'Lainnya' ? cleanText(input.quranMemorizationCustom, 120) : '';
 
   const rawHadithCat = cleanText(input.hadithMemorizationCategory, 40);
-  const hadithMemorizationCategory = (HADITH_MEMORIZATION_OPTIONS as readonly string[]).includes(rawHadithCat)
+  const hadithMemorizationCategory = (ENTRY_HADITH_MEMORIZATION_OPTIONS as readonly string[]).includes(rawHadithCat)
     ? rawHadithCat
     : '';
   const hadithMemorizationCustom =

@@ -17,9 +17,12 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton } from '../components/UiPrimitives';
 import {
+  composeSportsInterest,
+  ENTRY_HADITH_MEMORIZATION_OPTIONS,
+  ENTRY_QURAN_MEMORIZATION_OPTIONS,
   FOREIGN_LANGUAGE_OPTIONS,
-  HADITH_MEMORIZATION_OPTIONS,
-  QURAN_MEMORIZATION_OPTIONS,
+  parseSportsInterest,
+  SPORTS_OPTIONS,
   validateParentWhatsappNumbers,
   validateStudentInterests,
 } from '../lib/studentCoachingHelpers';
@@ -121,6 +124,8 @@ export default function MahasantriOnboardingPage() {
     foreignLanguages: [] as string[],
     foreignLanguageCustom: '',
     sportsInterest: '',
+    sportsSelected: [] as string[],
+    sportsCustom: '',
   });
 
   const [initialized, setInitialized] = useState(false);
@@ -159,6 +164,8 @@ export default function MahasantriOnboardingPage() {
       foreignLanguages: myStudent?.foreignLanguages || [],
       foreignLanguageCustom: myStudent?.foreignLanguageCustom || '',
       sportsInterest: myStudent?.sportsInterest || '',
+      sportsSelected: parseSportsInterest(myStudent?.sportsInterest).selected,
+      sportsCustom: parseSportsInterest(myStudent?.sportsInterest).custom,
       photoDataUrl: user.photoDataUrl || null,
     }));
     setInitialized(true);
@@ -308,6 +315,11 @@ export default function MahasantriOnboardingPage() {
     });
     if (!parentWaCheck.ok) {
       pushToast('error', parentWaCheck.error);
+      return;
+    }
+
+    if (form.sportsSelected.includes('Lainnya') && !form.sportsCustom.trim()) {
+      pushToast('error', 'Mohon isi cabang olahraga lainnya pada kolom pengisian manual.');
       return;
     }
 
@@ -1180,7 +1192,7 @@ export default function MahasantriOnboardingPage() {
                   Jumlah Hafalan Al-Qur’an <span className="text-[#DC2626]">*</span>
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {QURAN_MEMORIZATION_OPTIONS.map((opt) => {
+                  {ENTRY_QURAN_MEMORIZATION_OPTIONS.map((opt) => {
                     const active = form.quranMemorizationCategory === opt;
                     return (
                       <label
@@ -1234,7 +1246,7 @@ export default function MahasantriOnboardingPage() {
                   Jumlah Hafalan Hadits <span className="text-[#DC2626]">*</span>
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {HADITH_MEMORIZATION_OPTIONS.map((opt) => {
+                  {ENTRY_HADITH_MEMORIZATION_OPTIONS.map((opt) => {
                     const active = form.hadithMemorizationCategory === opt;
                     return (
                       <label
@@ -1330,18 +1342,69 @@ export default function MahasantriOnboardingPage() {
             </div>
 
             {/* C. Olahraga */}
-            <div className="space-y-2 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
-              <label htmlFor="ob-sports" className="block font-semibold text-[#093F69]">
-                C. Bidang Olahraga
-              </label>
-              <input
-                id="ob-sports"
-                type="text"
-                value={form.sportsInterest}
-                onChange={(e) => setField('sportsInterest', e.target.value)}
-                placeholder="Tuliskan cabang olahraga yang diminati / dikuasai (contoh: Futsal, Bulu Tangkis, Tenis Meja, Panahan)"
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
-              />
+            <div className="space-y-3 border border-slate-200 rounded-xl p-4 bg-[#F8FAFC]/60">
+              <div>
+                <p className="font-semibold text-[#093F69]">C. Bidang Olahraga</p>
+                <p className="text-[11px] text-[#64748B]">Pilih satu atau lebih cabang olahraga yang diminati atau dikuasai.</p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {SPORTS_OPTIONS.map((sport) => {
+                  const checked = form.sportsSelected.includes(sport);
+                  return (
+                    <label
+                      key={sport}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-[#005F99] bg-[#005F99]/5 text-[#093F69] font-semibold'
+                          : 'border-slate-200 bg-white text-[#1E293B] hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setForm((prev) => {
+                            const sportsSelected = prev.sportsSelected.includes(sport)
+                              ? prev.sportsSelected.filter((s) => s !== sport)
+                              : [...prev.sportsSelected, sport];
+                            const sportsCustom = sportsSelected.includes('Lainnya') ? prev.sportsCustom : '';
+                            return {
+                              ...prev,
+                              sportsSelected,
+                              sportsCustom,
+                              sportsInterest: composeSportsInterest(sportsSelected, sportsCustom),
+                            };
+                          })
+                        }
+                      />
+                      <span>{sport}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {form.sportsSelected.includes('Lainnya') && (
+                <div>
+                  <label htmlFor="ob-sports-custom" className="block font-medium text-[#1E293B] mb-1">
+                    Olahraga Lainnya <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    id="ob-sports-custom"
+                    type="text"
+                    required
+                    maxLength={150}
+                    value={form.sportsCustom}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        sportsCustom: e.target.value,
+                        sportsInterest: composeSportsInterest(prev.sportsSelected, e.target.value),
+                      }))
+                    }
+                    placeholder="Contoh: Sepak Takraw, Tenis Lapangan"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                  />
+                </div>
+              )}
             </div>
           </div>
         </section>
