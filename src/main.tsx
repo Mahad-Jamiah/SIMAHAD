@@ -8,7 +8,7 @@ createRoot(document.getElementById('root')!).render(<App />);
  * Animasi pembuka (#simahad-splash di index.html) ditutup setelah aplikasi tergambar.
  * Ditampilkan minimal sebentar agar animasinya terlihat utuh, bukan sekadar berkedip.
  */
-const SPLASH_MIN_VISIBLE_MS = 1300;
+const SPLASH_MIN_VISIBLE_MS = 2800;
 function hideSplash() {
   const splash = document.getElementById('simahad-splash');
   if (!splash) return;
@@ -18,4 +18,4 @@ function hideSplash() {
     window.setTimeout(() => splash.remove(), 500);
   }, Math.max(0, SPLASH_MIN_VISIBLE_MS - elapsed));
 }
-requestAnimationFrame(() => requestAnimationFrame(hideSplash));
+hideSplash();
