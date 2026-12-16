@@ -62,7 +62,7 @@ test('Pimpinan registration with formatted NIP, approval, and NIP login (plus Ad
     body: JSON.stringify({
       requestedRole: 'PIMPINAN',
       fullName: 'Dr. H. Pimpinan Penguji, M.Ag.',
-      nip: '19760512.200501.1.004',
+      nip: '19000101.200001.1.001',
       email: 'pimpinan.uji@uinkendari.ac.id',
       phone: '085241009911',
       gender: 'PUTRA',
@@ -76,7 +76,7 @@ test('Pimpinan registration with formatted NIP, approval, and NIP login (plus Ad
   const pendingLogin = await apiJson('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({
-      identifier: '197605122005011004',
+      identifier: '190001012000011001',
       password: 'PimpinanPassword123!',
     }),
   });
@@ -111,14 +111,14 @@ test('Pimpinan registration with formatted NIP, approval, and NIP login (plus Ad
   assert.equal(approveRes.status, 200);
   const approvedUser = approveRes.body.user as Record<string, unknown>;
   assert.equal(approvedUser.role, 'PIMPINAN');
-  assert.equal(approvedUser.nip, '197605122005011004');
+  assert.equal(approvedUser.nip, '190001012000011001');
   assert.equal(approvedUser.scopeDormitoryId, undefined);
 
   // 5. Pimpinan logs in with raw digits, dotted NIP, hyphenated NIP, and email
   for (const ident of [
-    '197605122005011004',
-    '19760512.200501.1.004',
-    '19760512-200501-1-004',
+    '190001012000011001',
+    '19000101.200001.1.001',
+    '19000101-200001-1-001',
     'pimpinan.uji@uinkendari.ac.id',
   ]) {
     const loginRes = await apiJson('/api/auth/login', {
@@ -131,7 +131,7 @@ test('Pimpinan registration with formatted NIP, approval, and NIP login (plus Ad
     assert.equal(loginRes.status, 200, `Login failed for identifier ${ident}`);
     const u = loginRes.body.user as Record<string, unknown>;
     assert.equal(u.role, 'PIMPINAN');
-    assert.equal(u.nip, '197605122005011004');
+    assert.equal(u.nip, '190001012000011001');
   }
 
   // 6. Admin directly creates MUDIR with spaced NIP and Mudir logs in using NIP

@@ -731,7 +731,7 @@ export default function LoginPage() {
                             onChange={(e) => setRegForm({ ...regForm, nip: e.target.value })}
                             placeholder={
                               regForm.requestedRole === 'PIMPINAN'
-                                ? 'contoh: 197605122005011004'
+                                ? 'contoh: 190001012000011001'
                                 : 'NIP / kode pegawai'
                             }
                             className="w-full px-3 py-2 font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"

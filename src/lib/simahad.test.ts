@@ -582,14 +582,14 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
   assert.equal(mudirNoNip.valid, false);
 
   const mudirValid = validatePengurusAccountInput(
-    { staffCategory: 'MUDIR', fullName: 'Dr. H. Mudir', nip: '19760512 200501 1 004', password: 'Password123!' },
+    { staffCategory: 'MUDIR', fullName: 'Dr. H. Mudir', nip: '19000101 200001 1 001', password: 'Password123!' },
     { requirePassword: true }
   );
   assert.equal(mudirValid.valid, true);
   assert.equal(mudirValid.resolved?.role, 'PIMPINAN');
   assert.equal(mudirValid.resolved?.employmentStatus, 'ASN');
-  assert.equal(mudirValid.resolved?.nip, '197605122005011004');
-  assert.equal(mudirValid.resolved?.email, 'nip.197605122005011004@pengurus.simahad.internal');
+  assert.equal(mudirValid.resolved?.nip, '190001012000011001');
+  assert.equal(mudirValid.resolved?.email, 'nip.190001012000011001@pengurus.simahad.internal');
 
   // 2. Sekretaris: MUST have valid NIP (ASN)
   const sekNoNip = validatePengurusAccountInput(
@@ -599,7 +599,7 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
   assert.equal(sekNoNip.valid, false);
 
   const sekValid = validatePengurusAccountInput(
-    { staffCategory: 'SEKRETARIS', fullName: 'Hj. Sekretaris', nip: '197809142006042002', password: 'Password123!' },
+    { staffCategory: 'SEKRETARIS', fullName: 'Hj. Sekretaris', nip: '190001022000012002', password: 'Password123!' },
     { requirePassword: true }
   );
   assert.equal(sekValid.valid, true);
@@ -608,13 +608,13 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
 
   // 3a. Pengasuh ASN: MUST have NIP
   const pengasuhAsnNoNip = validatePengurusAccountInput(
-    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', identityNumber: '7471054806920001', password: 'Password123!' },
+    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', identityNumber: '9900010101000001', password: 'Password123!' },
     { requirePassword: true }
   );
   assert.equal(pengasuhAsnNoNip.valid, false);
 
   const pengasuhAsnValid = validatePengurusAccountInput(
-    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', nip: '198403102011011008', password: 'Password123!' },
+    { staffCategory: 'PENGASUH', employmentStatus: 'ASN', fullName: 'Ust. Pengasuh ASN', nip: '190001032000011003', password: 'Password123!' },
     { requirePassword: true }
   );
   assert.equal(pengasuhAsnValid.valid, true);
@@ -627,7 +627,7 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
       employmentStatus: 'NON_ASN',
       fullName: 'Ustzh. Pengasuh Non-ASN',
       identityType: 'NIK',
-      identityNumber: '7471054806920001',
+      identityNumber: '9900010101000001',
       password: 'Password123!',
     },
     { requirePassword: true }
@@ -635,7 +635,7 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
   assert.equal(pengasuhNonAsnValid.valid, true);
   assert.equal(pengasuhNonAsnValid.resolved?.employmentStatus, 'NON_ASN');
   assert.equal(pengasuhNonAsnValid.resolved?.identityType, 'NIK');
-  assert.equal(pengasuhNonAsnValid.resolved?.identityNumber, '7471054806920001');
+  assert.equal(pengasuhNonAsnValid.resolved?.identityNumber, '9900010101000001');
 
   // 4 & 5. Musyrif (Putra) and Musyrifah (Putri)
   const musyrifValid = validatePengurusAccountInput(
@@ -659,18 +659,18 @@ test('Pengurus account validation enforces NIP for Mudir/Sekretaris/Pengasuh ASN
     email: mudirValid.resolved!.email,
     nip: mudirValid.resolved!.nip,
   };
-  assert.equal(matchesLoginIdentifier(mudirUser, '197605122005011004'), true);
-  assert.equal(matchesLoginIdentifier(mudirUser, '19760512 200501 1 004'), true);
-  assert.equal(matchesLoginIdentifier(mudirUser, '19760512-200501-1-004'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '190001012000011001'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '19000101 200001 1 001'), true);
+  assert.equal(matchesLoginIdentifier(mudirUser, '19000101-200001-1-001'), true);
   assert.equal(matchesLoginIdentifier(mudirUser, '999999999999999999'), false);
 
   const nonAsnUser = {
     email: pengasuhNonAsnValid.resolved!.email,
     identityNumber: pengasuhNonAsnValid.resolved!.identityNumber,
   };
-  assert.equal(matchesLoginIdentifier(nonAsnUser, '7471054806920001'), true);
-  assert.equal(matchesLoginIdentifier(nonAsnUser, '7471-0548-0692-0001'), true);
-  assert.equal(inferNonAsnIdentityType('7471054806920001'), 'NIK');
+  assert.equal(matchesLoginIdentifier(nonAsnUser, '9900010101000001'), true);
+  assert.equal(matchesLoginIdentifier(nonAsnUser, '9900-0101-0100-0001'), true);
+  assert.equal(inferNonAsnIdentityType('9900010101000001'), 'NIK');
   assert.equal(inferNonAsnIdentityType('20250101001'), 'NIM');
   assert.equal(inferNonAsnIdentityType('MSF-202501'), 'ID_PENGURUS');
 });
@@ -683,8 +683,8 @@ test('Data protection lock protects Primary Super Admin, registered Pengurus acc
   const realMudir: UserAccount = {
     id: 'usr_a1b2c3d4e5f6',
     uid: 'usr_a1b2c3d4e5f6',
-    email: 'nip.197605122005011004@pengurus.simahad.internal',
-    nip: '197605122005011004',
+    email: 'nip.190001012000011001@pengurus.simahad.internal',
+    nip: '190001012000011001',
     fullName: 'Dr. H. Mudir Asli',
     gender: 'PUTRA',
     phone: '085241000101',
@@ -713,7 +713,7 @@ test('Data protection lock protects Primary Super Admin, registered Pengurus acc
   // Safe reset MUST preserve Primary Super Admin, realMudir, institution settings, logos, and custom dorm image
   const afterReset = buildSafeResetDataset(liveDataset, createEmptyDataset());
   assert.equal(afterReset.users.some((u) => isProtectedPrimarySuperAdmin(u)), true);
-  assert.equal(afterReset.users.some((u) => u.id === realMudir.id && u.nip === '197605122005011004'), true);
+  assert.equal(afterReset.users.some((u) => u.id === realMudir.id && u.nip === '190001012000011001'), true);
   assert.equal(afterReset.institution.appName, 'SIMA’HAD Resmi');
   assert.equal(afterReset.institution.logoDataUrl, 'data:image/png;base64,CUSTOM_LOGO');
   assert.equal(afterReset.institution.heroBannerDataUrl, 'data:image/jpeg;base64,CUSTOM_BANNER');
@@ -1228,17 +1228,17 @@ test('deduplicateUsers & enforceCoreProtectionInvariants collapse duplicate usr_
 });
 
 test('normalizeIdentityCode and Firestore payload mappers handle punctuation NIPs and empty strings', () => {
-  assert.equal(normalizeIdentityCode('19760512.200501.1.004'), '197605122005011004');
-  assert.equal(normalizeIdentityCode('19760512/200501/1/004'), '197605122005011004');
+  assert.equal(normalizeIdentityCode('19000101.200001.1.001'), '190001012000011001');
+  assert.equal(normalizeIdentityCode('19000101/200001/1/001'), '190001012000011001');
 
   const pimpinanCheck = validatePengurusAccountInput(
-    { staffCategory: 'MUDIR', fullName: 'Dr. Pimpinan Dotted', nip: '19760512.200501.1.004', password: 'Password123!' },
+    { staffCategory: 'MUDIR', fullName: 'Dr. Pimpinan Dotted', nip: '19000101.200001.1.001', password: 'Password123!' },
     { requirePassword: true }
   );
   assert.equal(pimpinanCheck.valid, true);
-  assert.equal(pimpinanCheck.resolved?.nip, '197605122005011004');
+  assert.equal(pimpinanCheck.resolved?.nip, '190001012000011001');
   assert.equal(
-    matchesLoginIdentifier({ email: pimpinanCheck.resolved!.email, nip: pimpinanCheck.resolved!.nip }, '19760512.200501.1.004'),
+    matchesLoginIdentifier({ email: pimpinanCheck.resolved!.email, nip: pimpinanCheck.resolved!.nip }, '19000101.200001.1.001'),
     true
   );
 

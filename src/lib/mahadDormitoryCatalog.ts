@@ -170,7 +170,7 @@ export function createMudabbirahLantai4User(nowIso: string): UserAccount {
     id: 'usr_mudabbir_7',
     uid: 'usr_mudabbir_7',
     email: 'mudabbirah.i4@simahad.uinkendari.test',
-    fullName: 'Siti Rahmawati Azzahra',
+    fullName: 'Mudabbirah Contoh Lantai 4 Putri',
     gender: 'PUTRI',
     phone: '08134003007',
     role: 'MUDABBIR',

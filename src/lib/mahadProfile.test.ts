@@ -53,7 +53,7 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
     makeUser({ id: 'usr_super', fullName: 'Super Admin Rahasia', role: 'SUPER_ADMIN', phone: '0811111111' }),
     makeUser({
       id: 'usr_sek',
-      fullName: 'Dra. Hj. St. Halimah, M.Pd.I.',
+      fullName: 'Dr. Sekretaris Contoh, M.Pd.',
       role: 'PIMPINAN',
       staffCategory: 'SEKRETARIS',
       roleLabel: 'Sekretaris UPT. Ma’had Al-Jami’ah',
@@ -61,11 +61,11 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
     }),
     makeUser({
       id: 'usr_mudir',
-      fullName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      fullName: 'Dr. Mudir Contoh, M.Ag.',
       role: 'PIMPINAN',
       staffCategory: 'MUDIR',
       roleLabel: 'Mudir (Kepala UPT. Ma’had Al-Jami’ah)',
-      nip: '197605122005011004',
+      nip: '190001012000011001',
     }),
     makeUser({
       id: 'usr_musyrif',
@@ -111,7 +111,7 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
     }),
     makeUser({
       id: 'usr_op',
-      fullName: 'Andi Rahmatullah, S.Kom.',
+      fullName: 'Operator Contoh, S.Kom.',
       role: 'ADMIN_OPERATOR',
       roleLabel: 'Administrator / Operator',
     }),
@@ -130,7 +130,7 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
 
   const dir = buildPublicGovernanceDirectory(
     {
-      leaderName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      leaderName: 'Dr. Mudir Contoh, M.Ag.',
       leaderTitle: 'Kepala UPT. Ma’had Al-Jami’ah',
       unitName: 'UPT. Ma’had Al-Jami’ah',
     },
@@ -140,9 +140,9 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
   );
 
   assert.equal(dir.leaders.length, 2);
-  assert.equal(dir.leaders[0].fullName, 'Dr. H. Muh. Ikhsan, M.Ag.');
+  assert.equal(dir.leaders[0].fullName, 'Dr. Mudir Contoh, M.Ag.');
   assert.equal(dir.leaders[0].tier, 'MUDIR');
-  assert.equal(dir.leaders[1].fullName, 'Dra. Hj. St. Halimah, M.Pd.I.');
+  assert.equal(dir.leaders[1].fullName, 'Dr. Sekretaris Contoh, M.Pd.');
   assert.equal(dir.leaders[1].tier, 'SEKRETARIS');
   assert.equal(dir.mentorsPutra.length, 1);
   assert.equal(dir.mentorsPutri.length, 1);
@@ -153,7 +153,7 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
   const serialized = JSON.stringify(dir);
   assert.equal(serialized.includes('0811111111'), false);
   assert.equal(serialized.includes('0822222222'), false);
-  assert.equal(serialized.includes('197605122005011004'), false);
+  assert.equal(serialized.includes('190001012000011001'), false);
   assert.equal(serialized.includes('Super Admin Rahasia'), false);
   assert.equal(serialized.includes('Pengasuh Nonaktif'), false);
   assert.equal(serialized.includes('Rizky Mahasantri'), false);
@@ -162,7 +162,7 @@ test('buildPublicGovernanceDirectory orders Mudir before Sekretaris, groups Putr
 test('buildPublicGovernanceDirectory falls back to institution leaderName and supports custom editable org chart', () => {
   const dir = buildPublicGovernanceDirectory(
     {
-      leaderName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+      leaderName: 'Dr. Mudir Contoh, M.Ag.',
       leaderTitle: 'Kepala UPT. Ma’had Al-Jami’ah',
       unitName: 'UPT. Ma’had Al-Jami’ah',
     },
@@ -172,7 +172,7 @@ test('buildPublicGovernanceDirectory falls back to institution leaderName and su
   );
 
   assert.equal(dir.leaders.length, 1);
-  assert.equal(dir.leaders[0].fullName, 'Dr. H. Muh. Ikhsan, M.Ag.');
+  assert.equal(dir.leaders[0].fullName, 'Dr. Mudir Contoh, M.Ag.');
   assert.equal(dir.leaders[0].positionLabel, 'Kepala UPT. Ma’had Al-Jami’ah');
   assert.ok(MAHAD_VISION.length > 30);
   assert.ok(MAHAD_MISSIONS.length >= 4);
@@ -259,8 +259,8 @@ test('buildDefaultOrgChartNodes matches reference hierarchy, excludes individual
     makeUser({ id: 'u_p2', fullName: 'Nina Ayunia Salbiyah, M.Pd.', role: 'PENGASUH', staffCategory: 'PENGASUH', roleLabel: 'Murabbiyah', gender: 'PUTRI', scopeDormitoryId: 'dorm_putri' }),
     makeUser({ id: 'u_m1', fullName: 'Abid Muhaimin, M.Ag.', role: 'PENGASUH', staffCategory: 'MUSYRIF', roleLabel: 'Musyrif', gender: 'PUTRA', scopeDormitoryId: 'dorm_putra' }),
     makeUser({ id: 'u_m2', fullName: 'Rizka Khusnul Khotimah, S.Pd.', role: 'PENGASUH', staffCategory: 'MUSYRIFAH', roleLabel: 'Musyrifah', gender: 'PUTRI', scopeDormitoryId: 'dorm_putri' }),
-    makeUser({ id: 'u_mud_putra', fullName: 'Muhammad Farhan Al-Azhar', role: 'MUDABBIR', gender: 'PUTRA', scopeDormitoryId: 'dorm_putra', scopeFloorId: 'fl_p1' }),
-    makeUser({ id: 'u_mud_putri', fullName: 'Aisyah Khairunnisa', role: 'MUDABBIR', gender: 'PUTRI', scopeDormitoryId: 'dorm_putri', scopeFloorId: 'fl_i1' }),
+    makeUser({ id: 'u_mud_putra', fullName: 'Mudabbir Contoh Lantai 1 Putra', role: 'MUDABBIR', gender: 'PUTRA', scopeDormitoryId: 'dorm_putra', scopeFloorId: 'fl_p1' }),
+    makeUser({ id: 'u_mud_putri', fullName: 'Mudabbirah Contoh Lantai 1 Putri', role: 'MUDABBIR', gender: 'PUTRI', scopeDormitoryId: 'dorm_putri', scopeFloorId: 'fl_i1' }),
   ];
 
   const dir = buildPublicGovernanceDirectory(
@@ -307,8 +307,8 @@ test('buildDefaultOrgChartNodes matches reference hierarchy, excludes individual
 
   // Ensure individual Mudabbir/Mudabbirah names never leak and bureaucratic SK text is absent from card titles/subtitles
   const serialized = JSON.stringify(defaultNodes);
-  assert.equal(serialized.includes('Muhammad Farhan Al-Azhar'), false);
-  assert.equal(serialized.includes('Aisyah Khairunnisa'), false);
+  assert.equal(serialized.includes('Mudabbir Contoh Lantai 1 Putra'), false);
+  assert.equal(serialized.includes('Mudabbirah Contoh Lantai 1 Putri'), false);
   for (const n of defaultNodes) {
     assert.equal(/SK Rektor|Unsur Pimpinan|Unsur Pendukung/i.test(`${n.title} ${n.subtitle || ''}`), false);
   }
@@ -427,8 +427,8 @@ test('createInitialInstitution locks all 15 official UPT. Ma’had names and mer
   for (const officialName of requiredOfficialNames) {
     assert.equal(lockedSerialized.includes(officialName), true, `Missing locked official name: ${officialName}`);
   }
-  assert.equal(lockedSerialized.includes('Muh. Ikhsan'), false);
-  assert.equal(lockedSerialized.includes('St. Halimah'), false);
+  assert.equal(lockedSerialized.includes('Mudir Contoh'), false);
+  assert.equal(lockedSerialized.includes('Sekretaris Contoh'), false);
 
   // Firestore payload mapper emits native Maps & Lists matching blueprint
   const fsPayload = buildFirestoreMahadProfilePayload(seed.mahadProfile);

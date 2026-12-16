@@ -113,7 +113,7 @@ test('published coaching letter builds parent WA plan using Ayah/Ibu onboarding 
     studentNim: '2025010001',
     body: 'Saudara Rizky Nugroho diberikan Surat Peringatan Pertama (SP-1).',
     status: 'DITERBITKAN',
-    signer: { userId: 'usr_pimpinan_1', name: 'Dr. H. Muh. Ikhsan, M.Ag.', title: 'Mudir Ma’had Al-Jami’ah' },
+    signer: { userId: 'usr_pimpinan_1', name: 'Dr. Mudir Contoh, M.Ag.', title: 'Mudir Ma’had Al-Jami’ah' },
     verificationCode: 'VERIFY-SP1-2026',
     issuedAt: '2026-12-08T02:00:00.000Z',
     createdAt: '2026-12-08T01:00:00.000Z',
@@ -139,6 +139,6 @@ test('published coaching letter builds parent WA plan using Ayah/Ibu onboarding 
   assert.match(msg, /Surat Peringatan Pertama \(SP-1\)/);
   assert.match(msg, /B-099\/Un\.23\/UPT\.MA\/PP\.00\.9\/12\/2026/);
   assert.match(msg, /https:\/\/simahad\.uinkendari\.ac\.id\/verifikasi\/VERIFY-SP1-2026/);
-  assert.match(msg, /Dr\. H\. Muh\. Ikhsan, M\.Ag\. \(Mudir Ma’had Al-Jami’ah\)/);
+  assert.match(msg, /Dr\. Mudir Contoh, M\.Ag\. \(Mudir Ma’had Al-Jami’ah\)/);
 });
 

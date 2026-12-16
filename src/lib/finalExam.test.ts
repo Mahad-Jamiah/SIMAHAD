@@ -159,7 +159,7 @@ test('Mudir transcript signing helpers enforce Mudir-only authority, sequential 
   );
 
   const wa = buildTranscriptWaMessage({
-    mudirName: 'Dr. H. Muh. Ikhsan, M.Ag.',
+    mudirName: 'Dr. Mudir Contoh, M.Ag.',
     studentName: 'Rizky Nugroho',
     nim: '2025010001',
     studyProgramName: 'Manajemen Pendidikan Islam',
@@ -168,7 +168,7 @@ test('Mudir transcript signing helpers enforce Mudir-only authority, sequential 
     institution: { unitName: 'UPT. Ma’had Al-Jami’ah' },
     appOrigin: 'https://simahad.uinkendari.ac.id',
   });
-  assert.match(wa, /Dr\. H\. Muh\. Ikhsan/);
+  assert.match(wa, /Dr\. Mudir Contoh/);
   assert.match(wa, /Rizky Nugroho/);
   assert.match(wa, /2025010001/);
   assert.match(wa, /95,6 \(Mumtaz\)/);

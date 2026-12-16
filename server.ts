@@ -1297,7 +1297,7 @@ export function createApiApp(): express.Express {
         'PIMPINAN',
         'Kepala UPT. Ma’had Al-Jami’ah (Mudir)',
         'Executive Dashboard Seluruh Ma’had, Evaluasi & Tanda Tangan Surat',
-        'Dr. H. Muh. Ikhsan, M.Ag.',
+        'Dr. Mudir Contoh, M.Ag.',
         'kepala.mahad@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1305,7 +1305,7 @@ export function createApiApp(): express.Express {
         'PIMPINAN',
         'Sekretaris UPT. Ma’had Al-Jami’ah',
         'Executive Dashboard & Disposisi Persuratan',
-        'Dra. Hj. St. Halimah, M.Pd.I.',
+        'Dr. Sekretaris Contoh, M.Pd.',
         'sekretaris.mahad@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1313,7 +1313,7 @@ export function createApiApp(): express.Express {
         'PENGASUH',
         'Pengasuh Putra (ASN)',
         'Wilayah Ma’had Putra · Persetujuan Izin, Jurnal & Pembinaan Keagamaan',
-        'Ust. Abdul Karim, Lc., M.H.',
+        'Ust. Musyrif Contoh 1, M.Ag.',
         'musyrif.1@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1321,7 +1321,7 @@ export function createApiApp(): express.Express {
         'PENGASUH',
         'Musyrif (Pengasuh Putra Non-ASN)',
         'Wilayah Ma’had Putra · Penguji Tahfidz & Halaqah Tahsin',
-        'Ust. Ahmad Syafii, M.Pd.',
+        'Ust. Musyrif Contoh 2, M.Ag.',
         'musyrif.2@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1329,7 +1329,7 @@ export function createApiApp(): express.Express {
         'PENGASUH',
         'Pengasuh Putri (Non-ASN)',
         'Wilayah Ma’had Putri · Persetujuan Izin, Jurnal & Pembinaan Keagamaan',
-        'Ustzh. Nurhayati, M.Ag.',
+        'Ustzh. Musyrifah Contoh 1, M.Pd.',
         'musyrifah.1@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1337,7 +1337,7 @@ export function createApiApp(): express.Express {
         'PENGASUH',
         'Musyrifah (Pengasuh Putri)',
         'Wilayah Ma’had Putri · Penguji Tahfidz & Kajian Kitab',
-        'Ustzh. Rahmawati Hasan, M.Pd.I.',
+        'Ustzh. Musyrifah Contoh 2, S.Pd.',
         'musyrifah.2@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1345,7 +1345,7 @@ export function createApiApp(): express.Express {
         'MUDABBIR',
         'Mudabbir Lantai 1 Putra',
         'Ma’had Putra · Lantai 1 Putra (Kamar 1–13) · QR Presensi & Mufradat',
-        'Muhammad Farhan Al-Azhar',
+        'Mudabbir Contoh Lantai 1 Putra',
         'mudabbir.p1@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1353,7 +1353,7 @@ export function createApiApp(): express.Express {
         'MUDABBIR',
         'Mudabbirah Lantai 1 Putri',
         'Ma’had Putri · Lantai 1 Putri (Kamar 103–118) · QR Presensi & Mufradat',
-        'Aisyah Khairunnisa',
+        'Mudabbirah Contoh Lantai 1 Putri',
         'mudabbirah.i1@simahad.uinkendari.test'
       ),
       staffEntry(
@@ -1361,7 +1361,7 @@ export function createApiApp(): express.Express {
         'MUDABBIR',
         'Mudabbirah Lantai 4 Putri',
         'Ma’had Putri · Lantai 4 Putri (Kamar 403–413) · QR Presensi & Harian',
-        'Siti Rahmawati Azzahra',
+        'Mudabbirah Contoh Lantai 4 Putri',
         'mudabbirah.i4@simahad.uinkendari.test'
       ),
       putraStudentUser && putraStudentUser.status === 'ACTIVE'
@@ -1411,7 +1411,7 @@ export function createApiApp(): express.Express {
         'ADMIN',
         'Administrator / Operator',
         'Operasional Master Data, Asrama, Kegiatan, Verifikasi Akun & Surat',
-        'Andi Rahmatullah, S.Kom.',
+        'Operator Contoh, S.Kom.',
         'operator@simahad.uinkendari.test'
       ),
       staffEntry(
