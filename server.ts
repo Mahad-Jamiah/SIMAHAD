@@ -2488,10 +2488,10 @@ export function createApiApp(): express.Express {
         }
       }
       if (!user.scopeFloorLockedAt) {
-        const expectedDormitoryId = user.scopeDormitoryId || (user.gender === 'PUTRI' ? 'dorm_putri' : 'dorm_putra');
+        // Pilihan mencakup lantai Ma’had Putra maupun Ma’had Putri; gedung tugas mengikuti lantai yang dipilih
         selfAssignedFloor = dataset.floors.find((f) => f.id === requestedFloorId);
-        if (!selfAssignedFloor || selfAssignedFloor.dormitoryId !== expectedDormitoryId) {
-          res.status(400).json({ error: 'Pilih lantai tugas yang tersedia pada gedung asrama Anda.' });
+        if (!selfAssignedFloor) {
+          res.status(400).json({ error: 'Pilih lantai tugas yang tersedia pada daftar lantai asrama.' });
           return;
         }
       }

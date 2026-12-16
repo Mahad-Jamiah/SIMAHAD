@@ -1529,7 +1529,7 @@ export default function ProfilePage() {
               </>
             ) : (
               /* Staff Edit Fields */
-              <div className="border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="border border-slate-200 rounded-xl p-5 flex flex-col gap-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <FormField
                     id="edit-staff-name"
@@ -1563,12 +1563,15 @@ export default function ProfilePage() {
                   />
                 </div>
                 {user.role === 'MUDABBIR' && (() => {
-                  const assignmentDormitoryId =
-                    user.scopeDormitoryId || (user.gender === 'PUTRI' ? 'dorm_putri' : 'dorm_putra');
-                  const assignmentFloors = (dataset?.floors ?? []).filter((f) => f.dormitoryId === assignmentDormitoryId);
+                  // Daftar pilihan seluruh lantai, dikelompokkan per gedung (Ma’had Putra & Ma’had Putri)
+                  const allFloors = dataset?.floors ?? [];
+                  const dormitoryGroups = (dataset?.dormitories ?? [])
+                    .map((d) => ({ id: d.id, name: d.name, floors: allFloors.filter((f) => f.dormitoryId === d.id) }))
+                    .filter((g) => g.floors.length > 0);
+                  const ungroupedFloors = allFloors.filter((f) => !dormitoryGroups.some((g) => g.id === f.dormitoryId));
                   const lockedFloorName = dataset?.floors.find((f) => f.id === user.scopeFloorId)?.name;
                   return (
-                    <div className="p-4 rounded-lg border border-[#005F99]/20 bg-sky-50/60 space-y-2">
+                    <div className="order-first p-4 rounded-lg border border-[#005F99]/20 bg-sky-50/60 space-y-2">
                       <label htmlFor="edit-staff-floor" className="block text-xs font-semibold text-[#093F69]">
                         Lokasi Penugasan (Lantai Binaan){!user.scopeFloorLockedAt && ' *'}
                       </label>
@@ -1592,7 +1595,16 @@ export default function ProfilePage() {
                             className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
                           >
                             <option value="">-- Pilih lantai tempat Anda bertugas --</option>
-                            {assignmentFloors.map((f) => (
+                            {dormitoryGroups.map((g) => (
+                              <optgroup key={g.id} label={g.name}>
+                                {g.floors.map((f) => (
+                                  <option key={f.id} value={f.id}>
+                                    {f.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                            {ungroupedFloors.map((f) => (
                               <option key={f.id} value={f.id}>
                                 {f.name}
                               </option>
