@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import QRCode from 'qrcode';
 import { Html5Qrcode } from 'html5-qrcode';
 import {
@@ -90,6 +91,7 @@ export default function QrAttendancePage() {
   // Mahasantri camera / token scan state
   const [scanToken, setScanToken] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [scanResult, setScanResult] = useState<{ ok: boolean; message: string } | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerBusyRef = useRef(false);
@@ -256,15 +258,20 @@ export default function QrAttendancePage() {
       return;
     }
     scannerBusyRef.current = true;
+    let timeoutId: number | undefined;
     try {
       await safeStopScanner();
+      // Wadah pemindai wajib terlihat (memiliki lebar) sebelum kamera dinyalakan:
+      // html5-qrcode mengunci lebar video sesuai lebar wadah saat start(), sehingga
+      // wadah tersembunyi menghasilkan video selebar 0px (kamera tidak tampak).
+      flushSync(() => setCameraStarting(true));
       const container = document.getElementById('simahad-qr-reader');
       if (!container) {
         throw new Error('Elemen pemindai tidak ditemukan.');
       }
       const scanner = new Html5Qrcode('simahad-qr-reader');
       scannerRef.current = scanner;
-      await scanner.start(
+      const startPromise = scanner.start(
         { facingMode: 'environment' },
         { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
@@ -275,6 +282,13 @@ export default function QrAttendancePage() {
         },
         () => {}
       );
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(
+          () => reject(new Error('Kamera tidak merespons dalam 15 detik')),
+          15000
+        );
+      });
+      await Promise.race([startPromise, timeoutPromise]);
       setCameraActive(true);
     } catch (err) {
       await safeStopScanner();
@@ -282,6 +296,8 @@ export default function QrAttendancePage() {
       console.error('[SIMAHAD] Gagal mengaktifkan kamera pemindai:', err);
       pushToast('error', describeCameraError(err));
     } finally {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      setCameraStarting(false);
       scannerBusyRef.current = false;
     }
   }
@@ -390,8 +406,11 @@ export default function QrAttendancePage() {
 
             <div className="rounded-lg overflow-hidden bg-slate-50 border border-slate-200 min-h-[160px] flex flex-col items-center justify-center">
               {/* Dedicated empty mount node owned exclusively by Html5Qrcode so React never conflicts with DOM mutations */}
-              <div id="simahad-qr-reader" className={cameraActive ? 'w-full' : 'hidden'} />
-              {!cameraActive && (
+              <div id="simahad-qr-reader" className={cameraActive || cameraStarting ? 'w-full' : 'hidden'} />
+              {cameraStarting && !cameraActive && (
+                <p className="text-xs text-[#64748B] p-3">Menyalakan kamera... izinkan akses kamera bila diminta.</p>
+              )}
+              {!cameraActive && !cameraStarting && (
                 <div className="text-center p-6 space-y-3">
                   <Camera className="w-8 h-8 text-[#0075BA] mx-auto" />
                   <p className="text-xs text-[#64748B]">Gunakan kamera smartphone untuk memindai QR Code dinamis.</p>
