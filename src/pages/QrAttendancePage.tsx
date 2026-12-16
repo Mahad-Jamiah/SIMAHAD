@@ -21,6 +21,29 @@ import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 
+/** Menerjemahkan kegagalan aktivasi kamera menjadi alasan yang jelas bagi mahasantri */
+function describeCameraError(err: unknown): string {
+  const fallbackHint = 'Gunakan kolom token QR di bawah sementara waktu.';
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return `Kamera hanya dapat digunakan bila SIMA’HAD dibuka melalui alamat https://. ${fallbackHint}`;
+  }
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return `Browser ini tidak mendukung akses kamera. Buka SIMA’HAD langsung di Google Chrome atau Safari terbaru (bukan dari dalam aplikasi lain seperti WhatsApp). ${fallbackHint}`;
+  }
+  const text = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '');
+  if (/NotAllowed|Permission|denied|SecurityError/i.test(text)) {
+    return 'Izin kamera ditolak. Izinkan akses kamera untuk situs ini melalui pengaturan browser (ikon gembok/pengaturan situs di bilah alamat), lalu coba lagi.';
+  }
+  if (/NotFound|Overconstrained|not found|no camera|DevicesNotFound/i.test(text)) {
+    return `Kamera tidak ditemukan pada perangkat ini. ${fallbackHint}`;
+  }
+  if (/NotReadable|TrackStart|Could not start|in use/i.test(text)) {
+    return 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi lain yang memakai kamera, lalu coba lagi.';
+  }
+  const detail = text.trim().slice(0, 120);
+  return `Kamera tidak dapat diaktifkan${detail ? ` (${detail})` : ''}. ${fallbackHint}`;
+}
+
 function QrCanvas({ value }: { value: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
@@ -132,6 +155,13 @@ export default function QrAttendancePage() {
     ? Math.max(0, Math.floor((Date.parse(activeSession.tokenExpiresAt) - nowMs) / 1000))
     : 0;
   const countdownText = `${String(Math.floor(remainingSec / 60)).padStart(2, '0')}:${String(remainingSec % 60).padStart(2, '0')}`;
+
+  // Mudabbir/ah dapat menampilkan QR sesi seluruh asrama, tetapi hanya mengelola sesi lantai binaannya sendiri
+  const canManageActiveSession =
+    canOpenSession &&
+    Boolean(activeSession) &&
+    (isPengasuh ||
+      (activeSession!.scopeFloorId !== 'ALL' && activeSession!.scopeFloorId === user.scopeFloorId));
 
   const eligibleFloorsForUser = dataset.floors.filter((f) => {
     if (user.role === 'MUDABBIR') return f.id === user.scopeFloorId;
@@ -246,10 +276,11 @@ export default function QrAttendancePage() {
         () => {}
       );
       setCameraActive(true);
-    } catch {
+    } catch (err) {
       await safeStopScanner();
       setCameraActive(false);
-      pushToast('info', 'Kamera tidak tersedia pada perangkat ini. Gunakan kolom validasi token QR di bawah.');
+      console.error('[SIMAHAD] Gagal mengaktifkan kamera pemindai:', err);
+      pushToast('error', describeCameraError(err));
     } finally {
       scannerBusyRef.current = false;
     }
@@ -554,7 +585,7 @@ export default function QrAttendancePage() {
                   </p>
                 </div>
 
-                {canOpenSession && (
+                {canManageActiveSession && (
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"

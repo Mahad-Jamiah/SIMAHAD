@@ -934,7 +934,14 @@ function buildScopedState(user: UserAccount): SimahadDataset {
       return true;
     }
     if (user.role === 'MUDABBIR') {
-      return sess.scopeFloorId === user.scopeFloorId;
+      if (user.scopeFloorId && sess.scopeFloorId === user.scopeFloorId) return true;
+      // Sesi seluruh mahasantri / seluruh asrama (mis. aktivasi jadwal otomatis) juga mencakup lantai binaan Mudabbir
+      if (sess.scopeFloorId === 'ALL') {
+        const mudabbirDormitoryId =
+          dataset.floors.find((f) => f.id === user.scopeFloorId)?.dormitoryId || user.scopeDormitoryId;
+        return !sess.scopeDormitoryId || sess.scopeDormitoryId === 'ALL' || sess.scopeDormitoryId === mudabbirDormitoryId;
+      }
+      return false;
     }
     // Mahasantri should NEVER receive active raw QR tokens from state payload
     return false;
