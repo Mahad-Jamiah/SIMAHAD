@@ -434,6 +434,20 @@ export default function StudentsPage() {
     }
   }
 
+  async function handleUpdateKip(stu: Student, kipStatus: Student['kipStatus']) {
+    try {
+      await apiFetch(`/api/students/${stu.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ kipStatus }),
+      });
+      await refreshState();
+      setSelectedStudent((prev) => (prev ? { ...prev, kipStatus } : null));
+      pushToast('success', `Status beasiswa ${stu.fullName} diubah menjadi ${kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Non KIP'}.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengubah status beasiswa.');
+    }
+  }
+
   async function handleUpdateStatus(stu: Student, coachingStatus: CoachingStatus) {
     try {
       await apiFetch(`/api/students/${stu.id}`, {
@@ -1030,6 +1044,26 @@ export default function StudentsPage() {
                       }`}
                     >
                       {st.replace(/_/g, ' ')}
+                    </button>
+                  ))}
+                </div>
+                <p className="font-semibold text-[#1E293B] pt-2">Ubah Status Beasiswa KIP Kuliah</p>
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    ['AKTIF_KIP', 'Penerima KIP Kuliah'],
+                    ['NON_KIP', 'Non KIP'],
+                  ] as [Student['kipStatus'], string][]).map(([kip, label]) => (
+                    <button
+                      key={kip}
+                      type="button"
+                      onClick={() => void handleUpdateKip(selectedStudent, kip)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                        selectedStudent.kipStatus === kip
+                          ? 'bg-[#005F99] text-white border-[#005F99]'
+                          : 'bg-white text-[#1E293B] border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {label}
                     </button>
                   ))}
                 </div>

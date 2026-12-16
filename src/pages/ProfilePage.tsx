@@ -84,6 +84,7 @@ interface ProfileFormState {
   scopeFloorId: string;
   // Umum
   phone: string;
+  kipStatus: string;
   birthPlaceDate: string;
   nik: string;
   religion: string;
@@ -140,6 +141,7 @@ const EMPTY_FORM: ProfileFormState = {
   bioNote: '',
   scopeFloorId: '',
   phone: '',
+  kipStatus: '',
   birthPlaceDate: '',
   nik: '',
   religion: 'Islam',
@@ -194,6 +196,7 @@ function buildFormFromBundle(data: ProfileBundle): ProfileFormState {
     // Selama belum terkunci, Mudabbir/ah wajib memilih lantai secara sadar (tidak diisi otomatis)
     scopeFloorId: user.scopeFloorLockedAt ? user.scopeFloorId || '' : '',
     phone: student?.phone || user.phone || '',
+    kipStatus: student?.kipStatus || '',
     birthPlaceDate: student?.birthPlaceDate || '',
     nik: student?.nik || '',
     religion: student?.religion || 'Islam',
@@ -518,6 +521,7 @@ export default function ProfilePage() {
               foreignLanguages: form.foreignLanguages,
               foreignLanguageCustom: form.foreignLanguageCustom,
               sportsInterest: form.sportsInterest,
+              kipStatus: form.kipStatus === 'AKTIF_KIP' || form.kipStatus === 'NON_KIP' ? form.kipStatus : undefined,
             }
           : {
               fullName: form.fullName,
@@ -1119,6 +1123,25 @@ export default function ProfilePage() {
                     <h3 className="text-xs font-semibold text-[#093F69]">1. Informasi Umum &amp; Kontak</h3>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div>
+                      <label htmlFor="edit-kip" className="block text-xs font-medium text-[#1E293B] mb-1">
+                        Status Beasiswa KIP Kuliah
+                      </label>
+                      <select
+                        id="edit-kip"
+                        value={form.kipStatus}
+                        onChange={(e) => setField('kipStatus', e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                      >
+                        {form.kipStatus !== 'AKTIF_KIP' && form.kipStatus !== 'NON_KIP' && (
+                          <option value={form.kipStatus}>
+                            {form.kipStatus === 'EVALUASI' ? 'Dalam Evaluasi KIP Kuliah' : '-- Pilih --'}
+                          </option>
+                        )}
+                        <option value="AKTIF_KIP">Penerima KIP Kuliah</option>
+                        <option value="NON_KIP">Non KIP</option>
+                      </select>
+                    </div>
                     <FormField
                       id="edit-phone"
                       label="Nomor HP / WhatsApp Aktif"

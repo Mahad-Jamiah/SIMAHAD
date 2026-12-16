@@ -789,6 +789,8 @@ export interface AccountRegistrationRequest {
   requestedRole: 'MAHASANTRI' | 'MUDABBIR' | 'PENGASUH' | 'PIMPINAN';
   facultyId?: string;
   studyProgramId?: string;
+  /** Status beasiswa KIP Kuliah yang dipilih mahasantri saat mendaftar akun. */
+  kipStatus?: 'AKTIF_KIP' | 'NON_KIP';
   note?: string;
   status: 'MENUNGGU_VERIFIKASI' | 'DISETUJUI' | 'DITOLAK';
   reviewedBy?: string;

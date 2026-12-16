@@ -348,6 +348,11 @@ export default function AccountVerificationPage() {
                             {fac?.code || '-'} — {prodi?.name || '-'}
                           </p>
                         )}
+                        {reg.requestedRole === 'MAHASANTRI' && reg.kipStatus && (
+                          <p className="text-[11px] font-semibold text-[#005F99]">
+                            {reg.kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Non KIP'}
+                          </p>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-[#1E293B] tabular-nums">{reg.phone}</td>
                       <td className="py-2.5 px-3">

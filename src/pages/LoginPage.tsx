@@ -78,6 +78,7 @@ export default function LoginPage() {
     gender: 'PUTRA' as 'PUTRA' | 'PUTRI',
     facultyId: 'fac_ftik',
     studyProgramId: 'prodi_pai',
+    kipStatus: '' as '' | 'AKTIF_KIP' | 'NON_KIP',
     password: '',
     confirmPassword: '',
     note: '',
@@ -200,6 +201,10 @@ export default function LoginPage() {
       setError('NIP wajib diisi (minimal 8 digit angka) untuk pendaftaran akun Pimpinan.');
       return;
     }
+    if (regForm.requestedRole === 'MAHASANTRI' && !regForm.kipStatus) {
+      setError('Pilih status beasiswa: Penerima KIP Kuliah atau Non KIP.');
+      return;
+    }
     if (regForm.password.length < 8) {
       setError('Kata sandi minimal 8 karakter.');
       return;
@@ -227,6 +232,7 @@ export default function LoginPage() {
             regForm.requestedRole === 'MAHASANTRI'
               ? regForm.studyProgramId || studyPrograms[0]?.id
               : undefined,
+          kipStatus: regForm.requestedRole === 'MAHASANTRI' ? regForm.kipStatus : undefined,
           password: regForm.password,
           note: regForm.note.trim(),
         }),
@@ -246,6 +252,7 @@ export default function LoginPage() {
         gender: 'PUTRA',
         facultyId: 'fac_ftik',
         studyProgramId: 'prodi_pai',
+        kipStatus: '',
         password: '',
         confirmPassword: '',
         note: '',
@@ -806,6 +813,24 @@ export default function LoginPage() {
                                 {p.name} ({p.code})
                               </option>
                             ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label htmlFor="reg-kip" className="block font-medium text-[#1E293B] mb-1">
+                            Status Beasiswa KIP Kuliah <span className="text-[#DC2626]">*</span>
+                          </label>
+                          <select
+                            id="reg-kip"
+                            required
+                            value={regForm.kipStatus}
+                            onChange={(e) =>
+                              setRegForm({ ...regForm, kipStatus: e.target.value as '' | 'AKTIF_KIP' | 'NON_KIP' })
+                            }
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                          >
+                            <option value="">-- Pilih Status Beasiswa --</option>
+                            <option value="AKTIF_KIP">Penerima KIP Kuliah</option>
+                            <option value="NON_KIP">Non KIP</option>
                           </select>
                         </div>
                       </div>

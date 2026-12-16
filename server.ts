@@ -1758,6 +1758,7 @@ export function createApiApp(): express.Express {
     const studyProgramId = sanitizePlainText(body.studyProgramId ?? '', 40);
     const note = sanitizePlainText(body.note ?? '', 250);
     const password = String(body.password ?? '');
+    const kipStatus = body.kipStatus === 'AKTIF_KIP' || body.kipStatus === 'NON_KIP' ? body.kipStatus : undefined;
 
     if (fullName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ error: 'Nama lengkap (min. 3 karakter) dan alamat email valid wajib diisi.' });
@@ -1778,6 +1779,10 @@ export function createApiApp(): express.Express {
     }
     if (password.length < 8) {
       res.status(400).json({ error: 'Kata sandi akun minimal 8 karakter.' });
+      return;
+    }
+    if (requestedRole === 'MAHASANTRI' && !kipStatus) {
+      res.status(400).json({ error: 'Pilih status beasiswa: Penerima KIP Kuliah atau Non KIP.' });
       return;
     }
 
@@ -1828,6 +1833,7 @@ export function createApiApp(): express.Express {
       requestedRole,
       facultyId: requestedRole === 'MAHASANTRI' ? facultyId || dataset.faculties[0]?.id : undefined,
       studyProgramId: requestedRole === 'MAHASANTRI' ? studyProgramId || dataset.studyPrograms[0]?.id : undefined,
+      kipStatus: requestedRole === 'MAHASANTRI' ? kipStatus : undefined,
       note: note || undefined,
       status: 'MENUNGGU_VERIFIKASI',
       createdAt: nowIso,
@@ -2031,7 +2037,7 @@ export function createApiApp(): express.Express {
         cohort: String(new Date().getFullYear()),
         phone: reg.phone,
         email: reg.email,
-        kipStatus: 'AKTIF_KIP',
+        kipStatus: reg.kipStatus || 'AKTIF_KIP',
         entryYear: String(new Date().getFullYear()),
         coachingPeriod: dataset.institution.activePeriod,
         coachingStatus: 'AKTIF',
@@ -2615,6 +2621,7 @@ export function createApiApp(): express.Express {
 
         // Umum (biodata & kontak yang boleh diperbarui mandiri)
         if (body.phone !== undefined) stu.phone = sanitizePlainText(body.phone, 30);
+        if (body.kipStatus === 'AKTIF_KIP' || body.kipStatus === 'NON_KIP') stu.kipStatus = body.kipStatus;
         if (body.birthPlaceDate !== undefined) stu.birthPlaceDate = sanitizePlainText(body.birthPlaceDate, 100);
         if (body.nik !== undefined) stu.nik = sanitizePlainText(body.nik, 24);
         if (body.religion !== undefined) stu.religion = sanitizePlainText(body.religion, 40);
@@ -3745,7 +3752,7 @@ export function createApiApp(): express.Express {
     if (fbToken) {
       runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
     }
-    appendAudit(req.currentUser!, 'UPDATE_STUDENT', 'STUDENT', `Memperbarui data mahasantri ${stu.fullName} (${stu.nim}) — status ${stu.coachingStatus}.`);
+    appendAudit(req.currentUser!, 'UPDATE_STUDENT', 'STUDENT', `Memperbarui data mahasantri ${stu.fullName} (${stu.nim}) — status ${stu.coachingStatus}, beasiswa ${stu.kipStatus === 'NON_KIP' ? 'Non KIP' : stu.kipStatus === 'EVALUASI' ? 'Evaluasi KIP' : 'KIP'}.`);
     res.json({ student: stu });
   });
 
