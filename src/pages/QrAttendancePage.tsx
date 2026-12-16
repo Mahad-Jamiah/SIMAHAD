@@ -21,7 +21,9 @@ import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
-import { findOngoingActivityWindow } from '../lib/activityWindow';
+import { findOngoingActivityWindow, witaDateYmd } from '../lib/activityWindow';
+import { activityRequiresCheckIn, findCheckIn } from '../lib/mudabbirCheckIn';
+import MudabbirCheckInPanel from '../components/MudabbirCheckInPanel';
 import { getSessionClosedAtMs, MANUAL_EXCUSE_GRACE_MS } from '../lib/attendanceReconcile';
 import { createNativeQrDetector, startNativeQrScanner, type NativeQrScannerHandle } from '../lib/nativeQrScanner';
 
@@ -205,6 +207,16 @@ export default function QrAttendancePage() {
   const ongoingActivities = dataset.activities
     .map((a) => ({ activity: a, window: findOngoingActivityWindow(a, nowMs) }))
     .filter((x): x is { activity: typeof x.activity; window: { startMs: number; endMs: number } } => x.window !== null);
+
+  /** Mudabbir wajib ceklok di lokasi kegiatan (bila kegiatan punya titik ceklok) sebelum menerbitkan QR. */
+  function mudabbirMissingCheckIn(activityId: string): boolean {
+    if (!isMudabbir) return false;
+    const entry = ongoingActivities.find((x) => x.activity.id === activityId);
+    if (!entry || !activityRequiresCheckIn(entry.activity)) return false;
+    return !findCheckIn(dataset?.mudabbirCheckIns ?? [], user?.id ?? '', activityId, witaDateYmd(entry.window.startMs));
+  }
+  const selectedOpenActivityId = newSessionForm.activityId || ongoingActivities[0]?.activity.id || '';
+  const openNeedsCheckIn = mudabbirMissingCheckIn(selectedOpenActivityId);
 
   async function handleOpenSession(e: React.FormEvent) {
     e.preventDefault();
@@ -666,6 +678,8 @@ export default function QrAttendancePage() {
         </div>
       )}
 
+      {tab === 'LIVE' && isMudabbir && <MudabbirCheckInPanel nowMs={nowMs} />}
+
       {tab === 'LIVE' && !isMahasantri && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Dynamic QR Generator & Countdown */}
@@ -695,8 +709,20 @@ export default function QrAttendancePage() {
                   </p>
                 </div>
 
-                <QrCanvas value={activeSession.activeToken} />
+                {activeSession.checkInRequired ? (
+                  <div role="alert" className="p-5 rounded-lg border border-amber-300 bg-amber-50 text-center space-y-1">
+                    <Lock className="w-6 h-6 mx-auto text-[#92400E]" />
+                    <p className="text-sm font-bold text-[#92400E]">QR tampil setelah Anda ceklok</p>
+                    <p className="text-xs text-[#92400E]">
+                      Lakukan ceklok di lokasi kegiatan melalui panel <strong>Ceklok Kehadiran</strong> di atas.
+                    </p>
+                  </div>
+                ) : (
+                  <QrCanvas value={activeSession.activeToken} />
+                )}
 
+                {!activeSession.checkInRequired && (
+                <>
                 <div className="flex items-center justify-center gap-2 text-sm font-mono font-bold text-[#005F99] tabular-nums">
                   <Clock className="w-4 h-4 text-[#EDC72A]" />
                   <span>Sisa Masa Berlaku QR: {countdownText}</span>
@@ -722,6 +748,8 @@ export default function QrAttendancePage() {
                     {activeSession.activeToken}
                   </p>
                 </div>
+                </>
+                )}
 
                 {canManageActiveSession && (
                   <div className="grid grid-cols-2 gap-2.5">
@@ -1043,9 +1071,14 @@ export default function QrAttendancePage() {
             <button type="button" onClick={() => setOpenModal(false)} className="px-4 py-2 border border-slate-200 rounded-lg">
               Batal
             </button>
+            {openNeedsCheckIn && (
+              <p role="alert" className="mr-auto self-center text-[11px] font-semibold text-[#92400E]">
+                Ceklok di lokasi kegiatan terlebih dahulu.
+              </p>
+            )}
             <button
               type="submit"
-              disabled={ongoingActivities.length === 0}
+              disabled={ongoingActivities.length === 0 || openNeedsCheckIn}
               className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Terbitkan QR Dinamis

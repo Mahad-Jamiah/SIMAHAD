@@ -96,6 +96,22 @@ import {
   syncScheduledActivitiesAndSessions,
   witaDateYmd,
 } from './src/lib/activitySchedule.ts';
+import {
+  CHECK_IN_LATE_TOLERANCE_MS,
+  LEAVE_REASON_LABELS,
+  activityRequiresCheckIn,
+  distanceMeters,
+  ensureMudabbirCollections,
+  findActiveLeave,
+  findCheckIn,
+  findCheckInWindow,
+  isActivityForMudabbir,
+  isValidLatitude,
+  isValidLongitude,
+  leaveApproverCategory,
+  normalizeCheckInRadius,
+  occurrenceWindow,
+} from './src/lib/mudabbirCheckIn.ts';
 import { buildGraduationOutputRecord, validateGraduationOutputInput } from './src/lib/alumniOutput.ts';
 import { NightlyBackupService } from './server/nightlyBackup.ts';
 import { NOTIFICATION_RETENTION_DAYS, pruneOldNotifications } from './server/retention.ts';
@@ -196,6 +212,9 @@ import type {
   LanguageRecord,
   MutabaahEntry,
   MutabaahPrayerStatus,
+  MudabbirCheckIn,
+  MudabbirLeaveReason,
+  MudabbirLeaveRequest,
   TahfidzRecord,
   LetterRecord,
   LetterSigner,
@@ -752,6 +771,54 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
+/**
+ * Titik ceklok Mudabbir pada formulir kegiatan. Koordinat kosong = tidak wajib ceklok.
+ * Mengembalikan pesan galat bila isian tidak valid.
+ */
+function applyActivityCheckInPoint(act: Activity, b: Record<string, unknown>, nowIso: string): string | null {
+  const rawLat = b.checkInLat;
+  const rawLng = b.checkInLng;
+  const empty = (v: unknown) => v === undefined || v === null || v === '';
+  if (empty(rawLat) && empty(rawLng)) {
+    delete act.checkInLat;
+    delete act.checkInLng;
+    delete act.checkInRadiusM;
+    delete act.checkInEnabledAt;
+    return null;
+  }
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!isValidLatitude(lat) || !isValidLongitude(lng)) {
+    return 'Titik lokasi ceklok tidak valid. Isi koordinat lintang dan bujur (contoh: -3.98, 122.51) atau kosongkan keduanya.';
+  }
+  const hadPoint = activityRequiresCheckIn(act);
+  act.checkInLat = Math.round(lat * 1e6) / 1e6;
+  act.checkInLng = Math.round(lng * 1e6) / 1e6;
+  act.checkInRadiusM = normalizeCheckInRadius(b.checkInRadiusM);
+  if (!hadPoint || !act.checkInEnabledAt) act.checkInEnabledAt = nowIso;
+  return null;
+}
+
+/** Pesan penolakan bila Mudabbir belum ceklok pada pertemuan kegiatan yang sedang berlangsung. */
+function mudabbirCheckInGateError(actor: UserAccount, activity: Activity, nowMs: number): string | null {
+  if (actor.role !== 'MUDABBIR' || !activityRequiresCheckIn(activity)) return null;
+  const win = findOngoingActivityWindow(activity, nowMs);
+  if (!win) return null;
+  if (findCheckIn(dataset.mudabbirCheckIns ?? [], actor.id, activity.id, witaDateYmd(win.startMs))) return null;
+  return `Lakukan ceklok di lokasi kegiatan (${activity.location}) terlebih dahulu sebelum menerbitkan QR presensi.`;
+}
+
+/** Sesi yang QR-nya disembunyikan dari Mudabbir karena belum ceklok pada pertemuan kegiatan sesi itu. */
+function sessionNeedsMudabbirCheckIn(user: UserAccount, sess: AttendanceSession): boolean {
+  if (user.role !== 'MUDABBIR') return false;
+  const activity = dataset.activities.find((a) => a.id === sess.activityId);
+  if (!activity || !activityRequiresCheckIn(activity)) return false;
+  const openedMs = Date.parse(sess.openedAt);
+  const win = findOngoingActivityWindow(activity, Number.isFinite(openedMs) ? openedMs : Date.now());
+  const occurrenceDate = win ? witaDateYmd(win.startMs) : witaDateYmd(Number.isFinite(openedMs) ? openedMs : Date.now());
+  return !findCheckIn(dataset.mudabbirCheckIns ?? [], user.id, activity.id, occurrenceDate);
+}
+
 function appendAudit(actor: Pick<UserAccount, 'id' | 'fullName' | 'role'>, action: string, entity: string, summary: string, success = true): void {
   const log: AuditLog = {
     id: `aud_${crypto.randomBytes(6).toString('hex')}`,
@@ -961,6 +1028,19 @@ function buildScopedState(user: UserAccount): SimahadDataset {
           return visibleStudentIds.has(reqItem.studentId);
         });
 
+  // Keaktifan Mudabbir: Mudabbir hanya miliknya; Musyrif/Musyrifah sesuai putra/putri; Pengasuh, Pimpinan & Admin seluruhnya.
+  const mudabbirRecordVisible = (rec: { userId: string; gender: UserAccount['gender'] }): boolean => {
+    if (user.role === 'MUDABBIR') return rec.userId === user.id;
+    if (user.role === 'PENGASUH') {
+      if (user.staffCategory === 'MUSYRIF') return rec.gender === 'PUTRA';
+      if (user.staffCategory === 'MUSYRIFAH') return rec.gender === 'PUTRI';
+      return true;
+    }
+    return user.role === 'PIMPINAN' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
+  };
+  const visibleMudabbirCheckIns = (dataset.mudabbirCheckIns ?? []).filter(mudabbirRecordVisible);
+  const visibleMudabbirLeaves = (dataset.mudabbirLeaveRequests ?? []).filter(mudabbirRecordVisible);
+
   const visibleSessions = dataset.attendanceSessions.filter((sess) => {
     // Pimpinan tidak menggunakan fitur QR Presensi
     if (user.role === 'PIMPINAN') return false;
@@ -1002,11 +1082,17 @@ function buildScopedState(user: UserAccount): SimahadDataset {
       : user.role === 'MUDABBIR'
         ? // QR sesi seluruh asrama di layar Mudabbir diganti token khusus lantai binaannya,
           // agar mahasantri lantai lain otomatis ditolak saat memindai.
-          visibleSessions.map((s) =>
-            s.scopeFloorId === 'ALL' && s.status === 'OPEN' && s.activeToken && user.scopeFloorId
-              ? { ...s, activeToken: deriveFloorBoundQrToken(s, user.scopeFloorId, QR_TOKEN_SECRET) }
-              : s
-          )
+          visibleSessions
+            .map((s) =>
+              s.scopeFloorId === 'ALL' && s.status === 'OPEN' && s.activeToken && user.scopeFloorId
+                ? { ...s, activeToken: deriveFloorBoundQrToken(s, user.scopeFloorId, QR_TOKEN_SECRET) }
+                : s
+            )
+            .map((s) =>
+              s.status === 'OPEN' && sessionNeedsMudabbirCheckIn(user, s)
+                ? { ...s, activeToken: '', activeTokenId: '', checkInRequired: true }
+                : s
+            )
         : visibleSessions;
 
   // Mahasantri / Alumni: pengajuannya sendiri + surat resmi terbit yang ditujukan kepadanya.
@@ -1105,6 +1191,8 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     attendanceSessions: studentOpenSessionMeta,
     attendances: attendanceSplit.recent,
     attendanceStats: attendanceSplit.stats,
+    mudabbirCheckIns: visibleMudabbirCheckIns,
+    mudabbirLeaveRequests: visibleMudabbirLeaves,
     attendanceCorrections:
       isStudentOrAlumni
         ? dataset.attendanceCorrections.filter((c) => visibleStudentIds.has(c.studentId))
@@ -4278,6 +4366,11 @@ export function createApiApp(): express.Express {
       status: 'TERJADWAL',
       createdAt: nowIso,
     };
+    const checkInError = applyActivityCheckInPoint(act, b, nowIso);
+    if (checkInError) {
+      res.status(400).json({ error: checkInError });
+      return;
+    }
     dataset.activities.unshift(act);
 
     // Beritahu Mudabbir/Pengasuh (pelaksana sesi QR) & Mahasantri sasaran
@@ -4383,6 +4476,17 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const checkInProbe: Activity = { ...act };
+    const checkInError = applyActivityCheckInPoint(checkInProbe, b, new Date().toISOString());
+    if (checkInError) {
+      res.status(400).json({ error: checkInError });
+      return;
+    }
+    for (const key of ['checkInLat', 'checkInLng', 'checkInRadiusM', 'checkInEnabledAt'] as const) {
+      if (checkInProbe[key] === undefined) delete act[key];
+      else (act as unknown as Record<string, unknown>)[key] = checkInProbe[key];
+    }
+
     act.title = title;
     act.categoryId = categoryId;
     if (customCategoryName) {
@@ -4457,6 +4561,200 @@ export function createApiApp(): express.Express {
   // DYNAMIC QR CODE ATTENDANCE ENGINE (20-MIN ROTATION, SCOPE LOCKED)
   // Hanya Mudabbir/Mudabbirah (khusus lantai binaannya) & Musyrif/Musyrifah/Pengasuh (seluruh mahasantri / lintas lantai).
   // =========================================================================
+  // =========================================================================
+  // CEKLOK & IZIN MUDABBIR/MUDABBIRAH (pengawasan keaktifan)
+  // =========================================================================
+  app.post('/api/mudabbir/check-ins', rateLimit('mudabbir-check-in', 30, 10 * 60 * 1000), requireAuth, requireRoles('MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    ensureMudabbirCollections(dataset);
+    const activity = dataset.activities.find((a) => a.id === String(req.body?.activityId ?? ''));
+    if (!activity) {
+      res.status(404).json({ error: 'Kegiatan tidak ditemukan.' });
+      return;
+    }
+    if (!activityRequiresCheckIn(activity)) {
+      res.status(400).json({ error: 'Kegiatan ini tidak mewajibkan ceklok lokasi.' });
+      return;
+    }
+    if (!isActivityForMudabbir(activity, actor, dataset.floors)) {
+      res.status(403).json({ error: 'Kegiatan ini tidak ditujukan untuk lantai/asrama binaan Anda.' });
+      return;
+    }
+    const nowMs = Date.now();
+    const win = findCheckInWindow(activity, nowMs);
+    if (!win) {
+      res.status(409).json({
+        error: `Ceklok hanya dapat dilakukan mulai 30 menit sebelum kegiatan (${activity.startTime} WITA) sampai kegiatan selesai (${activity.endTime} WITA).`,
+      });
+      return;
+    }
+    const existing = findCheckIn(dataset.mudabbirCheckIns, actor.id, activity.id, win.occurrenceDate);
+    if (existing) {
+      res.json({ checkIn: existing, alreadyCheckedIn: true });
+      return;
+    }
+    if (findActiveLeave(dataset.mudabbirLeaveRequests, actor.id, activity.id, win.occurrenceDate)?.status === 'DISETUJUI') {
+      res.status(409).json({ error: 'Anda tercatat izin pada pertemuan kegiatan ini.' });
+      return;
+    }
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    const accuracyM = Math.max(0, Math.round(Number(req.body?.accuracy) || 0));
+    if (!isValidLatitude(lat) || !isValidLongitude(lng)) {
+      res.status(400).json({ error: 'Lokasi perangkat tidak terbaca. Aktifkan GPS/lokasi lalu coba lagi.' });
+      return;
+    }
+    const radiusM = normalizeCheckInRadius(activity.checkInRadiusM);
+    const distanceM = Math.round(distanceMeters(lat, lng, activity.checkInLat, activity.checkInLng));
+    if (distanceM > radiusM) {
+      appendAudit(actor, 'MUDABBIR_CHECK_IN_DENIED', 'ACTIVITY', `Ceklok ${activity.title} ditolak: ${distanceM} m dari lokasi (radius ${radiusM} m).`, false);
+      res.status(403).json({
+        error: `Anda berada ${distanceM} m dari lokasi ${activity.location} (batas ${radiusM} m). Ceklok hanya dapat dilakukan di lokasi kegiatan.`,
+        distanceM,
+        radiusM,
+      });
+      return;
+    }
+    const checkIn: MudabbirCheckIn = {
+      id: `mci_${crypto.randomBytes(6).toString('hex')}`,
+      activityId: activity.id,
+      activityTitle: activity.title,
+      occurrenceDate: win.occurrenceDate,
+      userId: actor.id,
+      userName: actor.fullName,
+      gender: actor.gender,
+      ...(actor.scopeFloorId ? { floorId: actor.scopeFloorId } : {}),
+      checkedInAt: new Date(nowMs).toISOString(),
+      late: nowMs > win.startMs + CHECK_IN_LATE_TOLERANCE_MS,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      accuracyM,
+      distanceM,
+      radiusM,
+    };
+    dataset.mudabbirCheckIns.unshift(checkIn);
+    appendAudit(actor, 'MUDABBIR_CHECK_IN', 'ACTIVITY', `Ceklok ${activity.title} (${win.occurrenceDate}) — ${distanceM} m dari lokasi${checkIn.late ? ', terlambat' : ''}.`);
+    res.status(201).json({ checkIn });
+  });
+
+  app.post('/api/mudabbir/leaves', requireAuth, requireRoles('MUDABBIR'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    ensureMudabbirCollections(dataset);
+    const b = req.body ?? {};
+    const activity = dataset.activities.find((a) => a.id === String(b.activityId ?? ''));
+    if (!activity || !activityRequiresCheckIn(activity)) {
+      res.status(404).json({ error: 'Kegiatan yang mewajibkan ceklok tidak ditemukan.' });
+      return;
+    }
+    if (!isActivityForMudabbir(activity, actor, dataset.floors)) {
+      res.status(403).json({ error: 'Kegiatan ini tidak ditujukan untuk lantai/asrama binaan Anda.' });
+      return;
+    }
+    const occurrenceDate = sanitizePlainText(String(b.occurrenceDate ?? ''), 10);
+    const win = /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate) ? occurrenceWindow(activity, occurrenceDate) : null;
+    if (!win) {
+      res.status(400).json({ error: 'Kegiatan tidak dijadwalkan pada tanggal tersebut.' });
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs >= win.endMs) {
+      res.status(409).json({ error: 'Kegiatan pada tanggal tersebut sudah berakhir. Izin hanya dapat diajukan sampai kegiatan selesai.' });
+      return;
+    }
+    if (win.startMs - nowMs > 30 * 24 * 3600 * 1000) {
+      res.status(400).json({ error: 'Izin hanya dapat diajukan paling lama 30 hari sebelum kegiatan.' });
+      return;
+    }
+    const reasonType: MudabbirLeaveReason = (['SAKIT', 'IZIN_KEGIATAN', 'LAINNYA'] as const).includes(b.reasonType) ? b.reasonType : 'LAINNYA';
+    const reason = sanitizePlainText(String(b.reason ?? ''), 400);
+    if (reason.length < 5) {
+      res.status(400).json({ error: 'Keterangan izin wajib diisi (min. 5 karakter).' });
+      return;
+    }
+    if (findCheckIn(dataset.mudabbirCheckIns, actor.id, activity.id, occurrenceDate)) {
+      res.status(409).json({ error: 'Anda sudah ceklok pada pertemuan kegiatan ini.' });
+      return;
+    }
+    if (findActiveLeave(dataset.mudabbirLeaveRequests, actor.id, activity.id, occurrenceDate)) {
+      res.status(409).json({ error: 'Izin untuk pertemuan kegiatan ini sudah diajukan.' });
+      return;
+    }
+    const attachmentDataUrl = typeof b.attachmentDataUrl === 'string' ? b.attachmentDataUrl : '';
+    if (attachmentDataUrl && (!/^data:(image\/(png|jpe?g|webp)|application\/pdf);base64,/.test(attachmentDataUrl) || attachmentDataUrl.length > 1_400_000)) {
+      res.status(400).json({ error: 'Lampiran harus berupa gambar (JPG/PNG/WEBP) atau PDF maksimal 1 MB.' });
+      return;
+    }
+    const leave: MudabbirLeaveRequest = {
+      id: `mlv_${crypto.randomBytes(6).toString('hex')}`,
+      activityId: activity.id,
+      activityTitle: activity.title,
+      occurrenceDate,
+      userId: actor.id,
+      userName: actor.fullName,
+      gender: actor.gender,
+      ...(actor.scopeFloorId ? { floorId: actor.scopeFloorId } : {}),
+      reasonType,
+      reason,
+      ...(attachmentDataUrl
+        ? { attachmentDataUrl, attachmentName: sanitizePlainText(String(b.attachmentName ?? 'lampiran'), 120) }
+        : {}),
+      status: 'MENUNGGU',
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    dataset.mudabbirLeaveRequests.unshift(leave);
+    const approverCategory = leaveApproverCategory(actor.gender);
+    for (const u of dataset.users) {
+      if (u.status !== 'ACTIVE' || u.role !== 'PENGASUH' || u.staffCategory !== approverCategory) continue;
+      pushNotification(
+        u.id,
+        `Izin ${actor.gender === 'PUTRI' ? 'Mudabbirah' : 'Mudabbir'}: ${actor.fullName}`,
+        `${actor.fullName} mengajukan izin (${LEAVE_REASON_LABELS[reasonType]}) untuk ${activity.title} pada ${occurrenceDate}. Keterangan: ${reason}`,
+        'PRESENSI'
+      );
+    }
+    appendAudit(actor, 'MUDABBIR_LEAVE_REQUEST', 'ACTIVITY', `Pengajuan izin ${LEAVE_REASON_LABELS[reasonType]} untuk ${activity.title} (${occurrenceDate}).`);
+    res.status(201).json({ leave });
+  });
+
+  app.post('/api/mudabbir/leaves/:id/resolve', requireAuth, requireRoles('PENGASUH'), (req: AuthenticatedRequest, res) => {
+    const actor = req.currentUser!;
+    ensureMudabbirCollections(dataset);
+    const leave = dataset.mudabbirLeaveRequests.find((l) => l.id === req.params.id);
+    if (!leave) {
+      res.status(404).json({ error: 'Pengajuan izin tidak ditemukan.' });
+      return;
+    }
+    if (actor.staffCategory !== leaveApproverCategory(leave.gender)) {
+      res.status(403).json({
+        error: `Izin ${leave.gender === 'PUTRI' ? 'Mudabbirah diputuskan oleh Musyrifah' : 'Mudabbir diputuskan oleh Musyrif'}.`,
+      });
+      return;
+    }
+    if (leave.status !== 'MENUNGGU') {
+      res.status(409).json({ error: `Pengajuan izin ini sudah ${leave.status === 'DISETUJUI' ? 'disetujui' : 'ditolak'} oleh ${leave.resolvedByName || 'petugas lain'}.` });
+      return;
+    }
+    const approve = req.body?.approve === true;
+    const note = sanitizePlainText(String(req.body?.note ?? ''), 300);
+    if (!approve && note.length < 3) {
+      res.status(400).json({ error: 'Alasan penolakan wajib diisi.' });
+      return;
+    }
+    leave.status = approve ? 'DISETUJUI' : 'DITOLAK';
+    leave.resolvedById = actor.id;
+    leave.resolvedByName = actor.fullName;
+    leave.resolvedAt = new Date().toISOString();
+    if (note) leave.resolutionNote = note;
+    pushNotification(
+      leave.userId,
+      `Izin ${approve ? 'disetujui' : 'ditolak'}: ${leave.activityTitle}`,
+      `Izin Anda untuk ${leave.activityTitle} (${leave.occurrenceDate}) ${approve ? 'disetujui' : 'ditolak'} oleh ${actor.fullName}.${note ? ` Catatan: ${note}` : ''}`,
+      'PRESENSI'
+    );
+    appendAudit(actor, approve ? 'MUDABBIR_LEAVE_APPROVED' : 'MUDABBIR_LEAVE_REJECTED', 'ACTIVITY', `Izin ${leave.userName} untuk ${leave.activityTitle} (${leave.occurrenceDate}) ${approve ? 'disetujui' : 'ditolak'}.`);
+    res.json({ leave });
+  });
+
   app.post('/api/qr/sessions', requireAuth, requireRoles('PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const activityId = String(req.body?.activityId ?? '');
@@ -4481,6 +4779,12 @@ export function createApiApp(): express.Express {
           ? `Waktu presensi kegiatan ini belum dimulai. QR dapat diterbitkan mulai pukul ${activity.startTime} WITA.`
           : 'Waktu presensi kegiatan ini sudah berakhir atau kegiatan tidak dijadwalkan saat ini. QR tidak dapat diterbitkan.',
       });
+      return;
+    }
+
+    const checkInGate = mudabbirCheckInGateError(actor, activity, nowMs);
+    if (checkInGate) {
+      res.status(403).json({ error: checkInGate });
       return;
     }
 
@@ -4570,6 +4874,12 @@ export function createApiApp(): express.Express {
     if (nowMs >= closesAtMs) {
       session.status = 'CLOSED';
       res.status(400).json({ error: 'Waktu sesi telah berakhir sehingga QR tidak dapat diperbarui.' });
+      return;
+    }
+    const rotateActivity = dataset.activities.find((a) => a.id === session.activityId);
+    const rotateGate = rotateActivity ? mudabbirCheckInGateError(actor, rotateActivity, nowMs) : null;
+    if (rotateGate) {
+      res.status(403).json({ error: rotateGate });
       return;
     }
 

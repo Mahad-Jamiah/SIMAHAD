@@ -401,7 +401,58 @@ export interface Activity {
   attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
   status: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN';
   evaluationNote?: string;
+  /** Titik ceklok Mudabbir/Mudabbirah (koordinat lokasi kegiatan). Kosong = tidak wajib ceklok. */
+  checkInLat?: number;
+  checkInLng?: number;
+  /** Radius ceklok dalam meter dari titik lokasi kegiatan. */
+  checkInRadiusM?: number;
+  /** Sejak kapan kegiatan mewajibkan ceklok (pertemuan sebelumnya tidak dihitung di laporan keaktifan). */
+  checkInEnabledAt?: string;
   createdAt: string;
+}
+
+/** Ceklok kehadiran Mudabbir/Mudabbirah di lokasi kegiatan (syarat menerbitkan QR presensi). */
+export interface MudabbirCheckIn {
+  id: string;
+  activityId: string;
+  activityTitle: string;
+  /** Tanggal pertemuan kegiatan (YYYY-MM-DD, WITA). */
+  occurrenceDate: string;
+  userId: string;
+  userName: string;
+  gender: GenderType;
+  floorId?: string;
+  checkedInAt: string;
+  late: boolean;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  distanceM: number;
+  radiusM: number;
+}
+
+export type MudabbirLeaveReason = 'SAKIT' | 'IZIN_KEGIATAN' | 'LAINNYA';
+
+/** Izin tidak hadir Mudabbir/Mudabbirah pada satu pertemuan kegiatan, diputuskan Musyrif/Musyrifah. */
+export interface MudabbirLeaveRequest {
+  id: string;
+  activityId: string;
+  activityTitle: string;
+  occurrenceDate: string;
+  userId: string;
+  userName: string;
+  gender: GenderType;
+  floorId?: string;
+  reasonType: MudabbirLeaveReason;
+  reason: string;
+  attachmentDataUrl?: string;
+  attachmentName?: string;
+  status: 'MENUNGGU' | 'DISETUJUI' | 'DITOLAK';
+  createdAt: string;
+  resolvedById?: string;
+  resolvedByName?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
 }
 
 export interface AttendanceSession {
@@ -423,6 +474,8 @@ export interface AttendanceSession {
   tokenIssuedAt: string;
   tokenExpiresAt: string;
   rotationCount: number;
+  /** Hanya di respons state Mudabbir: QR disembunyikan sampai Mudabbir ceklok di lokasi kegiatan. */
+  checkInRequired?: boolean;
 }
 
 export interface AttendanceRecord {
@@ -1039,6 +1092,8 @@ export interface SimahadDataset {
   attendanceSessions: AttendanceSession[];
   attendances: AttendanceRecord[];
   attendanceCorrections: AttendanceCorrection[];
+  mudabbirCheckIns: MudabbirCheckIn[];
+  mudabbirLeaveRequests: MudabbirLeaveRequest[];
   permissionRequests: PermissionRequest[];
   disciplineRules: DisciplineRule[];
   violationRecords: ViolationRecord[];

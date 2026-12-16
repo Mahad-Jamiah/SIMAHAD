@@ -2,6 +2,7 @@ import type { DataProtectionState, SimahadDataset, UserAccount } from '../types/
 import { ensureReligiousCollections } from './religiousCoaching.ts';
 import { ensureLetterCollections } from './letterAdministration.ts';
 import { ensureFinalExamCollections } from './finalExam.ts';
+import { ensureMudabbirCollections } from './mudabbirCheckIn.ts';
 import { normalizeDefaultDormitoryImageUrl } from './mahadDormitoryCatalog.ts';
 import { buildOfficialLockedOrgChartNodes, createDefaultLockedMahadProfile } from './mahadProfile.ts';
 
@@ -168,6 +169,7 @@ export function enforceCoreProtectionInvariants(
   ensureReligiousCollections(dataset, nowIso);
   ensureLetterCollections(dataset, nowIso);
   ensureFinalExamCollections(dataset, nowIso);
+  ensureMudabbirCollections(dataset);
 
   // Lock official UPT. Ma'had Al-Jami'ah org chart roster so no cold start or migration ever reverts to empty/demo names
   if (dataset.institution) {

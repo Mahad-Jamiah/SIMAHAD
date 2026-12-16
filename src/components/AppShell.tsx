@@ -109,6 +109,12 @@ const NAV_GROUPS: NavGroup[] = [
         roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI'],
       },
       {
+        to: '/app/keaktifan-mudabbir',
+        label: 'Keaktifan Mudabbir',
+        icon: UserCheck,
+        roles: ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR'],
+      },
+      {
         to: '/app/jurnal',
         label: 'Jurnal Pengasuhan',
         icon: BookOpen,
@@ -213,6 +219,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/kelulusan': 'Output Pembinaan & Kelulusan',
   '/app/kegiatan': 'Jadwal Kegiatan Pembinaan',
   '/app/presensi': 'Presensi QR Code Dinamis',
+  '/app/keaktifan-mudabbir': 'Keaktifan Mudabbir/Mudabbirah',
   '/app/jurnal': 'Jurnal Pembinaan & Pengasuhan',
   '/app/ujian-wisuda': 'Ujian Akhir Mahasantri & Data Wisuda',
   '/app/pembinaan-keagamaan/tahfidz': 'Pembinaan Keagamaan · Tahfidz Al-Qur’an',

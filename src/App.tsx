@@ -12,6 +12,7 @@ import StudentsPage from './pages/StudentsPage';
 import DormitoryPage from './pages/DormitoryPage';
 import ActivitiesPage from './pages/ActivitiesPage';
 import QrAttendancePage from './pages/QrAttendancePage';
+import MudabbirActivityPage from './pages/MudabbirActivityPage';
 import DisciplinePage from './pages/DisciplinePage';
 import JournalsPage from './pages/JournalsPage';
 import { FinalExamGraduationPage } from './pages/FinalExamGraduationPage';
@@ -137,6 +138,14 @@ function SimahadRouter() {
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR', 'MAHASANTRI']}>
                 <QrAttendancePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="keaktifan-mudabbir"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PIMPINAN', 'PENGASUH', 'MUDABBIR']}>
+                <MudabbirActivityPage />
               </ProtectedRoute>
             }
           />

@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, Clock, Info, Pencil, Plus, Tag, Trash2 } from 'lucide-react';
+import { CalendarDays, Clock, Info, LocateFixed, MapPin, Pencil, Plus, Tag, Trash2 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { todayWitaDate } from '../lib/religiousCoaching';
 import { filterActivitiesForView } from '../lib/studentCoachingHelpers';
 import { ACTIVITY_DAY_NAMES } from '../lib/activityWindow';
+import {
+  DEFAULT_CHECK_IN_RADIUS_M,
+  MAX_CHECK_IN_RADIUS_M,
+  MIN_CHECK_IN_RADIUS_M,
+  activityRequiresCheckIn,
+  googleMapsUrl,
+  parseCoordinateText,
+} from '../lib/mudabbirCheckIn';
 import type { Activity } from '../types/simahad';
 
 interface ActivityFormState {
@@ -22,6 +30,9 @@ interface ActivityFormState {
   recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN' | 'HARI_TERTENTU';
   recurrenceDays: number[];
   attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
+  /** Titik ceklok Mudabbir, teks "lintang, bujur" (kosong = tidak wajib ceklok). */
+  checkInPoint: string;
+  checkInRadiusM: string;
 }
 
 /** Urutan pilihan hari pada formulir: Senin s.d. Ahad (indeks hari 0 = Ahad). */
@@ -51,6 +62,8 @@ function createDefaultForm(today: string): ActivityFormState {
     recurrence: 'TUNGGAL',
     recurrenceDays: [],
     attendanceMethod: 'QR_DINAMIS',
+    checkInPoint: '',
+    checkInRadiusM: String(DEFAULT_CHECK_IN_RADIUS_M),
   };
 }
 
@@ -96,6 +109,34 @@ export default function ActivitiesPage() {
     today
   ).filter((a) => catFilter === 'ALL' || a.categoryId === catFilter);
 
+  const [locating, setLocating] = useState(false);
+  function fillCheckInFromDevice() {
+    if (!('geolocation' in navigator)) {
+      pushToast('error', 'Perangkat ini tidak mendukung pembacaan lokasi.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const lat = Math.round(pos.coords.latitude * 1e6) / 1e6;
+        const lng = Math.round(pos.coords.longitude * 1e6) / 1e6;
+        setForm((f) => ({ ...f, checkInPoint: `${lat}, ${lng}` }));
+        pushToast('success', `Lokasi terbaca (akurasi ±${Math.round(pos.coords.accuracy)} m).`);
+      },
+      (err) => {
+        setLocating(false);
+        pushToast(
+          'error',
+          err.code === err.PERMISSION_DENIED
+            ? 'Akses lokasi ditolak. Izinkan lokasi untuk situs ini di pengaturan browser.'
+            : 'Lokasi tidak dapat dibaca. Pastikan GPS aktif lalu coba lagi.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
+  }
+
   function openCreateModal() {
     setEditingActivityId(null);
     setForm(createDefaultForm(todayWitaDate()));
@@ -119,6 +160,8 @@ export default function ActivitiesPage() {
       recurrence: act.recurrence,
       recurrenceDays: act.recurrenceDays ?? [],
       attendanceMethod: act.attendanceMethod,
+      checkInPoint: activityRequiresCheckIn(act) ? `${act.checkInLat}, ${act.checkInLng}` : '',
+      checkInRadiusM: String(act.checkInRadiusM ?? DEFAULT_CHECK_IN_RADIUS_M),
     });
     setAddOpen(true);
   }
@@ -152,10 +195,20 @@ export default function ActivitiesPage() {
       pushToast('error', 'Pilih minimal satu hari pelaksanaan kegiatan.');
       return;
     }
+    const checkInText = form.checkInPoint.trim();
+    const checkInCoords = checkInText ? parseCoordinateText(checkInText) : null;
+    if (checkInText && !checkInCoords) {
+      pushToast('error', 'Titik lokasi ceklok tidak dikenali. Gunakan format "lintang, bujur", misalnya -3.98, 122.51.');
+      return;
+    }
     setSubmitting(true);
     try {
+      const { checkInPoint: _checkInPoint, checkInRadiusM: _checkInRadius, ...formFields } = form;
       const payload = {
-        ...form,
+        ...formFields,
+        checkInLat: checkInCoords ? checkInCoords.lat : '',
+        checkInLng: checkInCoords ? checkInCoords.lng : '',
+        checkInRadiusM: Number(form.checkInRadiusM) || DEFAULT_CHECK_IN_RADIUS_M,
         customCategoryName: form.categoryId === 'cat_lain' ? form.customCategoryName.trim() : undefined,
         targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
         recurrenceDays: form.recurrence === 'HARI_TERTENTU' ? form.recurrenceDays : [],
@@ -349,7 +402,15 @@ export default function ActivitiesPage() {
                     <CalendarDays className="w-3.5 h-3.5 text-[#0075BA]" />
                     {act.date} · {act.startTime}–{act.endTime} WITA
                   </p>
-                  <p className="truncate text-right">{act.location}</p>
+                  <p className="truncate text-right">
+                    {act.location}
+                    {activityRequiresCheckIn(act) && (
+                      <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0075BA]" title={`Wajib ceklok Mudabbir, radius ${act.checkInRadiusM ?? DEFAULT_CHECK_IN_RADIUS_M} m`}>
+                        <MapPin className="w-3 h-3" />
+                        Ceklok
+                      </span>
+                    )}
+                  </p>
                   <p className="truncate">PJ: {act.picName}</p>
                   <p className="text-right">
                     Metode:{' '}
@@ -557,6 +618,80 @@ export default function ActivitiesPage() {
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
             </div>
+            <fieldset className="col-span-2 p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-2">
+              <legend className="px-1 font-medium flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#0075BA]" />
+                Titik Ceklok Mudabbir/Mudabbirah
+              </legend>
+              <p className="text-[11px] text-[#64748B]">
+                Bila diisi, Mudabbir/Mudabbirah wajib ceklok di titik ini sebelum menerbitkan QR presensi. Kosongkan bila tidak wajib ceklok.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-2">
+                <div>
+                  <label htmlFor="act-checkin-point" className="block text-[11px] font-medium mb-1">
+                    Titik lokasi (lintang, bujur)
+                  </label>
+                  <input
+                    id="act-checkin-point"
+                    type="text"
+                    inputMode="decimal"
+                    value={form.checkInPoint}
+                    onChange={(e) => setForm({ ...form, checkInPoint: e.target.value })}
+                    onBlur={() => {
+                      const c = parseCoordinateText(form.checkInPoint);
+                      if (c) setForm((f) => ({ ...f, checkInPoint: `${c.lat}, ${c.lng}` }));
+                    }}
+                    placeholder="contoh: -3.98123, 122.51234"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="act-checkin-radius" className="block text-[11px] font-medium mb-1">
+                    Radius (meter)
+                  </label>
+                  <input
+                    id="act-checkin-radius"
+                    type="number"
+                    min={MIN_CHECK_IN_RADIUS_M}
+                    max={MAX_CHECK_IN_RADIUS_M}
+                    step={5}
+                    value={form.checkInRadiusM}
+                    onChange={(e) => setForm({ ...form, checkInRadiusM: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white tabular-nums"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fillCheckInFromDevice}
+                  disabled={locating}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-[#005F99] bg-white border border-[#005F99] rounded-lg hover:bg-sky-50 disabled:opacity-60"
+                >
+                  <LocateFixed className="w-3.5 h-3.5" />
+                  {locating ? 'Membaca lokasi…' : 'Gunakan lokasi saya sekarang'}
+                </button>
+                {(() => {
+                  const c = parseCoordinateText(form.checkInPoint);
+                  return c ? (
+                    <a
+                      href={googleMapsUrl(c.lat, c.lng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-semibold text-[#0075BA] underline"
+                    >
+                      Lihat di Google Maps
+                    </a>
+                  ) : form.checkInPoint.trim() ? (
+                    <span className="text-[11px] text-red-600">Format koordinat belum dikenali.</span>
+                  ) : null;
+                })()}
+              </div>
+              <p className="text-[11px] text-[#64748B]">
+                Tidak sedang di lokasi? Buka Google Maps, tekan lama titik lokasi kegiatan, salin angka koordinatnya, lalu tempel di sini.
+                Radius {MIN_CHECK_IN_RADIUS_M}–{MAX_CHECK_IN_RADIUS_M} m (bawaan {DEFAULT_CHECK_IN_RADIUS_M} m).
+              </p>
+            </fieldset>
             <div>
               <label className="block font-medium mb-1">Sasaran Peserta</label>
               <select
