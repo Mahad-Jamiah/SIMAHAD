@@ -1345,17 +1345,17 @@ test('deduplicateUsers and eligiblePermitReviewers eliminate duplicate usr_2f3e4
   assert.match(summary, /INVALID_LOGIN_CREDENTIALS/);
 });
 
-test('17 Ma’had activity categories merge cleanly into legacy datasets and scheduled activities auto-open/close QR sessions in WITA window', () => {
-  assert.equal(DEFAULT_MAHAD_ACTIVITY_CATEGORIES.length, 17);
+test('19 Ma’had activity categories merge cleanly into legacy datasets and scheduled activities auto-open/close QR sessions in WITA window', () => {
+  assert.equal(DEFAULT_MAHAD_ACTIVITY_CATEGORIES.length, 19);
 
   const empty = createEmptyDataset();
-  assert.equal(empty.activityCategories.length, 17);
+  assert.equal(empty.activityCategories.length, 19);
 
   const merged = mergeDefaultActivityCategories([
     { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
     { id: 'cat_custom', name: 'Kajian Khusus', mandatoryDefault: false, active: true },
   ]);
-  assert.equal(merged.length, 18);
+  assert.equal(merged.length, 20);
   assert.equal(merged.some((c) => c.id === 'cat_custom'), true);
   assert.equal(merged.some((c) => c.id === 'cat_absensi_malam'), true);
   assert.equal(merged.some((c) => c.id === 'cat_muhadhoroh'), true);

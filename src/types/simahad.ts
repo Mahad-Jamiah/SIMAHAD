@@ -395,7 +395,9 @@ export interface Activity {
   targetScope: 'SEMUA' | 'PUTRA' | 'PUTRI' | 'LANTAI';
   targetFloorId?: string;
   mandatory: boolean;
-  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN';
+  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN' | 'HARI_TERTENTU';
+  /** Hari pelaksanaan untuk recurrence HARI_TERTENTU (0 = Ahad, 1 = Senin, ... 6 = Sabtu), mulai dari tanggal kegiatan. */
+  recurrenceDays?: number[];
   attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
   status: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DIBATALKAN';
   evaluationNote?: string;

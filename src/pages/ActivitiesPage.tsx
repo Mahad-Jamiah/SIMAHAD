@@ -4,6 +4,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { todayWitaDate } from '../lib/religiousCoaching';
 import { filterActivitiesForView } from '../lib/studentCoachingHelpers';
+import { ACTIVITY_DAY_NAMES } from '../lib/activityWindow';
 import type { Activity } from '../types/simahad';
 
 interface ActivityFormState {
@@ -18,8 +19,20 @@ interface ActivityFormState {
   targetScope: 'SEMUA' | 'PUTRA' | 'PUTRI' | 'LANTAI';
   targetFloorId: string;
   mandatory: boolean;
-  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN';
+  recurrence: 'TUNGGAL' | 'HARIAN' | 'MINGGUAN' | 'HARI_TERTENTU';
+  recurrenceDays: number[];
   attendanceMethod: 'QR_DINAMIS' | 'MANUAL';
+}
+
+/** Urutan pilihan hari pada formulir: Senin s.d. Ahad (indeks hari 0 = Ahad). */
+const DAY_PICKER_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+function formatRecurrenceLabel(act: Pick<Activity, 'recurrence' | 'recurrenceDays'>): string {
+  if (act.recurrence === 'HARI_TERTENTU') {
+    const days = DAY_PICKER_ORDER.filter((d) => act.recurrenceDays?.includes(d)).map((d) => ACTIVITY_DAY_NAMES[d]);
+    return `Hari tertentu (${days.join(', ') || '-'})`;
+  }
+  return act.recurrence;
 }
 
 function createDefaultForm(today: string): ActivityFormState {
@@ -36,6 +49,7 @@ function createDefaultForm(today: string): ActivityFormState {
     targetFloorId: '',
     mandatory: true,
     recurrence: 'TUNGGAL',
+    recurrenceDays: [],
     attendanceMethod: 'QR_DINAMIS',
   };
 }
@@ -103,6 +117,7 @@ export default function ActivitiesPage() {
       targetFloorId: act.targetFloorId || '',
       mandatory: act.mandatory,
       recurrence: act.recurrence,
+      recurrenceDays: act.recurrenceDays ?? [],
       attendanceMethod: act.attendanceMethod,
     });
     setAddOpen(true);
@@ -133,12 +148,17 @@ export default function ActivitiesPage() {
       pushToast('error', 'Mohon isi nama kategori kegiatan secara manual minimal 3 karakter.');
       return;
     }
+    if (form.recurrence === 'HARI_TERTENTU' && form.recurrenceDays.length === 0) {
+      pushToast('error', 'Pilih minimal satu hari pelaksanaan kegiatan.');
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = {
         ...form,
         customCategoryName: form.categoryId === 'cat_lain' ? form.customCategoryName.trim() : undefined,
         targetFloorId: form.targetScope === 'LANTAI' ? form.targetFloorId : undefined,
+        recurrenceDays: form.recurrence === 'HARI_TERTENTU' ? form.recurrenceDays : [],
       };
       if (editingActivityId) {
         await apiFetch(`/api/activities/${editingActivityId}`, {
@@ -317,7 +337,7 @@ export default function ActivitiesPage() {
                       {act.customCategoryName
                         ? `${cat?.name || 'Kegiatan Lainnya'} (${act.customCategoryName})`
                         : cat?.name || 'Kegiatan'}{' '}
-                      · {act.mandatory ? 'Wajib' : 'Pilihan'} · {act.recurrence} · Sasaran: {scopeLabel}
+                      · {act.mandatory ? 'Wajib' : 'Pilihan'} · {formatRecurrenceLabel(act)} · Sasaran: {scopeLabel}
                     </p>
                     <h2 className="text-base font-semibold text-[#1E293B]">{act.title}</h2>
                   </div>
@@ -445,7 +465,9 @@ export default function ActivitiesPage() {
               </select>
             </div>
             <div>
-              <label className="block font-medium mb-1">Tanggal</label>
+              <label className="block font-medium mb-1">
+                {form.recurrence === 'TUNGGAL' ? 'Tanggal' : 'Tanggal Mulai Berlaku'}
+              </label>
               <input
                 type="date"
                 required
@@ -486,8 +508,45 @@ export default function ActivitiesPage() {
                 <option value="TUNGGAL">Kegiatan Tunggal</option>
                 <option value="HARIAN">Berulang Harian</option>
                 <option value="MINGGUAN">Berulang Mingguan</option>
+                <option value="HARI_TERTENTU">Hari Tertentu</option>
               </select>
             </div>
+            {form.recurrence === 'HARI_TERTENTU' && (
+              <fieldset className="col-span-2 p-3 rounded-lg border border-slate-200 bg-slate-50">
+                <legend className="px-1 font-medium">Hari Pelaksanaan *</legend>
+                <div className="flex flex-wrap gap-2">
+                  {DAY_PICKER_ORDER.map((d) => {
+                    const checked = form.recurrenceDays.includes(d);
+                    return (
+                      <label
+                        key={d}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border cursor-pointer select-none ${
+                          checked ? 'border-[#005F99] bg-white text-[#093F69] font-semibold' : 'border-slate-300 bg-white text-[#475569]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setForm({
+                              ...form,
+                              recurrenceDays: checked
+                                ? form.recurrenceDays.filter((x) => x !== d)
+                                : [...form.recurrenceDays, d].sort((a, b) => a - b),
+                            })
+                          }
+                          className="accent-[#005F99]"
+                        />
+                        {ACTIVITY_DAY_NAMES[d]}
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[11px] text-[#64748B]">
+                  Kegiatan hanya berlangsung pada hari yang dicentang, mulai dari tanggal mulai berlaku.
+                </p>
+              </fieldset>
+            )}
             <div>
               <label className="block font-medium mb-1">Lokasi</label>
               <input

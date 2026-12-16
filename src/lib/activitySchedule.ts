@@ -4,9 +4,11 @@ import { generateDynamicQrToken, QR_ROTATION_TTL_MS } from './qrTokenEngine.ts';
 import { computeActivityWindowWitaMs, doesActivityOccurOnDate, witaDateYmd } from './activityWindow.ts';
 
 export const DEFAULT_MAHAD_ACTIVITY_CATEGORIES: ActivityCategory[] = [
-  { id: 'cat_salat', name: 'Salat Berjamaah & Qiyamul Lail', mandatoryDefault: true, active: true },
+  { id: 'cat_salat', name: 'Salat Berjamaah', mandatoryDefault: true, active: true },
+  { id: 'cat_qiyamul_lail', name: 'Qiyamul Lail', mandatoryDefault: true, active: true },
   { id: 'cat_tahsin', name: 'Tahsin & Tilawah Al-Qur’an', mandatoryDefault: true, active: true },
   { id: 'cat_tahfiz', name: 'Tahfidz & Muroja’ah Al-Qur’an', mandatoryDefault: true, active: true },
+  { id: 'cat_halaqah_quran', name: 'Halaqah Al-Qur’an', mandatoryDefault: true, active: true },
   { id: 'cat_halaqah', name: 'Halaqah & Kajian Kitab Kuning', mandatoryDefault: true, active: true },
   { id: 'cat_kajian', name: 'Kajian Keislaman & Ta’lim', mandatoryDefault: true, active: true },
   { id: 'cat_arab', name: 'Pembinaan Bahasa Arab', mandatoryDefault: true, active: true },
@@ -26,16 +28,26 @@ export const DEFAULT_MAHAD_ACTIVITY_CATEGORIES: ActivityCategory[] = [
 export function mergeDefaultActivityCategories(existing: ActivityCategory[] | undefined): ActivityCategory[] {
   const list = Array.isArray(existing)
     ? existing.map((c) =>
-        c.id === 'cat_lain' ? { ...c, name: 'Kegiatan Lainnya' } : { ...c }
+        c.id === 'cat_lain'
+          ? { ...c, name: 'Kegiatan Lainnya' }
+          : c.id === 'cat_salat' && c.name === 'Salat Berjamaah & Qiyamul Lail'
+          ? { ...c, name: 'Salat Berjamaah' } // Qiyamul Lail kini kategori tersendiri
+          : { ...c }
       )
     : [];
   const existingIds = new Set(list.map((c) => c.id));
   const existingNames = new Set(list.map((c) => c.name.trim().toLowerCase()));
-  for (const def of DEFAULT_MAHAD_ACTIVITY_CATEGORIES) {
-    if (!existingIds.has(def.id) && !existingNames.has(def.name.trim().toLowerCase())) {
+  DEFAULT_MAHAD_ACTIVITY_CATEGORIES.forEach((def, defIndex) => {
+    if (existingIds.has(def.id) || existingNames.has(def.name.trim().toLowerCase())) return;
+    // Sisipkan tepat setelah kategori bawaan sebelumnya agar urutan daftar tetap rapi
+    const prevId = DEFAULT_MAHAD_ACTIVITY_CATEGORIES[defIndex - 1]?.id;
+    const prevIndex = prevId ? list.findIndex((c) => c.id === prevId) : -1;
+    if (prevIndex >= 0) {
+      list.splice(prevIndex + 1, 0, { ...def });
+    } else {
       list.push({ ...def });
     }
-  }
+  });
   // Selalu tempatkan 'Kegiatan Lainnya' (cat_lain) di posisi terakhir agar mudah ditemukan saat memilih isian manual
   const otherIndex = list.findIndex((c) => c.id === 'cat_lain');
   if (otherIndex >= 0 && otherIndex < list.length - 1) {
@@ -45,7 +57,16 @@ export function mergeDefaultActivityCategories(existing: ActivityCategory[] | un
   return list;
 }
 
-export { computeActivityWindowWitaMs, doesActivityOccurOnDate, findOngoingActivityWindow, witaDateYmd } from './activityWindow.ts';
+export {
+  ACTIVITY_DAY_NAMES,
+  computeActivityWindowWitaMs,
+  doesActivityOccurOnDate,
+  findOngoingActivityWindow,
+  normalizeRecurrenceDays,
+  witaDateYmd,
+} from './activityWindow.ts';
+
+export const ACTIVITY_RECURRENCES: readonly string[] = ['TUNGGAL', 'HARIAN', 'MINGGUAN', 'HARI_TERTENTU'];
 
 /**
  * Automatically activates attendance sessions when a scheduled activity reaches its WITA date & time window,

@@ -30,12 +30,17 @@ export function computeActivityWindowWitaMs(
 }
 
 export function doesActivityOccurOnDate(
-  act: Pick<Activity, 'date' | 'recurrence'>,
+  act: Pick<Activity, 'date' | 'recurrence' | 'recurrenceDays'>,
   targetDateYmd: string
 ): boolean {
   if (!act.date || !/^\d{4}-\d{2}-\d{2}$/.test(act.date)) return false;
   if (act.recurrence === 'HARIAN') {
     return targetDateYmd >= act.date;
+  }
+  if (act.recurrence === 'HARI_TERTENTU') {
+    if (targetDateYmd < act.date) return false;
+    const targetDow = new Date(`${targetDateYmd}T00:00:00Z`).getUTCDay();
+    return Array.isArray(act.recurrenceDays) && act.recurrenceDays.includes(targetDow);
   }
   if (act.recurrence === 'MINGGUAN') {
     if (targetDateYmd < act.date) return false;
@@ -46,13 +51,23 @@ export function doesActivityOccurOnDate(
   return act.date === targetDateYmd;
 }
 
+/** Nama hari (indeks 0 = Ahad) untuk pilihan pelaksanaan HARI_TERTENTU. */
+export const ACTIVITY_DAY_NAMES = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+
+/** Merapikan daftar hari pelaksanaan: hanya angka 0–6, unik, terurut. */
+export function normalizeRecurrenceDays(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const days = value.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v >= 0 && v <= 6);
+  return Array.from(new Set(days)).sort((a, b) => a - b);
+}
+
 /**
  * Jendela waktu kegiatan yang sedang berlangsung pada `nowMs` (jam mulai s.d. jam selesai),
  * termasuk kegiatan semalam yang dimulai kemarin. Null bila kegiatan dibatalkan,
  * belum dimulai, atau sudah selesai.
  */
 export function findOngoingActivityWindow(
-  act: Pick<Activity, 'date' | 'recurrence' | 'startTime' | 'endTime' | 'status'>,
+  act: Pick<Activity, 'date' | 'recurrence' | 'recurrenceDays' | 'startTime' | 'endTime' | 'status'>,
   nowMs = Date.now()
 ): { startMs: number; endMs: number } | null {
   if (act.status === 'DIBATALKAN') return null;

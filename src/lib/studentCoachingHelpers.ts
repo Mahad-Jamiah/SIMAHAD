@@ -1,5 +1,6 @@
 import type { Activity, Student } from '../types/simahad.ts';
 import { todayWitaDate } from './religiousCoaching.ts';
+import { doesActivityOccurOnDate } from './activityWindow.ts';
 import { normalizeWhatsappNumber } from './whatsapp.ts';
 
 export const QURAN_MEMORIZATION_OPTIONS = [
@@ -222,7 +223,7 @@ export function isActivityVisibleToStudent(
 }
 
 export function filterActivitiesForView<
-  T extends Pick<Activity, 'date' | 'recurrence' | 'status' | 'targetScope' | 'targetFloorId'>
+  T extends Pick<Activity, 'date' | 'recurrence' | 'recurrenceDays' | 'status' | 'targetScope' | 'targetFloorId'>
 >(
   activities: T[],
   viewMode: 'SEMUA' | 'HARIAN' | 'MINGGUAN' | 'BULANAN',
@@ -236,9 +237,20 @@ export function filterActivitiesForView<
     }
     if (viewMode === 'SEMUA' || viewMode === 'BULANAN') return true;
     if (viewMode === 'HARIAN') {
-      return a.recurrence === 'HARIAN' || a.date === today || a.status === 'BERLANGSUNG';
+      return (
+        a.recurrence === 'HARIAN' ||
+        (a.recurrence === 'HARI_TERTENTU' && doesActivityOccurOnDate(a, today)) ||
+        a.date === today ||
+        a.status === 'BERLANGSUNG'
+      );
     }
-    if (a.recurrence === 'HARIAN' || a.recurrence === 'MINGGUAN' || a.status === 'BERLANGSUNG') return true;
+    if (
+      a.recurrence === 'HARIAN' ||
+      a.recurrence === 'MINGGUAN' ||
+      a.recurrence === 'HARI_TERTENTU' ||
+      a.status === 'BERLANGSUNG'
+    )
+      return true;
     const actMs = Date.parse(`${a.date}T00:00:00Z`);
     if (!Number.isFinite(actMs) || !Number.isFinite(todayMs)) return true;
     const diffDays = Math.abs((actMs - todayMs) / (1000 * 60 * 60 * 24));

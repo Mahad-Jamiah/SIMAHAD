@@ -80,10 +80,12 @@ import {
   validateQrAttendanceScan,
 } from './src/lib/qrTokenEngine.ts';
 import {
+  ACTIVITY_RECURRENCES,
   computeActivityWindowWitaMs,
   doesActivityOccurOnDate,
   findOngoingActivityWindow,
   mergeDefaultActivityCategories,
+  normalizeRecurrenceDays,
   reconcileEditedActivitySchedule,
   removeActivityFromDataset,
   syncScheduledActivitiesAndSessions,
@@ -4204,6 +4206,13 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const recurrence: Activity['recurrence'] = ACTIVITY_RECURRENCES.includes(b.recurrence) ? b.recurrence : 'TUNGGAL';
+    const recurrenceDays = normalizeRecurrenceDays(b.recurrenceDays);
+    if (recurrence === 'HARI_TERTENTU' && recurrenceDays.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu hari pelaksanaan kegiatan.' });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const act: Activity = {
       id: `act_${crypto.randomBytes(5).toString('hex')}`,
@@ -4219,7 +4228,8 @@ export function createApiApp(): express.Express {
       targetScope,
       targetFloorId,
       mandatory: b.mandatory !== false,
-      recurrence: (['TUNGGAL', 'HARIAN', 'MINGGUAN'].includes(b.recurrence) ? b.recurrence : 'TUNGGAL'),
+      recurrence,
+      ...(recurrence === 'HARI_TERTENTU' ? { recurrenceDays } : {}),
       attendanceMethod: b.attendanceMethod === 'MANUAL' ? 'MANUAL' : 'QR_DINAMIS',
       status: 'TERJADWAL',
       createdAt: nowIso,
@@ -4322,6 +4332,13 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const recurrence: Activity['recurrence'] = ACTIVITY_RECURRENCES.includes(b.recurrence) ? b.recurrence : act.recurrence;
+    const recurrenceDays = b.recurrenceDays === undefined ? act.recurrenceDays ?? [] : normalizeRecurrenceDays(b.recurrenceDays);
+    if (recurrence === 'HARI_TERTENTU' && recurrenceDays.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu hari pelaksanaan kegiatan.' });
+      return;
+    }
+
     act.title = title;
     act.categoryId = categoryId;
     if (customCategoryName) {
@@ -4340,7 +4357,12 @@ export function createApiApp(): express.Express {
     act.targetScope = targetScope;
     act.targetFloorId = targetFloorId;
     act.mandatory = b.mandatory !== false;
-    act.recurrence = ['TUNGGAL', 'HARIAN', 'MINGGUAN'].includes(b.recurrence) ? b.recurrence : act.recurrence;
+    act.recurrence = recurrence;
+    if (recurrence === 'HARI_TERTENTU') {
+      act.recurrenceDays = recurrenceDays;
+    } else {
+      delete act.recurrenceDays;
+    }
     act.attendanceMethod = b.attendanceMethod === 'MANUAL' ? 'MANUAL' : 'QR_DINAMIS';
 
     reconcileEditedActivitySchedule(dataset, act, QR_TOKEN_SECRET);
