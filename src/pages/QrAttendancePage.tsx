@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import QRCode from 'qrcode';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   Camera,
   CheckCircle2,
@@ -23,6 +23,7 @@ import { formatDateTimeWita } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { findOngoingActivityWindow } from '../lib/activityWindow';
 import { getSessionClosedAtMs, MANUAL_EXCUSE_GRACE_MS } from '../lib/attendanceReconcile';
+import { createNativeQrDetector, startNativeQrScanner, type NativeQrScannerHandle } from '../lib/nativeQrScanner';
 
 /** Menerjemahkan kegagalan aktivasi kamera menjadi alasan yang jelas bagi mahasantri */
 function describeCameraError(err: unknown): string {
@@ -50,14 +51,28 @@ function describeCameraError(err: unknown): string {
 function QrCanvas({ value }: { value: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
-    if (!canvasRef.current || !value) return;
-    QRCode.toCanvas(canvasRef.current, value, {
-      width: 240,
-      margin: 2,
-      color: { dark: '#093F69', light: '#FFFFFF' },
-    }).catch(() => {});
+    const canvas = canvasRef.current;
+    if (!canvas || !value) return;
+    // QR dibuat mudah dibaca kamera HP dari layar: hitam murni di atas putih,
+    // koreksi kesalahan rendah (kotak lebih renggang), zona tepi standar 4 kotak,
+    // dan digambar beresolusi tinggi lalu diperkecil oleh CSS agar tetap tajam.
+    QRCode.toCanvas(canvas, value, {
+      width: 680,
+      margin: 4,
+      errorCorrectionLevel: 'L',
+      color: { dark: '#000000', light: '#FFFFFF' },
+    })
+      .then(() => {
+        canvas.style.width = '100%';
+        canvas.style.height = 'auto';
+      })
+      .catch(() => {});
   }, [value]);
-  return <canvas ref={canvasRef} className="rounded-lg border border-slate-200 bg-white mx-auto" />;
+  return (
+    <div className="w-full max-w-[340px] mx-auto">
+      <canvas ref={canvasRef} className="block w-full h-auto rounded-lg border border-slate-200 bg-white" />
+    </div>
+  );
 }
 
 export default function QrAttendancePage() {
@@ -101,9 +116,13 @@ export default function QrAttendancePage() {
   const [cameraStarting, setCameraStarting] = useState(false);
   const [scanResult, setScanResult] = useState<{ ok: boolean; message: string } | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const nativeScannerRef = useRef<NativeQrScannerHandle | null>(null);
   const scannerBusyRef = useRef(false);
 
   async function safeStopScanner() {
+    const nativeScanner = nativeScannerRef.current;
+    nativeScannerRef.current = null;
+    nativeScanner?.stop();
     const scanner = scannerRef.current;
     scannerRef.current = null;
     if (!scanner) return;
@@ -275,6 +294,8 @@ export default function QrAttendancePage() {
     }
     scannerBusyRef.current = true;
     let timeoutId: number | undefined;
+    // Bila kamera baru menyala setelah batas waktu terlewati, langsung matikan lagi.
+    let startAbandoned = false;
     try {
       await safeStopScanner();
       // Wadah pemindai wajib terlihat (memiliki lebar) sebelum kamera dinyalakan:
@@ -285,19 +306,51 @@ export default function QrAttendancePage() {
       if (!container) {
         throw new Error('Elemen pemindai tidak ditemukan.');
       }
-      const scanner = new Html5Qrcode('simahad-qr-reader');
-      scannerRef.current = scanner;
-      const startPromise = scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
-        (decodedText) => {
-          void safeStopScanner().finally(() => {
-            setCameraActive(false);
-            void submitQrToken(decodedText);
-          });
-        },
-        () => {}
-      );
+      let decodedOnce = false;
+      // Pembaca bisa melapor beberapa kali sebelum kamera berhenti; kirim sekali saja.
+      const handleDecoded = (decodedText: string) => {
+        if (decodedOnce) return;
+        decodedOnce = true;
+        void safeStopScanner().finally(() => {
+          setCameraActive(false);
+          void submitQrToken(decodedText);
+        });
+      };
+
+      let startPromise: Promise<unknown>;
+      const nativeDetector = await createNativeQrDetector();
+      if (nativeDetector) {
+        // Utama (Android/APK): pembaca QR bawaan HP membaca video kamera resolusi penuh
+        // di seluruh tampilan kamera, seperti aplikasi QRIS.
+        startPromise = startNativeQrScanner({ detector: nativeDetector, container, onDecode: handleDecoded }).then(
+          (handle) => {
+            if (startAbandoned) handle.stop();
+            else nativeScannerRef.current = handle;
+          }
+        );
+      } else {
+        // Cadangan (mis. iPhone): html5-qrcode, hanya mencari QR Code, seluruh tampilan
+        // kamera dipindai (tanpa kotak baca), resolusi lebih tinggi, dan fokus otomatis.
+        const scanner = new Html5Qrcode('simahad-qr-reader', {
+          verbose: false,
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        });
+        scannerRef.current = scanner;
+        startPromise = scanner.start(
+          { facingMode: 'environment' },
+          {
+            fps: 15,
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+            },
+          },
+          handleDecoded,
+          () => {}
+        );
+      }
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = window.setTimeout(
           () => reject(new Error('Kamera tidak merespons dalam 15 detik')),
@@ -307,6 +360,7 @@ export default function QrAttendancePage() {
       await Promise.race([startPromise, timeoutPromise]);
       setCameraActive(true);
     } catch (err) {
+      startAbandoned = true;
       await safeStopScanner();
       setCameraActive(false);
       console.error('[SIMAHAD] Gagal mengaktifkan kamera pemindai:', err);
