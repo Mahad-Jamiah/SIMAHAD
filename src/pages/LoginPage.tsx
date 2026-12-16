@@ -364,7 +364,7 @@ export default function LoginPage() {
           </div>
 
           <div className="space-y-4 pt-6 border-t border-white/20">
-            <p className="text-xs font-semibold text-[#EDC72A]">Autentikasi Terpadu (Deteksi Peran Otomatis)</p>
+            <p className="text-xs font-semibold text-[#EDC72A]">Satu Akun untuk Seluruh Peran</p>
             <h2 className="text-2xl font-bold leading-snug">Satu Pintu Masuk untuk Seluruh Civitas Ma’had</h2>
             <p className="text-sm text-sky-100/90 leading-relaxed">
               Masukkan NIP, Nomor Identitas, NIM, atau Email terdaftar Anda. Sistem akan mengenali peran secara otomatis dari database dan langsung mengarahkan ke dashboard yang sesuai.

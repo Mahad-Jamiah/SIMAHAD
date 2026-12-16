@@ -759,7 +759,7 @@ export default function AppShell() {
       <Modal
         open={pwdModalOpen}
         title="Ubah Kata Sandi Akun"
-        subtitle="Kata sandi disimpan menggunakan hash kriptografis scrypt pada server."
+        subtitle="Kata sandi Anda disimpan dalam bentuk terenkripsi dan tidak dapat dibaca oleh siapa pun."
         onClose={() => setPwdModalOpen(false)}
         maxWidth="max-w-sm"
       >

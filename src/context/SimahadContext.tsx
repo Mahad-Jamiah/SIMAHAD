@@ -284,7 +284,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.error || `Permintaan gagal (${res.status})`);
+      throw Object.assign(new Error(data?.error || `Permintaan gagal (${res.status})`), { code: data?.code, details: data });
     }
     return data as T;
   }, []);

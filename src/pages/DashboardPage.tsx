@@ -4,6 +4,20 @@ import { countAttendances } from '../lib/attendanceStats';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { AlumniPortalView } from './GraduationAlumniPage';
 import { Link } from 'react-router-dom';
+
+/** Pengganti grafik saat belum ada data untuk ditampilkan. */
+function ChartEmptyState({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="h-full w-full flex flex-col items-center justify-center text-center gap-2 px-4">
+      <CalendarDays className="w-7 h-7 text-[#0075BA]" aria-hidden="true" />
+      <p className="font-display text-sm font-semibold text-[#093F69]">{title}</p>
+      <p className="text-xs text-[#64748B] max-w-xs">{hint}</p>
+      <Link to="/app/kegiatan" className="mt-1 px-3 py-1.5 text-xs font-semibold text-[#005F99] border border-[#005F99]/40 rounded-lg hover:bg-slate-50">
+        Lihat jadwal kegiatan
+      </Link>
+    </div>
+  );
+}
 import {
   Award,
   BookOpen,
@@ -472,6 +486,9 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="h-64 w-full">
+            {metrics.floorOccupancyData.every((d) => !d.Kehadiran && !d.Hunian) ? (
+              <ChartEmptyState title="Belum ada data hunian dan kehadiran" hint="Grafik muncul setelah mahasantri menempati kamar dan kegiatan pertama diabsen." />
+            ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={metrics.floorOccupancyData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -482,6 +499,7 @@ export default function DashboardPage() {
                 <Bar dataKey="Hunian" name="Hunian" fill="#EDC72A" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -491,6 +509,9 @@ export default function DashboardPage() {
             <p className="text-xs text-[#64748B]">Rekap aktual seluruh sesi tercatat</p>
           </div>
           <div className="h-48 w-full">
+            {metrics.attendancePie.every((item) => !item.value) ? (
+              <ChartEmptyState title="Belum ada presensi tercatat" hint="Rekap muncul setelah kegiatan pertama diabsen." />
+            ) : (
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -511,6 +532,7 @@ export default function DashboardPage() {
                 <Tooltip />
               </PieChart>
             </ResponsiveContainer>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs pt-2 border-t border-slate-100 tabular-nums">
             {metrics.attendancePie.map((item) => (

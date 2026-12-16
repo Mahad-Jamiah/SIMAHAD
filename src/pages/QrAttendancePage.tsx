@@ -24,12 +24,13 @@ import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHe
 import { findOngoingActivityWindow, witaDateYmd } from '../lib/activityWindow';
 import { activityRequiresCheckIn, findCheckIn } from '../lib/mudabbirCheckIn';
 import MudabbirCheckInPanel from '../components/MudabbirCheckInPanel';
+import { PRESENSI_DIALEK, scanErrorMessage } from '../lib/presensiDialek';
 import { getSessionClosedAtMs, MANUAL_EXCUSE_GRACE_MS } from '../lib/attendanceReconcile';
 import { createNativeQrDetector, startNativeQrScanner, type NativeQrScannerHandle } from '../lib/nativeQrScanner';
 
 /** Menerjemahkan kegagalan aktivasi kamera menjadi alasan yang jelas bagi mahasantri */
 function describeCameraError(err: unknown): string {
-  const fallbackHint = 'Gunakan kolom token QR di bawah sementara waktu.';
+  const fallbackHint = 'Gunakan kolom kode cadangan di bawah sementara waktu.';
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
     return `Kamera hanya dapat digunakan bila SIMA’HAD dibuka melalui alamat https://. ${fallbackHint}`;
   }
@@ -38,7 +39,7 @@ function describeCameraError(err: unknown): string {
   }
   const text = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '');
   if (/NotAllowed|Permission|denied|SecurityError/i.test(text)) {
-    return 'Izin kamera ditolak. Izinkan akses kamera untuk situs ini melalui pengaturan browser (ikon gembok/pengaturan situs di bilah alamat), lalu coba lagi.';
+    return `${PRESENSI_DIALEK.kameraBelumAktif} (Buka pengaturan situs lewat ikon gembok di bilah alamat.)`;
   }
   if (/NotFound|Overconstrained|not found|no camera|DevicesNotFound/i.test(text)) {
     return `Kamera tidak ditemukan pada perangkat ini. ${fallbackHint}`;
@@ -277,16 +278,17 @@ export default function QrAttendancePage() {
   async function submitQrToken(tokenValue: string, simulateStudentId?: string) {
     setScanResult(null);
     try {
-      const res = await apiFetch<{ message: string }>('/api/qr/validate', {
+      const res = await apiFetch<{ message: string; record?: { status?: string } }>('/api/qr/validate', {
         method: 'POST',
         body: JSON.stringify({ token: tokenValue, simulateStudentId }),
       });
       await refreshState();
-      setScanResult({ ok: true, message: res.message });
+      const okMessage = res.record?.status === 'TERLAMBAT' ? `${PRESENSI_DIALEK.berhasilAbsen} (Status: Terlambat)` : PRESENSI_DIALEK.berhasilAbsen;
+      setScanResult({ ok: true, message: okMessage });
       setScanToken('');
-      pushToast('success', res.message);
+      pushToast('success', okMessage);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Validasi presensi QR gagal.';
+      const msg = scanErrorMessage(err, err instanceof Error ? err.message : 'Validasi presensi QR gagal.');
       setScanResult({ ok: false, message: msg });
       pushToast('error', msg);
     }
@@ -460,7 +462,7 @@ export default function QrAttendancePage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Presensi Digital QR Code Dinamis</h1>
           <p className="text-xs text-[#64748B]">
-            Validasi HMAC-SHA256 · Rotasi 20 menit · Mudabbir/ah khusus lantai binaan · Musyrif/ah &amp; Pengasuh tersedia untuk seluruh mahasantri.
+            QR berganti otomatis setiap 20 menit. Mudabbir/Mudabbirah melayani lantai binaannya; Musyrif/Musyrifah dan Pengasuh melayani seluruh mahasantri.
           </p>
         </div>
         {canOpenSession && (
@@ -574,7 +576,7 @@ export default function QrAttendancePage() {
               className="space-y-3 pt-4 border-t border-slate-200"
             >
               <label htmlFor="manual-qr-token" className="block text-xs font-medium text-[#1E293B]">
-                Atau masukkan kode token QR (uji desktop / tanpa kamera)
+                Kamera bermasalah? Tempel kode cadangan dari Mudabbir di sini
               </label>
               <div className="flex gap-2">
                 <input
@@ -583,7 +585,7 @@ export default function QrAttendancePage() {
                   required
                   value={scanToken}
                   onChange={(e) => setScanToken(e.target.value)}
-                  placeholder="Tempel token SMH1...."
+                  placeholder="Tempel kode cadangan"
                   className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                 />
                 <button
@@ -663,7 +665,7 @@ export default function QrAttendancePage() {
                         </p>
                         <p className="text-[11px] font-medium text-[#005F99]">
                           {sessionOpen
-                            ? 'Sesi QR sedang aktif — silakan pindai QR Code pada layar pembina atau masukkan token.'
+                            ? 'Sesi QR sedang aktif — silakan pindai QR Code pada layar pembina.'
                             : act.attendanceMethod === 'QR_DINAMIS'
                             ? `Aktif otomatis pada ${act.date} pukul ${act.startTime}–${act.endTime} WITA.`
                             : 'Dicatat secara manual oleh petugas pembina.'}
@@ -705,16 +707,16 @@ export default function QrAttendancePage() {
                   <p className="text-xs font-semibold text-[#0075BA]">{activeSession.scopeFloorName}</p>
                   <h2 className="text-base font-bold text-[#1E293B]">{activeSession.activityTitle}</h2>
                   <p className="text-xs text-[#64748B]">
-                    Petugas: {activeSession.openedByName} · Rotasi #{activeSession.rotationCount}
+                    Petugas: {activeSession.openedByName}
                   </p>
                 </div>
 
                 {activeSession.checkInRequired ? (
                   <div role="alert" className="p-5 rounded-lg border border-amber-300 bg-amber-50 text-center space-y-1">
                     <Lock className="w-6 h-6 mx-auto text-[#92400E]" />
-                    <p className="text-sm font-bold text-[#92400E]">QR tampil setelah Anda ceklok</p>
+                    <p className="text-sm font-bold text-[#92400E]">{PRESENSI_DIALEK.belumCeklok}</p>
                     <p className="text-xs text-[#92400E]">
-                      Lakukan ceklok di lokasi kegiatan melalui panel <strong>Ceklok Kehadiran</strong> di atas.
+                      Tekan <strong>Ceklok Sekarang</strong> di panel atas.
                     </p>
                   </div>
                 ) : (
@@ -728,25 +730,24 @@ export default function QrAttendancePage() {
                   <span>Sisa Masa Berlaku QR: {countdownText}</span>
                 </div>
 
+                <p className="text-xs text-center text-[#475569]">{PRESENSI_DIALEK.qrTampil}</p>
+
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
                   <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                     <span className="flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#0075BA]" /> Token HMAC-SHA256 (Tanpa PII/NIM)
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#0075BA]" /> Kode cadangan bila kamera mahasantri bermasalah
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard?.writeText(activeSession.activeToken);
-                        pushToast('info', 'Token QR disalin ke clipboard untuk pengujian.');
+                        pushToast('info', 'Kode cadangan disalin. Kirimkan ke mahasantri yang kameranya bermasalah.');
                       }}
                       className="inline-flex items-center gap-1 font-semibold text-[#005F99] hover:underline"
                     >
                       <Copy className="w-3 h-3" /> Salin
                     </button>
                   </div>
-                  <p className="text-[10px] font-mono text-[#64748B] break-all line-clamp-2">
-                    {activeSession.activeToken}
-                  </p>
                 </div>
                 </>
                 )}
@@ -1073,7 +1074,7 @@ export default function QrAttendancePage() {
             </button>
             {openNeedsCheckIn && (
               <p role="alert" className="mr-auto self-center text-[11px] font-semibold text-[#92400E]">
-                Ceklok di lokasi kegiatan terlebih dahulu.
+                {PRESENSI_DIALEK.belumCeklok}
               </p>
             )}
             <button

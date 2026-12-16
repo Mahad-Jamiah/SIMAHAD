@@ -18,6 +18,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { MahadProfileSection } from '../components/MahadProfileSection';
+import HadithOfTheDay from '../components/HadithOfTheDay';
 import { buildPublicGovernanceDirectory } from '../lib/mahadProfile';
 import { formatDateWita } from '../lib/domainLogic';
 import {
@@ -37,22 +38,22 @@ const SERVICE_ITEMS = [
   {
     index: '01.',
     title: 'Presensi QR Code Dinamis',
-    desc: 'Token acak bertanda tangan kriptografis pada server dengan rotasi otomatis 20 menit dan penguncian wilayah lantai penugasan.',
+    desc: 'Mahasantri cukup memindai QR dari Mudabbir/Mudabbirah lantainya. QR berganti otomatis setiap 20 menit sehingga tidak dapat dipakai ulang.',
   },
   {
     index: '02.',
     title: 'Tata Kelola Asrama Putra & Putri',
-    desc: 'Pemetaan terstruktur gedung, lantai, kamar, kapasitas hunian, riwayat mutasi kamar, serta pelaporan kondisi inventaris fasilitas.',
+    desc: 'Data gedung, lantai, dan kamar tersusun rapi, lengkap dengan kapasitas hunian, riwayat perpindahan kamar, dan laporan kondisi fasilitas.',
   },
   {
     index: '03.',
     title: 'Perizinan & Persuratan Resmi Ber-QR',
-    desc: 'Alur verifikasi berjenjang dari Mudabbir/Mudabbirah hingga Pengasuh dan Pimpinan, lengkap dengan penerbitan surat resmi A4 ber-QR verifikasi.',
+    desc: 'Izin diajukan melalui aplikasi dan diputuskan oleh pembina secara berjenjang. Surat resmi diterbitkan dengan kode QR untuk memeriksa keasliannya.',
   },
   {
     index: '04.',
     title: 'Evaluasi Akhir & Pengesahan Mudir',
-    desc: 'Penilaian komponen evaluasi akhir pembinaan, standar kelulusan terukur, serta penerbitan Kartu Hasil Evaluasi Akhir bertanda tangan resmi Mudir.',
+    desc: 'Penilaian akhir pembinaan dengan standar kelulusan yang jelas, disahkan melalui Kartu Hasil Evaluasi Akhir bertanda tangan Mudir.',
   },
 ] as const;
 
@@ -410,7 +411,7 @@ export default function LandingPage() {
                             Sistem Pendukung Pembinaan Karakter &amp; Kehidupan Berasrama
                           </p>
                         </div>
-                        <span className="text-xs font-mono text-sky-100/90 tabular-nums whitespace-nowrap shrink-0">
+                        <span className="text-xs text-sky-100/90 tabular-nums whitespace-nowrap shrink-0">
                           {inst.appName} · UIN Kendari
                         </span>
                       </div>
@@ -419,6 +420,8 @@ export default function LandingPage() {
                 </div>
               </div>
             </section>
+
+            <HadithOfTheDay />
 
             {/* General Institutional Information Section (Clean Typographic Overview — Zero Extra Images) */}
             <section id="informasi" className="scroll-mt-16 bg-[#F8FAFC]">
@@ -443,24 +446,24 @@ export default function LandingPage() {
                 </div>
 
                 {/* 3-Column Focused Institutional Key Facts Strip (Hairline Divided, Tabular Figures) */}
-                <dl className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-0 bg-white border border-slate-200 rounded-xl p-6 sm:p-8 sm:divide-x sm:divide-slate-200">
+                <dl className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-0 border-y border-slate-200 py-6 sm:py-8 sm:divide-x sm:divide-slate-200">
                   <div className="space-y-1.5 sm:pr-6">
                     <dt className="text-xs font-medium text-[#64748B]">Tahun Pembinaan Aktif</dt>
-                    <dd className="font-mono text-xl font-bold text-[#093F69] tabular-nums">
+                    <dd className="font-display text-2xl font-bold text-[#093F69] tabular-nums">
                       {autoAcademicTerm.coachingYear}
                     </dd>
                     <p className="text-xs text-[#475569]">{autoAcademicTerm.periodLabel}</p>
                   </div>
                   <div className="space-y-1.5 sm:px-6">
                     <dt className="text-xs font-medium text-[#64748B]">Kompleks Asrama</dt>
-                    <dd className="font-mono text-xl font-bold text-[#093F69] tabular-nums">
+                    <dd className="font-display text-2xl font-bold text-[#093F69] tabular-nums">
                       {dormitories.length} Gedung Utama
                     </dd>
                     <p className="text-xs text-[#475569]">Ma’had Putra &amp; Ma’had Putri</p>
                   </div>
                   <div className="space-y-1.5 sm:pl-6">
                     <dt className="text-xs font-medium text-[#64748B]">Kapasitas Hunian</dt>
-                    <dd className="font-mono text-xl font-bold text-[#093F69] tabular-nums">
+                    <dd className="font-display text-2xl font-bold text-[#093F69] tabular-nums">
                       {totalRooms} Kamar Aktif
                     </dd>
                     <p className="text-xs text-[#475569] tabular-nums">
@@ -493,7 +496,7 @@ export default function LandingPage() {
                         >
                           <div className="space-y-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B]">
-                              <span className="font-mono font-semibold text-[#005F99] tabular-nums">
+                              <span className="font-semibold text-[#005F99] tabular-nums">
                                 {String(idx + 1).padStart(2, '0')}.
                               </span>
                               <span className="font-semibold text-[#093F69]">
@@ -502,7 +505,7 @@ export default function LandingPage() {
                                   : 'Asrama Mahasantri Putri'}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums">Kode {dorm.code}</span>
+                              <span className="tabular-nums">Kode {dorm.code}</span>
                             </div>
                             <p className="font-display text-lg font-bold text-[#093F69]">
                               {dorm.name}
@@ -516,19 +519,19 @@ export default function LandingPage() {
                           <dl className="grid grid-cols-3 gap-4 sm:gap-5 shrink-0 sm:text-right pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                             <div>
                               <dt className="text-[11px] text-[#64748B]">Lantai</dt>
-                              <dd className="font-mono text-base font-semibold text-[#093F69] tabular-nums">
+                              <dd className="font-display text-base font-semibold text-[#093F69] tabular-nums">
                                 {dorm.floorCount}
                               </dd>
                             </div>
                             <div>
                               <dt className="text-[11px] text-[#64748B]">Kamar</dt>
-                              <dd className="font-mono text-base font-semibold text-[#093F69] tabular-nums">
+                              <dd className="font-display text-base font-semibold text-[#093F69] tabular-nums">
                                 {dorm.roomCount}
                               </dd>
                             </div>
                             <div>
                               <dt className="text-[11px] text-[#64748B]">Kapasitas</dt>
-                              <dd className="font-mono text-base font-semibold text-[#093F69] tabular-nums">
+                              <dd className="font-display text-base font-semibold text-[#093F69] tabular-nums">
                                 {dorm.totalCapacity}
                               </dd>
                             </div>
@@ -631,7 +634,7 @@ export default function LandingPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
                   {SERVICE_ITEMS.map((item) => (
                     <div key={item.index} className="space-y-3 pt-5 border-t border-slate-200">
-                      <p className="text-xs font-mono font-semibold text-[#0075BA] tabular-nums">
+                      <p className="text-xs font-semibold text-[#0075BA] tabular-nums">
                         {item.index}
                       </p>
                       <h3 className="font-display text-lg font-bold text-[#093F69] leading-snug">
@@ -713,7 +716,7 @@ export default function LandingPage() {
                         <h3 className="text-xs font-semibold text-[#093F69] tracking-wide">
                           Arsip Pengumuman Lainnya
                         </h3>
-                        <span className="text-xs font-mono text-[#64748B] tabular-nums">
+                        <span className="text-xs text-[#64748B] tabular-nums">
                           {announcements.length} publikasi
                         </span>
                       </div>

@@ -12,6 +12,7 @@ import {
   googleMapsUrl,
   isActivityForMudabbir,
 } from '../lib/mudabbirCheckIn';
+import { PRESENSI_DIALEK, errorDetails } from '../lib/presensiDialek';
 
 /** Membaca posisi perangkat (GPS) sekali dengan akurasi tinggi. */
 function readDevicePosition(): Promise<GeolocationPosition> {
@@ -74,10 +75,11 @@ export default function MudabbirCheckInPanel({ nowMs }: { nowMs: number }) {
         'success',
         res.alreadyCheckedIn
           ? 'Anda sudah ceklok pada kegiatan ini.'
-          : `Ceklok berhasil (${res.checkIn.distanceM} m dari lokasi${res.checkIn.late ? ', tercatat terlambat' : ''}). Anda dapat menerbitkan QR presensi.`
+          : `${PRESENSI_DIALEK.ceklokBerhasil} (${res.checkIn.distanceM} m dari lokasi${res.checkIn.late ? ', tercatat terlambat' : ''})`
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Ceklok gagal.';
+      const distance = errorDetails(err)?.distanceM;
+      const message = typeof distance === 'number' ? PRESENSI_DIALEK.luarRadius(distance) : err instanceof Error ? err.message : 'Ceklok gagal.';
       setLastError({ activityId, message });
       pushToast('error', message);
     } finally {
