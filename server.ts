@@ -939,9 +939,10 @@ function buildScopedState(user: UserAccount): SimahadDataset {
       if (sess.scopeFloorId === user.scopeFloorId) return true;
       // Sesi seluruh mahasantri / seluruh asrama (mis. aktivasi jadwal otomatis) juga mencakup lantai binaan Mudabbir
       if (sess.scopeFloorId === 'ALL') {
-        const mudabbirDormitoryId =
-          dataset.floors.find((f) => f.id === user.scopeFloorId)?.dormitoryId || user.scopeDormitoryId;
-        return !sess.scopeDormitoryId || sess.scopeDormitoryId === 'ALL' || sess.scopeDormitoryId === mudabbirDormitoryId;
+        // Lantai tugas harus lantai yang benar-benar terdaftar, agar QR turunan dapat dipindai mahasantri lantai itu
+        const mudabbirFloor = dataset.floors.find((f) => f.id === user.scopeFloorId);
+        if (!mudabbirFloor) return false;
+        return !sess.scopeDormitoryId || sess.scopeDormitoryId === 'ALL' || sess.scopeDormitoryId === mudabbirFloor.dormitoryId;
       }
       return false;
     }
@@ -2470,6 +2471,32 @@ export function createApiApp(): express.Express {
     const fbToken = extractFirebaseIdToken(req);
     const body = req.body ?? {};
 
+    // Lantai tugas Mudabbir/ah: dipilih mandiri satu kali, lalu terkunci (perubahan berikutnya hanya oleh Admin/Super Admin)
+    let selfAssignedFloor: (typeof dataset.floors)[number] | undefined;
+    if (body.scopeFloorId !== undefined) {
+      if (user.role !== 'MUDABBIR') {
+        res.status(403).json({ error: 'Lantai tugas hanya dapat dipilih mandiri oleh akun Mudabbir/Mudabbirah.' });
+        return;
+      }
+      const requestedFloorId = sanitizePlainText(body.scopeFloorId, 60);
+      if (requestedFloorId !== user.scopeFloorId) {
+        if (user.scopeFloorLockedAt) {
+          res.status(403).json({
+            error: 'Lantai tugas Anda sudah dikunci. Perubahan hanya dapat dilakukan oleh Admin atau Super Admin.',
+          });
+          return;
+        }
+      }
+      if (!user.scopeFloorLockedAt) {
+        const expectedDormitoryId = user.scopeDormitoryId || (user.gender === 'PUTRI' ? 'dorm_putri' : 'dorm_putra');
+        selfAssignedFloor = dataset.floors.find((f) => f.id === requestedFloorId);
+        if (!selfAssignedFloor || selfAssignedFloor.dormitoryId !== expectedDormitoryId) {
+          res.status(400).json({ error: 'Pilih lantai tugas yang tersedia pada gedung asrama Anda.' });
+          return;
+        }
+      }
+    }
+
     if (body.photoDataUrl !== undefined && body.photoDataUrl !== null && body.photoDataUrl !== '') {
       const str = String(body.photoDataUrl);
       if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(str) || str.length > 450_000) {
@@ -2505,6 +2532,13 @@ export function createApiApp(): express.Express {
       if (body.positionUnit !== undefined) {
         user.positionUnit = sanitizePlainText(body.positionUnit, 120);
       }
+    }
+
+    const previousScopeFloorId = user.scopeFloorId;
+    if (selfAssignedFloor) {
+      user.scopeFloorId = selfAssignedFloor.id;
+      user.scopeDormitoryId = selfAssignedFloor.dormitoryId;
+      user.scopeFloorLockedAt = new Date().toISOString();
     }
 
     user.updatedAt = new Date().toISOString();
@@ -2647,6 +2681,15 @@ export function createApiApp(): express.Express {
       }
     }
 
+    if (selfAssignedFloor) {
+      appendAudit(
+        user,
+        'SCOPE_FLOOR_SELF_ASSIGNED',
+        'PROFILE',
+        `${user.fullName} memilih lantai tugas ${selfAssignedFloor.name}${previousScopeFloorId && previousScopeFloorId !== selfAssignedFloor.id ? ` (sebelumnya ${dataset.floors.find((f) => f.id === previousScopeFloorId)?.name || previousScopeFloorId})` : ''}; lantai tugas kini terkunci.`,
+        true
+      );
+    }
     appendAudit(user, 'UPDATE_OWN_PROFILE', 'PROFILE', `Pengguna ${user.fullName} memperbarui data profil pribadi.`, true);
     res.json({ ok: true, user });
   });
@@ -3230,6 +3273,8 @@ export function createApiApp(): express.Express {
       status: 'ACTIVE',
       scopeDormitoryId: resolved.scopeDormitoryId,
       scopeFloorId: resolved.scopeFloorId,
+      // Lantai yang ditetapkan Admin saat membuat akun langsung terkunci
+      scopeFloorLockedAt: resolved.role === 'MUDABBIR' && resolved.scopeFloorId ? nowIso : undefined,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -3380,9 +3425,16 @@ export function createApiApp(): express.Express {
     target.identityNumber = resolved.identityNumber;
     target.identityType = resolved.identityType;
     target.positionUnit = resolved.positionUnit;
+    const scopeFloorChanged = target.scopeFloorId !== resolved.scopeFloorId;
     target.scopeDormitoryId = resolved.scopeDormitoryId;
     target.scopeFloorId = resolved.scopeFloorId;
     target.updatedAt = new Date().toISOString();
+    // Lantai yang ditetapkan Admin langsung terkunci; mengosongkan lantai membuka kunci agar Mudabbir/ah dapat memilih ulang
+    if (!target.scopeFloorId) {
+      target.scopeFloorLockedAt = undefined;
+    } else if (scopeFloorChanged) {
+      target.scopeFloorLockedAt = target.updatedAt;
+    }
 
     let extraUids: string[] = [];
     if (newPassword.length >= 8) {
@@ -3480,7 +3532,13 @@ export function createApiApp(): express.Express {
     target.role = role;
     if (req.body?.roleLabel) target.roleLabel = sanitizePlainText(req.body.roleLabel, 80);
     if (req.body?.scopeDormitoryId !== undefined) target.scopeDormitoryId = sanitizePlainText(req.body.scopeDormitoryId, 60) || undefined;
-    if (req.body?.scopeFloorId !== undefined) target.scopeFloorId = sanitizePlainText(req.body.scopeFloorId, 60) || undefined;
+    if (req.body?.scopeFloorId !== undefined) {
+      const nextFloorId = sanitizePlainText(req.body.scopeFloorId, 60) || undefined;
+      if (nextFloorId !== target.scopeFloorId) {
+        target.scopeFloorLockedAt = nextFloorId ? new Date().toISOString() : undefined;
+      }
+      target.scopeFloorId = nextFloorId;
+    }
     target.updatedAt = new Date().toISOString();
     const fbToken = extractFirebaseIdToken(req);
     if (fbToken) {

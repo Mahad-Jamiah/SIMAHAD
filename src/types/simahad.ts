@@ -172,6 +172,8 @@ export interface UserAccount {
   status: AccountStatus;
   scopeDormitoryId?: string;
   scopeFloorId?: string;
+  /** Waktu lantai tugas Mudabbir/ah dikunci (setelah dipilih mandiri atau ditetapkan Admin). Terkunci = hanya Admin/Super Admin yang dapat mengubah. */
+  scopeFloorLockedAt?: string;
   scopeGroupIds?: string[];
   studentId?: string;
   requiresProfileOnboarding?: boolean;

@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Home,
   KeyRound,
+  Lock,
   Mail,
   MapPin,
   Pencil,
@@ -76,6 +77,8 @@ interface ProfileFormState {
   nip: string;
   positionUnit: string;
   bioNote: string;
+  // Lantai tugas Mudabbir/ah (dipilih mandiri satu kali, lalu terkunci)
+  scopeFloorId: string;
   // Umum
   phone: string;
   birthPlaceDate: string;
@@ -130,6 +133,7 @@ const EMPTY_FORM: ProfileFormState = {
   nip: '',
   positionUnit: '',
   bioNote: '',
+  scopeFloorId: '',
   phone: '',
   birthPlaceDate: '',
   nik: '',
@@ -180,6 +184,8 @@ function buildFormFromBundle(data: ProfileBundle): ProfileFormState {
     nip: user.nip || '',
     positionUnit: user.positionUnit || '',
     bioNote: user.bioNote || '',
+    // Selama belum terkunci, Mudabbir/ah wajib memilih lantai secara sadar (tidak diisi otomatis)
+    scopeFloorId: user.scopeFloorLockedAt ? user.scopeFloorId || '' : '',
     phone: student?.phone || user.phone || '',
     birthPlaceDate: student?.birthPlaceDate || '',
     nik: student?.nik || '',
@@ -508,6 +514,9 @@ export default function ProfilePage() {
               address: form.address,
               bioNote: form.bioNote,
               photoDataUrl: form.photoDataUrl,
+              ...(bundle.user.role === 'MUDABBIR' && !bundle.user.scopeFloorLockedAt && form.scopeFloorId
+                ? { scopeFloorId: form.scopeFloorId }
+                : {}),
             };
 
       const res = await apiFetch<{ ok: boolean; user: UserAccount }>('/api/profile/me', {
@@ -1553,6 +1562,50 @@ export default function ProfilePage() {
                     mono
                   />
                 </div>
+                {user.role === 'MUDABBIR' && (() => {
+                  const assignmentDormitoryId =
+                    user.scopeDormitoryId || (user.gender === 'PUTRI' ? 'dorm_putri' : 'dorm_putra');
+                  const assignmentFloors = (dataset?.floors ?? []).filter((f) => f.dormitoryId === assignmentDormitoryId);
+                  const lockedFloorName = dataset?.floors.find((f) => f.id === user.scopeFloorId)?.name;
+                  return (
+                    <div className="p-4 rounded-lg border border-[#005F99]/20 bg-sky-50/60 space-y-2">
+                      <label htmlFor="edit-staff-floor" className="block text-xs font-semibold text-[#093F69]">
+                        Lokasi Penugasan (Lantai Binaan){!user.scopeFloorLockedAt && ' *'}
+                      </label>
+                      {user.scopeFloorLockedAt ? (
+                        <>
+                          <div className="flex items-center gap-2 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-[#1E293B]">
+                            <Lock className="w-3.5 h-3.5 text-[#64748B] shrink-0" aria-hidden="true" />
+                            <span className="font-medium">{lockedFloorName || 'Lantai tidak dikenal'}</span>
+                          </div>
+                          <p className="text-[11px] text-[#64748B]">
+                            Lantai tugas telah dikunci. Perubahan hanya dapat dilakukan oleh Admin atau Super Admin.
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <select
+                            id="edit-staff-floor"
+                            required
+                            value={form.scopeFloorId}
+                            onChange={(e) => setField('scopeFloorId', e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#005F99]"
+                          >
+                            <option value="">-- Pilih lantai tempat Anda bertugas --</option>
+                            {assignmentFloors.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="text-[11px] font-medium text-[#B45309]">
+                            Perhatian: setelah disimpan, lantai tugas terkunci otomatis dan hanya dapat diubah oleh Admin atau Super Admin.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div>
                   <label htmlFor="edit-staff-address" className="block text-xs font-medium text-[#1E293B] mb-1">
                     Alamat Domisili

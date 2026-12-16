@@ -373,6 +373,16 @@ export default function QrAttendancePage() {
         )}
       </div>
 
+      {user.role === 'MUDABBIR' && !dataset.floors.some((f) => f.id === user.scopeFloorId) && (
+        <div role="alert" className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-xs text-[#92400E] space-y-1">
+          <p className="font-bold">Lantai tugas Anda belum ditetapkan</p>
+          <p>
+            QR Presensi hanya dapat ditampilkan setelah akun Anda memiliki lantai binaan. Pilih lantai tugas melalui{' '}
+            <strong>Profil Saya → Edit Data → Lokasi Penugasan</strong>, atau hubungi Admin/Super Admin untuk menetapkannya.
+          </p>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
         {([
