@@ -485,7 +485,12 @@ export default function AccountVerificationPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredPasswordResets.map((rst) => (
+                {filteredPasswordResets.map((rst) => {
+                  // Sandi akun Super Admin hanya boleh ditetapkan ulang oleh Super Admin.
+                  const targetIsSuperAdmin =
+                    dataset?.users.find((u) => u.id === rst.matchedUserId)?.role === 'SUPER_ADMIN';
+                  const canSetPassword = !targetIsSuperAdmin || user?.role === 'SUPER_ADMIN';
+                  return (
                   <tr key={rst.id}>
                     <td className="py-2.5 px-3 whitespace-nowrap">
                       <p className="font-mono font-semibold text-[#005F99]">{rst.ticketCode}</p>
@@ -512,7 +517,12 @@ export default function AccountVerificationPage() {
                     <td className="py-2.5 px-3 text-right">
                       {rst.status === 'MENUNGGU_VERIFIKASI' ? (
                         <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                          {rst.matchedUserId && (
+                          {rst.matchedUserId && !canSetPassword && (
+                            <span className="text-[11px] text-[#D97706] whitespace-nowrap">
+                              Akun Super Admin — hanya Super Admin yang dapat mengatur sandi
+                            </span>
+                          )}
+                          {rst.matchedUserId && canSetPassword && (
                             <button
                               type="button"
                               disabled={submitting}
@@ -546,7 +556,8 @@ export default function AccountVerificationPage() {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

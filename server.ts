@@ -2178,6 +2178,11 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'Akun target tidak ditemukan.' });
       return;
     }
+    // Sandi akun Super Admin hanya boleh ditetapkan ulang oleh Super Admin.
+    if (targetUser.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'Reset sandi akun Super Admin hanya dapat disetujui oleh Super Admin.' });
+      return;
+    }
 
     const hashedTemp = hashPassword(temporaryPassword);
     userPasswordRecords.set(targetUser.id, hashedTemp);
