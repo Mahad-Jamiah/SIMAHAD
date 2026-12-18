@@ -321,6 +321,7 @@ export function FinalExamGraduationPage() {
       if (!target?.phone) return null;
       const msg = buildTranscriptWaMessage({
         mudirName: target.name,
+        mudirGender: target.gender ?? null,
         studentName: myRow?.student.fullName ?? user.fullName,
         nim: myRow?.student.nim ?? user.nim ?? '-',
         studyProgramName: myRow?.prodiName,

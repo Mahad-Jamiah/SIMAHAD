@@ -11,8 +11,9 @@
  *  - Pengasuh merekomendasikan      → Mudir & Sekretaris (mahasantri cukup di aplikasi)
  *  - Pimpinan menyetujui/menolak    → Mahasantri & Pengasuh perekomendasi
  */
-import type { LetterRecord, PermissionRequest, Student } from '../types/simahad.ts';
+import type { GenderType, LetterRecord, PermissionRequest, Student, SystemRole } from '../types/simahad.ts';
 import { formatDateTimeWita, formatDateWita } from './domainLogic.ts';
+import { WA_SALAM_CLOSE, secondPersonFor, waGreetingLine } from './whatsappGreeting.ts';
 
 export type PermitWaEvent = 'DIAJUKAN' | 'REKOMENDASI' | 'DISETUJUI' | 'DITOLAK';
 export type PermitWaRecipientKind = 'PENGASUH' | 'PIMPINAN' | 'MAHASANTRI';
@@ -24,11 +25,16 @@ export interface PermitWaRecipient {
   kind: PermitWaRecipientKind;
   /** Nomor WA ternormalisasi (62…), atau null bila belum diisi/tidak valid. */
   phone: string | null;
+  /** Peran & jenis kelamin akun penerima, untuk sapaan Ustadz/Ustadzah/Kak. */
+  role?: SystemRole | null;
+  gender?: GenderType | null;
 }
 
 export interface PermitWaPlan {
   event: PermitWaEvent;
   actorName: string;
+  /** Peran pengirim (pelaku), untuk menentukan sapaan "Kak" dari mahasantri kepada Mudabbir/ah. */
+  actorRole?: SystemRole | null;
   recipients: PermitWaRecipient[];
 }
 
@@ -91,7 +97,7 @@ export function permitWaRecipientIds(
 /** Isi pesan WA; appOrigin dipakai untuk tautan ke SIMA'HAD. */
 export function buildPermitWaMessage(
   perm: PermissionRequest,
-  plan: Pick<PermitWaPlan, 'event' | 'actorName'>,
+  plan: Pick<PermitWaPlan, 'event' | 'actorName' | 'actorRole'>,
   recipient: PermitWaRecipient,
   appOrigin: string
 ): string {
@@ -107,11 +113,12 @@ export function buildPermitWaMessage(
     .join('\n');
   const link = `${appOrigin}/app/persuratan?tab=perizinan`;
   const lastNote = perm.history[perm.history.length - 1]?.note;
-  const lines: Array<string | null> = [`Assalamu’alaikum, ${recipient.name}`, ''];
+  const you = secondPersonFor(recipient, plan.actorRole, 'Ustadz/Ustadzah');
+  const lines: Array<string | null> = [waGreetingLine(recipient, plan.actorRole), ''];
 
   switch (plan.event) {
     case 'DIAJUKAN':
-      lines.push(`Saya mengajukan izin melalui SIMA’HAD dan memohon pertimbangan Ustadz/Ustadzah:`, detail, `• Alasan: ${perm.reason}`);
+      lines.push(`Saya mengajukan izin melalui SIMA’HAD dan memohon pertimbangan ${you}:`, detail, `• Alasan: ${perm.reason}`);
       break;
     case 'REKOMENDASI':
       lines.push(
@@ -124,7 +131,7 @@ export function buildPermitWaMessage(
       if (recipient.kind === 'MAHASANTRI') {
         lines.push(`Pengajuan izin Anda telah DISETUJUI oleh ${plan.actorName}.`, detail);
       } else {
-        lines.push(`Izin yang Ustadz/Ustadzah rekomendasikan telah DISETUJUI oleh ${plan.actorName}.`, detail);
+        lines.push(`Izin yang ${you} rekomendasikan telah DISETUJUI oleh ${plan.actorName}.`, detail);
       }
       if (perm.permitLetter) {
         lines.push(`• No. Surat Izin: ${perm.permitLetter.number}`, `Verifikasi surat: ${appOrigin}/verifikasi/${perm.permitLetter.verificationCode}`);
@@ -134,12 +141,12 @@ export function buildPermitWaMessage(
       if (recipient.kind === 'MAHASANTRI') {
         lines.push(`Mohon maaf, pengajuan izin Anda DITOLAK oleh ${plan.actorName}.`, detail);
       } else {
-        lines.push(`Izin yang Ustadz/Ustadzah rekomendasikan DITOLAK oleh ${plan.actorName}.`, detail);
+        lines.push(`Izin yang ${you} rekomendasikan DITOLAK oleh ${plan.actorName}.`, detail);
       }
       if (lastNote) lines.push(`• Alasan: ${lastNote}`);
       break;
   }
-  lines.push('', `Selengkapnya di SIMA’HAD: ${link}`, '', `— ${plan.actorName}`);
+  lines.push('', `Selengkapnya di SIMA’HAD: ${link}`, '', WA_SALAM_CLOSE, `— ${plan.actorName}`);
   return lines.filter((l): l is string => l !== null).join('\n');
 }
 

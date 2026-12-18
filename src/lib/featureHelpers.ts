@@ -1,11 +1,14 @@
 import type {
   Activity,
+  GenderType,
+  SystemRole,
   Announcement,
   Dormitory,
   EvaluationRecord,
   InstitutionSettings,
   Student,
 } from '../types/simahad';
+import { addressRecipient } from './whatsappGreeting';
 
 // ============================================================================
 // 1. WHATSAPP NOTIFICATION HELPERS (Account Approval & Password Reset)
@@ -31,6 +34,9 @@ export function normalizeIndonesianPhoneForWa(raw: string | undefined | null): s
 
 export function buildAccountApprovalWaUrl(params: {
   fullName: string;
+  /** Peran & jenis kelamin akun, untuk sapaan Ustadz/Ustadzah. */
+  role?: SystemRole | null;
+  gender?: GenderType | null;
   phone?: string | null;
   identifier: string;
   roleLabel: string;
@@ -39,7 +45,7 @@ export function buildAccountApprovalWaUrl(params: {
   const portalLine = params.portalUrl ? `\nAlamat Portal: ${params.portalUrl}` : '';
   const message =
     `Assalamu'alaikum Warahmatullahi Wabarakatuh.\n\n` +
-    `Yth. ${params.fullName},\n` +
+    `Yth. ${addressRecipient({ name: params.fullName, role: params.role, gender: params.gender }, 'ADMIN_OPERATOR')},\n` +
     `Pendaftaran akun SIMA'HAD (UPT. Ma'had Al-Jami'ah UIN Kendari) Anda telah DISETUJUI dan AKTIF.\n\n` +
     `• Peran: ${params.roleLabel}\n` +
     `• ID Masuk (NIP/NIM/Email): ${params.identifier}` +
@@ -56,6 +62,8 @@ export function buildAccountApprovalWaUrl(params: {
 
 export function buildPasswordResetWaUrl(params: {
   fullName: string;
+  role?: SystemRole | null;
+  gender?: GenderType | null;
   phone?: string | null;
   ticketCode: string;
   identifier: string;
@@ -65,7 +73,7 @@ export function buildPasswordResetWaUrl(params: {
   const portalLine = params.portalUrl ? `\nAlamat Portal: ${params.portalUrl}` : '';
   const message =
     `Assalamu'alaikum Warahmatullahi Wabarakatuh.\n\n` +
-    `Yth. ${params.fullName},\n` +
+    `Yth. ${addressRecipient({ name: params.fullName, role: params.role, gender: params.gender }, 'ADMIN_OPERATOR')},\n` +
     `Permohonan pemulihan kata sandi SIMA'HAD Anda (${params.ticketCode}) telah diproses oleh Administrator UPT. Ma'had Al-Jami'ah UIN Kendari.\n\n` +
     `• ID Masuk: ${params.identifier}\n` +
     `• Kata Sandi Sementara: ${params.temporaryPassword}` +

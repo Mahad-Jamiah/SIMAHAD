@@ -1105,6 +1105,8 @@ export interface MudirContactInfo {
   nip?: string;
   /** Nomor WhatsApp ternormalisasi (628...) atau null jika belum tersedia. */
   phone: string | null;
+  /** Jenis kelamin Mudir, untuk sapaan Ustadz/Ustadzah pada pesan WA. */
+  gender?: GenderType | null;
 }
 
 export interface SimahadDataset {

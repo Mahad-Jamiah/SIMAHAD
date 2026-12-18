@@ -1253,6 +1253,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
         title: signerTitleFor(mudir, dataset.institution.unitName.replace(/^UPT\.\s*/i, '')),
         nip: mudir.nip || mudir.identityNumber || dataset.institution.leaderNip,
         phone: normalizeWhatsappNumber(mudir.phone),
+        gender: mudir.gender ?? null,
       } as MudirContactInfo;
     })(),
     letters: visibleLetters,
@@ -5705,9 +5706,9 @@ export function createApiApp(): express.Express {
       if (!u) return [];
       const student = kind === 'MAHASANTRI' ? dataset.students.find((s) => s.id === perm.studentId) : undefined;
       const phone = normalizeWhatsappNumber(u.phone) ?? normalizeWhatsappNumber(student?.phone);
-      return [{ userId, name: u.fullName, roleLabel: kind === 'PENGASUH' ? signerTitleFor(u) : u.roleLabel, kind, phone }];
+      return [{ userId, name: u.fullName, roleLabel: kind === 'PENGASUH' ? signerTitleFor(u) : u.roleLabel, kind, phone, role: u.role, gender: u.gender ?? null }];
     });
-    return recipients.length ? { event: last.event, actorName: last.actorName, recipients } : null;
+    return recipients.length ? { event: last.event, actorName: last.actorName, actorRole: actor.role, recipients } : null;
   }
 
   app.get('/api/permissions/:id/whatsapp', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -7351,6 +7352,7 @@ export function createApiApp(): express.Express {
             title: signerTitleFor(mudir, dataset.institution.unitName.replace(/^UPT\.\s*/i, '')),
             nip: mudir.nip || mudir.identityNumber || dataset.institution.leaderNip,
             phone: normalizeWhatsappNumber(mudir.phone),
+            gender: mudir.gender ?? null,
           }
         : {
             name: dataset.institution.leaderName,

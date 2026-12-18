@@ -1,5 +1,6 @@
 import type {
   AchievementLevel,
+  GenderType,
   FinalExamScoreRecord,
   FinalExamSubject,
   FinalExamTranscriptRequest,
@@ -8,6 +9,7 @@ import type {
   Student,
   UserAccount,
 } from '../types/simahad.ts';
+import { addressRecipient, honorificFor } from './whatsappGreeting.ts';
 
 export const FINAL_EXAM_PASSING_SCORE = 69.5;
 
@@ -511,6 +513,7 @@ export function isTranscriptOutdated(
 
 export function buildTranscriptWaMessage(params: {
   mudirName: string;
+  mudirGender?: GenderType | null;
   studentName: string;
   nim: string;
   studyProgramName?: string;
@@ -527,7 +530,7 @@ export function buildTranscriptWaMessage(params: {
         : params.averageScore.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
   const lines = [
     `Assalamu’alaikum Warahmatullahi Wabarakatuh,`,
-    `Yth. ${params.mudirName} (Mudir ${params.institution?.unitName || 'UPT. Ma’had Al-Jami’ah UIN Kendari'}),`,
+    `Yth. ${addressRecipient({ name: params.mudirName, role: 'PIMPINAN', gender: params.mudirGender })} (Mudir ${params.institution?.unitName || 'UPT. Ma’had Al-Jami’ah UIN Kendari'}),`,
     '',
     `Dengan hormat, saya mengajukan permohonan pengesahan dan tanda tangan resmi untuk Dokumen Kartu Hasil Evaluasi Akhir Pembinaan Mahasantri melalui SIMA’HAD:`,
     `• Nama Mahasantri: ${params.studentName}`,
@@ -538,7 +541,7 @@ export function buildTranscriptWaMessage(params: {
     `Mohon kiranya berkenan meninjau dan mengesahkan dokumen tersebut melalui tautan berikut:`,
     `${params.appOrigin}/app/ujian-wisuda`,
     '',
-    `Atas perhatian dan perkenan Mudir, saya ucapkan terima kasih.`,
+    `Atas perhatian dan perkenan ${honorificFor({ role: 'PIMPINAN', gender: params.mudirGender })}, saya ucapkan terima kasih.`,
     `Wassalamu’alaikum Warahmatullahi Wabarakatuh.`,
   ];
   return lines.filter((l): l is string => l !== null).join('\n');

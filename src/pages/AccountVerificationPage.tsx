@@ -28,6 +28,7 @@ export default function AccountVerificationPage() {
     targetName: string;
     identifier: string;
     contactPhone?: string;
+    targetUserId?: string;
   } | null>(null);
   const [tempPassword, setTempPassword] = useState('');
   const [resetNote, setResetNote] = useState('');
@@ -121,6 +122,8 @@ export default function AccountVerificationPage() {
         const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
         const wa = buildAccountApprovalWaUrl({
           fullName: reg.fullName,
+          role: reg.requestedRole,
+          gender: reg.gender,
           phone: reg.phone,
           identifier: reg.nim || reg.nip || reg.email,
           roleLabel: reg.requestedRole,
@@ -229,8 +232,11 @@ export default function AccountVerificationPage() {
       });
       await refreshState();
       const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
+      const targetAccount = target.targetUserId ? dataset?.users.find((u) => u.id === target.targetUserId) : undefined;
       const wa = buildPasswordResetWaUrl({
         fullName: target.targetName,
+        role: targetAccount?.role ?? null,
+        gender: targetAccount?.gender ?? null,
         phone: target.contactPhone,
         ticketCode: target.ticketCode,
         identifier: target.identifier,
@@ -610,6 +616,8 @@ export default function AccountVerificationPage() {
                               const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '';
                               const wa = buildAccountApprovalWaUrl({
                                 fullName: reg.fullName,
+                                role: reg.requestedRole,
+                                gender: reg.gender,
                                 phone: reg.phone,
                                 identifier: reg.nim || reg.nip || reg.email,
                                 roleLabel: reg.requestedRole,
@@ -746,6 +754,7 @@ export default function AccountVerificationPage() {
                                   targetName: rst.matchedUserName || rst.identifier,
                                   identifier: rst.identifier,
                                   contactPhone: rst.contactPhone,
+                                  targetUserId: rst.matchedUserId,
                                 });
                               }}
                               className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#005F99] rounded-md hover:bg-[#0075BA] whitespace-nowrap"
