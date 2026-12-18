@@ -75,14 +75,15 @@ function ProtectedRoute({
 }
 
 function SimahadRouter() {
-  const { toasts, dismissToast, user, authLoading, maintenanceBlock, publicOverview } = useSimahad();
+  const { toasts, dismissToast, user, authLoading, maintenanceBlock, publicMaintenance, maintenanceChecked, publicOverview } =
+    useSimahad();
   const location = useLocation();
   const navigate = useNavigate();
   // Mode Pemeliharaan: semua pengunjung (website & aplikasi Android) diarahkan ke beranda dan hanya melihat
   // halaman pemberitahuan. Pengecualian: halaman cek keaslian surat, Super Admin yang sudah masuk, dan
   // formulir masuk yang dibuka lewat ketuk logo 5x (izinnya hilang saat halaman dimuat ulang).
   const maintenanceInfo =
-    maintenanceBlock ?? (publicOverview?.maintenance?.active ? publicOverview.maintenance : null);
+    maintenanceBlock ?? publicMaintenance ?? (publicOverview?.maintenance?.active ? publicOverview.maintenance : null);
   const bypassMaintenance =
     (location.pathname === '/login' && isMaintenanceLoginUnlocked()) ||
     location.pathname.startsWith('/verifikasi/') ||
@@ -96,6 +97,18 @@ function SimahadRouter() {
       navigate('/', { replace: true });
     }
   }, [showMaintenance, authLoading, location.pathname, navigate]);
+  // Formulir masuk baru ditampilkan setelah status pemeliharaan diketahui, agar halaman login
+  // tidak sempat tampil (lalu dipakai) saat pemeliharaan sedang aktif.
+  if (location.pathname === '/login' && !maintenanceChecked && !isMaintenanceLoginUnlocked() && !user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F7FA]" role="status" aria-live="polite">
+        <div className="flex flex-col items-center gap-3 text-[#093F69]">
+          <span className="h-9 w-9 rounded-full border-[3px] border-[#093F69]/20 border-t-[#EDC72A] animate-spin" />
+          <span className="text-sm font-medium">Memuat SIMA’HAD…</span>
+        </div>
+      </div>
+    );
+  }
   if (maintenanceInfo && showMaintenance) {
     return (
       <>

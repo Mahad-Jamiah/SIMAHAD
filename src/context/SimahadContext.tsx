@@ -62,6 +62,10 @@ interface SimahadContextValue {
   } | null;
   /** Terisi bila pengguna yang sedang masuk ditahan oleh Mode Pemeliharaan. */
   maintenanceBlock: PublicMaintenanceInfo | null;
+  /** Status Mode Pemeliharaan terakhir dari server (untuk semua pengunjung, termasuk yang belum masuk). */
+  publicMaintenance: PublicMaintenanceInfo | null;
+  /** true setelah status pemeliharaan pertama kali diperiksa (atau pemeriksaan melewati batas waktu). */
+  maintenanceChecked: boolean;
   /** Periksa ulang status pemeliharaan; mengembalikan true bila sistem sudah dapat dipakai lagi. */
   recheckMaintenance: () => Promise<boolean>;
   toasts: ToastItem[];
@@ -130,6 +134,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [maintenanceBlock, setMaintenanceBlock] = useState<PublicMaintenanceInfo | null>(null);
+  const [publicMaintenance, setPublicMaintenance] = useState<PublicMaintenanceInfo | null>(null);
+  const [maintenanceChecked, setMaintenanceChecked] = useState(false);
   const maintenanceBlockRef = useRef<PublicMaintenanceInfo | null>(null);
   maintenanceBlockRef.current = maintenanceBlock;
 
@@ -195,6 +201,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
         setPublicOverview((prev) =>
           prev ? { ...prev, maintenance: data?.maintenance ?? null } : data ? { ...data } : prev
         );
+        setPublicMaintenance(data?.maintenance?.active ? data.maintenance : null);
+        setMaintenanceChecked(true);
         if (data?.institution) {
           const inst = data.institution as InstitutionSettings;
           const localUpdatedMs = Date.parse(inst.updatedAt || '');
@@ -274,6 +282,15 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshPublicOverview();
   }, [refreshPublicOverview]);
+
+  // Status pemeliharaan diperiksa seketika lewat endpoint ringan (tidak menunggu data beranda),
+  // dan formulir masuk ditahan sampai status diketahui (paling lama 5 detik bila server lambat).
+  useEffect(() => {
+    void recheckMaintenance();
+    const giveUp = window.setTimeout(() => setMaintenanceChecked(true), 5000);
+    return () => window.clearTimeout(giveUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const performRawFetch = useCallback(async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
     const headers = new Headers(options.headers);
@@ -471,6 +488,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) return false;
       const data = (await res.json()) as { maintenance: PublicMaintenanceInfo | null };
       setPublicOverview((prev) => (prev ? { ...prev, maintenance: data.maintenance } : prev));
+      setPublicMaintenance(data.maintenance?.active ? data.maintenance : null);
+      setMaintenanceChecked(true);
       const activeUser = userRef.current;
       if (data.maintenance?.active) {
         if (activeUser && !canAccessDuringMaintenance(activeUser.role)) {
@@ -489,7 +508,7 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshState]);
 
-  const publicMaintenanceActive = Boolean(publicOverview?.maintenance?.active);
+  const publicMaintenanceActive = Boolean(publicMaintenance?.active || publicOverview?.maintenance?.active);
   useEffect(() => {
     if (user && canAccessDuringMaintenance(user.role)) {
       setMaintenanceBlock(null);
@@ -835,6 +854,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       loading,
       publicOverview,
       maintenanceBlock,
+      publicMaintenance,
+      maintenanceChecked,
       recheckMaintenance,
       toasts,
       driveBackup,
@@ -856,6 +877,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       maintenanceBlock,
+      publicMaintenance,
+      maintenanceChecked,
       recheckMaintenance,
       user,
       authMode,

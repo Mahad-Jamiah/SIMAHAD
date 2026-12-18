@@ -18,6 +18,7 @@ import {
   MAINTENANCE_LOGIN_PATHS,
   buildMaintenanceErrorBody,
   buildMaintenanceState,
+  pickNewerMaintenance,
   isBlockedByMaintenance,
   isMaintenanceActive,
   toPublicMaintenanceInfo,
@@ -642,6 +643,60 @@ function applyPersistedPayload(p: PersistedStorePayload): void {
   else ensureDevSimulationIfUnseeded();
 }
 
+/**
+ * Mode Pemeliharaan lintas salinan server: status juga disimpan sebagai catatan kecil di cloud
+ * ("flag_maintenance") dan dibaca berkala, agar semua salinan server (instance Cloud Run) menahan
+ * pengguna yang sama walau Super Admin menyalakannya di salinan lain.
+ */
+const MAINTENANCE_FLAG_DOC = 'maintenance';
+const MAINTENANCE_SYNC_MS = 15_000;
+let maintenanceSyncTimer: NodeJS.Timeout | null = null;
+let maintenanceSyncInFlight: Promise<void> | null = null;
+let maintenanceSyncedAt = 0;
+
+function syncMaintenanceFromCloud(): Promise<void> {
+  if (maintenanceSyncInFlight) return maintenanceSyncInFlight;
+  maintenanceSyncInFlight = (async () => {
+    try {
+      const raw = await cloudStore.readFlag(MAINTENANCE_FLAG_DOC);
+      if (typeof raw !== 'string') return;
+      const next = pickNewerMaintenance(dataset.maintenance, JSON.parse(raw));
+      if (next) {
+        dataset.maintenance = next;
+        console.log(`[SIMA’HAD] Status Mode Pemeliharaan diselaraskan dari cloud: ${next.active ? 'AKTIF' : 'NONAKTIF'}.`);
+      }
+    } catch {
+      // isi catatan rusak/tidak terbaca: status lokal tetap dipakai
+    } finally {
+      maintenanceSyncedAt = Date.now();
+      maintenanceSyncInFlight = null;
+    }
+  })();
+  return maintenanceSyncInFlight;
+}
+
+/** Dipanggil oleh endpoint publik: selaraskan bila catatan terakhir dibaca lebih dari 15 detik lalu. */
+function syncMaintenanceIfStale(): Promise<void> {
+  if (Date.now() - maintenanceSyncedAt < MAINTENANCE_SYNC_MS) return Promise.resolve();
+  return syncMaintenanceFromCloud();
+}
+
+function startMaintenanceSync(): void {
+  if (maintenanceSyncTimer) return;
+  void syncMaintenanceFromCloud();
+  maintenanceSyncTimer = setInterval(() => {
+    if (!shutdownController.isShuttingDown) void syncMaintenanceIfStale();
+  }, MAINTENANCE_SYNC_MS);
+  maintenanceSyncTimer.unref();
+}
+
+function publishMaintenanceToCloud(): void {
+  if (!dataset.maintenance) return;
+  void cloudStore.writeFlag(MAINTENANCE_FLAG_DOC, JSON.stringify(dataset.maintenance)).then((ok) => {
+    if (ok) maintenanceSyncedAt = Date.now();
+  });
+}
+
 /** Saat data cloud belum terbaca (mis. kuota habis), coba lagi berkala; perubahan ditolak sampai berhasil. */
 function scheduleCloudBootRetry(): void {
   if (!cloudStore.blocksWrites || shutdownController.isShuttingDown) return;
@@ -688,6 +743,7 @@ async function runBootHydration(): Promise<void> {
       cloudStore.schedule();
     }
     scheduleCloudBootRetry();
+    startMaintenanceSync();
   } catch (err) {
     console.warn('[SIMA’HAD Store] Peringatan saat pemulihan cloud awal:', err instanceof Error ? err.message : err);
   }
@@ -1413,7 +1469,9 @@ export function createApiApp(): express.Express {
   // =========================================================================
   // PUBLIC ENDPOINTS (Zero PII, Zero Sensitive Statistics)
   // =========================================================================
-  app.get('/api/public/overview', (_req, res) => {
+  app.get('/api/public/overview', async (_req, res) => {
+    await syncMaintenanceIfStale();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       institution: dataset.institution,
       publicAnnouncements: dataset.announcements.filter((a) => a.isPublic).slice(0, 6),
@@ -1435,7 +1493,8 @@ export function createApiApp(): express.Express {
   });
 
   // Status Mode Pemeliharaan (ringan, tanpa data pribadi) untuk pemeriksaan berkala aplikasi.
-  app.get('/api/public/maintenance', (_req, res) => {
+  app.get('/api/public/maintenance', async (_req, res) => {
+    await syncMaintenanceIfStale();
     res.setHeader('Cache-Control', 'no-store');
     res.json({ maintenance: toPublicMaintenanceInfo(dataset.maintenance) });
   });
@@ -7885,8 +7944,10 @@ export function createApiApp(): express.Express {
         ? `Super Admin mengaktifkan Mode Pemeliharaan: "${dataset.maintenance.message}".`
         : 'Super Admin menonaktifkan Mode Pemeliharaan; seluruh pengguna dapat kembali masuk.'
     );
-    // Simpan segera (disk + cloud) agar status tetap berlaku setelah redeploy.
+    // Simpan segera (disk + cloud) agar status tetap berlaku setelah redeploy,
+    // dan bagikan ke salinan server lain lewat catatan kecil di cloud.
     persistAllState(true);
+    publishMaintenanceToCloud();
     res.json({ ok: true, maintenance: dataset.maintenance });
   });
 

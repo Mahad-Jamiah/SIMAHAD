@@ -63,6 +63,28 @@ export function toPublicMaintenanceInfo(
   };
 }
 
+/**
+ * Bila server berjalan lebih dari satu salinan (instance), status yang dinyalakan di satu salinan
+ * dibagikan lewat catatan kecil di cloud. Status yang paling baru diubah (startedAt) yang dipakai.
+ * Mengembalikan status baru bila harus diganti, atau null bila status lokal sudah yang terbaru.
+ */
+export function pickNewerMaintenance(
+  local: MaintenanceState | null | undefined,
+  remote: MaintenanceState | null | undefined
+): MaintenanceState | null {
+  if (!remote || typeof remote.startedAt !== 'string' || typeof remote.active !== 'boolean') return null;
+  const remoteMs = Date.parse(remote.startedAt);
+  if (!Number.isFinite(remoteMs)) return null;
+  const localMs = local?.startedAt ? Date.parse(local.startedAt) : NaN;
+  if (Number.isFinite(localMs) && localMs >= remoteMs) return null;
+  return {
+    active: remote.active,
+    message: normalizeMaintenanceMessage(remote.message),
+    startedAt: remote.startedAt,
+    startedBy: typeof remote.startedBy === 'string' ? remote.startedBy : '',
+  };
+}
+
 /** Isi respons 503 yang dikirim ke pengguna yang ditahan. */
 export function buildMaintenanceErrorBody(state: MaintenanceState | null | undefined) {
   const info = toPublicMaintenanceInfo(state);

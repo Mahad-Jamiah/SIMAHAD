@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  pickNewerMaintenance,
   DEFAULT_MAINTENANCE_MESSAGE,
   MAINTENANCE_ERROR_CODE,
   MAINTENANCE_MESSAGE_MAX_LENGTH,
@@ -53,4 +54,15 @@ test('public info hides who started maintenance and is null when inactive', () =
   assert.equal(body.code, MAINTENANCE_ERROR_CODE);
   assert.match(body.error, /Pembaruan/);
   assert.equal(JSON.stringify(body).includes('Nama Super Admin'), false);
+});
+
+test('status pemeliharaan dari salinan server lain dipakai bila lebih baru', () => {
+  const off = { active: false, message: 'x', startedAt: '2026-12-19T01:00:00.000Z', startedBy: 'A' };
+  const on = { active: true, message: 'Sedang diperbarui', startedAt: '2026-12-19T02:00:00.000Z', startedBy: 'Super Admin' };
+  assert.deepEqual(pickNewerMaintenance(off, on), on);
+  assert.deepEqual(pickNewerMaintenance(null, on), on);
+  assert.equal(pickNewerMaintenance(on, off), null);
+  assert.equal(pickNewerMaintenance(on, on), null);
+  assert.equal(pickNewerMaintenance(on, null), null);
+  assert.equal(pickNewerMaintenance(off, { ...on, startedAt: 'bukan tanggal' }), null);
 });

@@ -629,6 +629,32 @@ export class CloudSnapshotService {
     return Boolean(this.db && this.ready);
   }
 
+  /**
+   * Catatan kecil terpisah dari salinan data (mis. status Mode Pemeliharaan) yang dibaca semua
+   * salinan server. Mengembalikan isi teks, null bila belum ada, atau undefined bila cloud tidak tersedia.
+   */
+  async readFlag(docId: string): Promise<string | null | undefined> {
+    if (!this.db || this.quotaPaused()) return undefined;
+    try {
+      const fields = await this.db.get(`flag_${docId}`);
+      if (!fields) return null;
+      return fields.value?.stringValue ?? null;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async writeFlag(docId: string, value: string): Promise<boolean> {
+    if (!this.db || this.quotaPaused()) return false;
+    try {
+      await this.db.put(`flag_${docId}`, { value });
+      return true;
+    } catch (err) {
+      this.recordError(err);
+      return false;
+    }
+  }
+
   /** Server menolak perubahan karena data cloud belum terbaca. */
   get blocksWrites(): boolean {
     return this.status.mode === 'UNAVAILABLE';

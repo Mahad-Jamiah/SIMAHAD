@@ -316,3 +316,31 @@ test('quota resets at midnight Pacific time', () => {
   const reset = new Date(nextQuotaResetMs(now));
   assert.equal(reset.toISOString(), '2026-12-06T08:05:00.000Z'); // 00:05 PST = 16:05 WITA
 });
+
+test('catatan kecil (flag) dibagikan antar salinan server dan tidak ikut terhapus saat penyimpanan', async () => {
+  const mock = await startMockFirestore();
+  try {
+    const env = { FIRESTORE_EMULATOR_HOST: mock.host };
+    const serverA = new CloudSnapshotService({ target, env, debounceMs: 10, log: quiet });
+    const serverB = new CloudSnapshotService({ target, env, debounceMs: 10, log: quiet });
+    assert.equal(await serverB.readFlag('maintenance'), null);
+    const state = JSON.stringify({ active: true, message: 'Sedang diperbarui', startedAt: '2026-12-19T02:00:00.000Z', startedBy: 'SA' });
+    assert.equal(await serverA.writeFlag('maintenance', state), true);
+    assert.equal(await serverB.readFlag('maintenance'), state);
+
+    // Penyimpanan data penuh (termasuk pembersihan dokumen lama) tidak menghapus catatan ini.
+    assert.equal(await serverA.loadAtBoot(), null);
+    let payload = samplePayload();
+    serverA.attach(() => payload);
+    assert.equal(await serverA.saveNow(), true);
+    payload = { ...payload, dataset: { ...payload.dataset, notifications: [{ id: 'n1', title: 'Baru' }] } };
+    assert.equal(await serverA.saveNow(), true);
+    assert.equal(await serverB.readFlag('maintenance'), state);
+
+    // Cloud tidak dapat dihubungi: hasilnya "tidak diketahui", bukan "tidak aktif".
+    mock.state.forbid = true;
+    assert.equal(await serverB.readFlag('maintenance'), undefined);
+  } finally {
+    mock.close();
+  }
+});
