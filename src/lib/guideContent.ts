@@ -83,7 +83,8 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Klik tombol Login di sudut kanan atas halaman beranda atau pada bagian banner utama.',
           'Mudir, Sekretaris, dan Pengasuh berstatus ASN dapat langsung masuk menggunakan NIP terdaftar beserta kata sandi.',
           'Pengasuh Non-ASN dan Musyrif/Musyrifah dapat masuk menggunakan NIP, NIK, NIDN, ID Pengurus, atau alamat email terdaftar; sedangkan Mudabbir/Mudabbirah masuk menggunakan NIM atau alamat email terdaftar.',
-          'Mahasantri dan Alumni masuk menggunakan NIM atau alamat email terdaftar. Administrator & Super Admin juga dapat menggunakan tombol Masuk dengan Google.',
+          'Mahasantri dan Alumni masuk menggunakan NIM atau alamat email terdaftar. NIM berfungsi sebagai username login; apabila NIM Anda pernah dikoreksi Admin, gunakan NIM yang baru dengan kata sandi yang sama.',
+          'Tombol Masuk dengan Google dapat digunakan oleh seluruh pengguna yang akunnya sudah aktif, selama akun Google yang dipilih sama dengan alamat email yang didaftarkan (Gmail atau email kampus berbasis Google). Selama pendaftaran masih menunggu verifikasi, login Google belum dapat digunakan.',
           'Gunakan ikon mata (lihat kata sandi) di sisi kanan kolom sandi apabila perlu memeriksa ketepatan karakter sebelum menekan Masuk.',
           'Setelah verifikasi berhasil, sistem secara otomatis mengarahkan Anda ke dashboard sesuai hak akses masing-masing.',
         ],
@@ -100,6 +101,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pilih peran yang diajukan (Mahasantri, Mudabbir/Mudabbirah, Pengasuh, atau Pimpinan), lalu isi nama lengkap, nomor identitas (NIM bagi Mahasantri dan Mudabbir/Mudabbirah; NIP/ID bagi Pengasuh dan Pimpinan), nomor HP/WhatsApp aktif, alamat email, gedung asrama (Ma’had Putra atau Ma’had Putri), serta kata sandi baru minimal 8 karakter.',
           'Kirim formulir pendaftaran dan catat Kode Tiket yang ditampilkan sistem sebagai bukti pengajuan.',
           'Pengajuan otomatis masuk ke menu Verifikasi Akun Administrator. Setelah disetujui, akun langsung aktif dan Admin dapat mengirimkan informasi aktivasi melalui WhatsApp.',
+          'Periksa kembali NIM dan email sebelum mengirim, karena NIM menjadi username login dan email dipakai untuk Masuk dengan Google. Apabila terlanjur salah ketik, hubungi Admin: Admin dapat mengoreksi NIM/email sebelum maupun sesudah pendaftaran disetujui.',
         ],
       },
       {
@@ -142,6 +144,19 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Apabila kode verifikasi tidak terdaftar atau telah diubah, sistem secara otomatis menampilkan peringatan bahwa surat tidak terverifikasi.',
         ],
       },
+      {
+        number: '06.',
+        title: 'Menjelajahi Beranda Publik: Menu Profil, Panduan & Hadits Pilihan',
+        menuPath: 'Halaman Beranda (Sebelum Login) → Menu Profil · Panduan · Tentang',
+        summary:
+          'Baca profil lembaga, struktur kepengurusan, dan panduan penggunaan aplikasi tanpa perlu login, serta simak hadits pilihan yang berganti otomatis.',
+        details: [
+          'Klik menu Profil di bilah atas beranda (pada HP, buka tombol garis tiga terlebih dahulu), lalu pilih Profil UPT. Ma’had, Struktur Kepengurusan, atau Informasi Umum. Halaman langsung menampilkan isi bagian yang dipilih saja.',
+          'Klik menu Panduan lalu pilih peran yang ingin dibaca (Akses & Umum, Mahasantri, Mudabbir/ah, Pengasuh, Pimpinan, atau Admin). Kolom pencarian di atas panduan hanya mencari pada panduan peran yang sedang dibuka; untuk membaca panduan peran lain, pilih kembali dari menu Panduan.',
+          'Hadits Pilihan di beranda berganti otomatis setiap 20 detik. Klik tombol Jeda untuk menahan hadits yang sedang tampil agar dapat dibaca sampai selesai, lalu klik Lanjutkan untuk kembali berganti otomatis.',
+          'Klik Kembali ke Beranda untuk menutup halaman Profil atau Panduan.',
+        ],
+      },
     ],
   },
   {
@@ -178,6 +193,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pilih tab Edit untuk memperbarui data yang berubah seperti nomor HP, alamat domisili, atau kontak orang tua/wali, lalu klik Simpan Perubahan.',
           'Klik ikon kamera pada foto profil untuk mengganti pas foto akun Anda.',
           'Klik tombol Kartu Mahasantri & QR untuk melihat pratinjau, mencetak, atau mengunduh Kartu Identitas Mahasantri resmi UPT. Ma’had Al-Jami’ah.',
+          'NIM, nama lengkap, email, dan fakultas/prodi hanya dapat diubah oleh Admin. Apabila terdapat salah ketik, laporkan ke Admin; Anda akan menerima notifikasi bila NIM diperbarui, dan sejak itu login menggunakan NIM baru dengan kata sandi yang sama.',
         ],
       },
       {
@@ -259,8 +275,22 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pada menu Administrasi Persuratan, pengajuan mandiri mahasantri difokuskan pada tab Perizinan Mahasantri. Surat Resmi & Pembinaan yang diterbitkan oleh Ma’had atas persetujuan Pimpinan tampil pada tab Surat Resmi & Pembinaan dan dapat dilihat atau diunduh dalam format PDF A4 berkop resmi.',
           'Pada menu Ujian Akhir & Wisuda, pantau nilai tiap komponen evaluasi akhir, status kelulusan otomatis (batas lulus ≥ 69,5), nilai rata-rata evaluasi akhir, serta predikat kelulusan Anda.',
           'Klik tombol Ajukan Tanda Tangan Mudir untuk memohon pengesahan resmi Kartu Hasil Evaluasi Akhir (tersedia tombol kirim pesan WhatsApp ke Mudir). Setelah disahkan oleh Mudir, pratinjau dan tombol Unduh PDF Kartu Hasil Evaluasi Akhir resmi langsung tersedia.',
-          'Buka menu Kelulusan & Output untuk memantau status kelulusan akhir masa pembinaan, data wisuda, serta peralihan status menuju Alumni Ma’had.',
         ],
+      },
+      {
+        number: '09.',
+        title: 'Mengisi Formulir Output Pembinaan & Kelulusan (Menuju Alumni)',
+        menuPath: 'Menu Kelulusan & Output',
+        summary:
+          'Isi capaian akhir masa pembinaan setelah akses dibuka Admin; akun baru berubah menjadi Alumni setelah formulir diverifikasi Admin.',
+        details: [
+          'Selama masa pembinaan, formulir masih terkunci. Formulir hanya dapat diisi setelah Admin / Super Admin membuka akses pada masa akhir pembinaan (1–2 tahun); Anda akan menerima notifikasi saat akses dibuka.',
+          'Isi tahun lulus, masa pembinaan, capaian akhir hafalan Al-Qur’an, hafalan Hadits, bahasa asing, minat olahraga/bakat, prestasi, kontak pasca-lulus, dan refleksi. Pratinjau perbandingan kondisi saat masuk dan saat lulus tampil otomatis.',
+          'Klik Kirim Formulir untuk Diverifikasi Admin. Status formulir menjadi Menunggu Verifikasi; selama menunggu Anda TETAP mahasantri aktif, tetap menempati kamar, dan seluruh menu kemahasantrian tetap dapat digunakan.',
+          'Masih ada yang perlu diperbaiki? Selama menunggu verifikasi dan akses masih terbuka, ubah isian lalu klik Simpan Perubahan Formulir.',
+          'Apabila disetujui, akun Anda resmi berubah menjadi Akun Alumni (arsip baca-saja), kamar asrama dilepas, dan aktivitas kemahasantrian (presensi QR, perizinan, dll.) ditutup. Apabila ditolak, isian dibatalkan, akses formulir dikunci kembali, dan alasan penolakan dikirim melalui notifikasi.',
+        ],
+        note: 'Jangan mengisi formulir ini apabila Anda masih dalam masa pembinaan. Bila terlanjur terkirim, segera hubungi Admin agar formulir ditolak.',
       },
     ],
   },
@@ -283,6 +313,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Buka menu Data Mahasantri untuk melihat daftar mahasantri di lantai penugasan, mencari berdasarkan nama atau NIM, menyaring status pembinaan, serta melihat detail biodata dan kontak darurat orang tua/wali.',
           'Klik tombol Kartu QR pada baris mahasantri bila perlu membantu mencetak atau mengunduh Kartu Identitas Mahasantri.',
           'Buka menu Manajemen Asrama untuk memantau kapasitas, jumlah penghuni, dan ketersediaan tempat tidur di setiap kamar lantai Anda.',
+          'Nomor kamar dikelola oleh Admin. Apabila nomor kamar di sistem tidak sesuai dengan kondisi di asrama, atau ada data mahasantri yang salah ketik (NIM, nama, email, prodi), laporkan ke Admin untuk dikoreksi.',
         ],
       },
       {
@@ -492,6 +523,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pada menu Pengumuman, Pimpinan berwenang menerbitkan pengumuman bertarget Publik (otomatis tampil di halaman beranda utama SIMA’HAD) maupun pengumuman internal bagi seluruh civitas.',
           'Pada menu Monitoring & Laporan, pantau grafik statistik kehadiran lintas gedung/lantai dan distribusi fakultas, serta gunakan fitur Riwayat Presensi per Rentang Tanggal untuk mengunduh data presensi lengkap ke Excel.',
           'Pada menu Database & Alumni, unduh data terpadu mahasantri aktif, daftar alumni, dan rekap wisuda dalam format Excel sebagai pusat arsip kelembagaan.',
+          'Unduhan Excel Database Minat & Bakat berisi sheet Rekap (jumlah mahasantri per cabang, terpisah Putra/Putri) serta satu sheet untuk setiap cabang yang dipilih mahasantri (mis. Futsal, Bulu Tangkis, Bahasa Arab, Quran 5 Juz), sehingga penjaringan potensi mahasantri per bidang lebih mudah.',
         ],
       },
     ],
@@ -501,44 +533,51 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     label: 'Panduan Administrator & Super Admin',
     shortLabel: 'Admin & Super Admin',
     audience: 'Administrator Operator & Super Admin UPT. Ma’had',
-    scope: 'Verifikasi Akun · Master Data · Asrama · Pengaturan Media · Backup Otomatis Ganda',
+    scope: 'Verifikasi Akun & Alumni · Master Data · Asrama · Pengaturan Media · Backup Otomatis Ganda',
     intro:
       'Administrator Operator mengelola validitas master data, antrean verifikasi akun, penempatan asrama, kegiatan, dan administrasi surat. Super Admin memiliki kewenangan penuh tambahan untuk pengelolaan media website, kunci proteksi data permanen, penyimpanan cloud, serta pencadangan otomatis ganda.',
     steps: [
       {
         number: '01.',
-        title: 'Verifikasi Antrean Daftar Akun, Lupa Sandi & Manajemen Akun RBAC',
-        menuPath: 'Menu Verifikasi Akun · Pengaturan Sistem → Manajemen Akun & RBAC',
+        title: 'Verifikasi Antrean Daftar Akun (Satuan & Kolektif), Lupa Sandi & Manajemen Akun RBAC',
+        menuPath: 'Menu Verifikasi Akun → Tab Verifikasi Pendaftaran · Pengaturan Sistem → Manajemen Akun & RBAC',
         summary:
-          'Proses pengajuan akun baru dan reset sandi dengan kirim info WhatsApp otomatis, serta kelola seluruh akun pengurus secara langsung.',
+          'Proses pengajuan akun baru satu per satu maupun sekaligus, koreksi NIM/email yang salah ketik, tangani reset sandi dengan kirim info WhatsApp, serta kelola seluruh akun pengurus.',
         details: [
-          'Buka menu Verifikasi Akun untuk memantau antrean Pendaftaran Akun Baru dan Permohonan Lupa Sandi (saring Menunggu / Selesai).',
-          'Klik Setujui atau Tolak pada pendaftaran baru. Untuk permohonan Lupa Sandi, masukkan kata sandi sementara minimal 8 karakter beserta catatan, lalu gunakan tombol Kirim Info via WhatsApp agar pesan resmi otomatis siap dikirim ke pengguna.',
+          'Buka menu Verifikasi Akun lalu pilih tab Verifikasi Pendaftaran untuk memantau antrean Pendaftaran Akun Baru dan Permohonan Lupa Sandi (saring Menunggu / Diproses). Tab Verifikasi Alumni dibahas pada langkah 05.',
+          'Sebelum menyetujui, periksa NIM dan email pendaftar. Apabila salah ketik, klik Koreksi pada baris pendaftar, perbaiki NIM (username login) dan/atau email (dipakai untuk Masuk dengan Google), lalu klik Simpan Koreksi. NIM/email yang sudah dipakai akun lain akan ditolak sistem.',
+          'Klik Setujui atau Tolak pada pendaftaran satuan. Untuk verifikasi kolektif, centang beberapa pendaftar (atau centang kotak di judul tabel untuk memilih semua yang menunggu), lalu klik Setujui Terpilih atau Tolak Terpilih dan konfirmasi. Pendaftar yang gagal diproses (mis. NIM bentrok) ditampilkan beserta alasannya, sedangkan pendaftar lainnya tetap diproses.',
+          'Untuk permohonan Lupa Sandi, masukkan kata sandi sementara minimal 8 karakter beserta catatan, lalu gunakan tombol Kirim Info via WhatsApp agar pesan resmi otomatis siap dikirim ke pengguna.',
           'Untuk membuat akun pengurus secara langsung, buka Pengaturan Sistem → Manajemen Akun & RBAC → Tambah Akun Pengelola Baru, lalu isi Nama Lengkap, Jabatan/Peran (Mudir, Sekretaris, Pengasuh, Musyrif/ah, Mudabbir/ah, Admin Operator), Status Kepegawaian (ASN/Non-ASN), NIP/NIK/NIM, serta cakupan gedung atau lantai tugas.',
           'Gunakan tab Pengurus & Pimpinan, Mahasantri, atau Semua untuk menyaring, mengedit, maupun memeriksa status seluruh akun terdaftar.',
         ],
       },
       {
         number: '02.',
-        title: 'Master Data Mahasantri, Impor/Ekspor Excel-PDF & Kartu QR',
+        title: 'Master Data Mahasantri, Edit Data (Koreksi NIM), Impor/Ekspor Excel-PDF & Kartu QR',
         menuPath: 'Menu Data Mahasantri',
         summary:
-          'Tambah data satuan atau impor massal Excel dengan validasi otomatis, ekspor laporan biodata terpisah Putra/Putri, dan cetak Kartu QR.',
+          'Tambah data satuan atau impor massal Excel dengan validasi otomatis, koreksi identitas mahasantri yang salah ketik, ekspor laporan biodata terpisah Putra/Putri, dan cetak Kartu QR.',
         details: [
           'Tambahkan mahasantri baru secara satuan melalui tombol Tambah Mahasantri, atau klik Impor Excel untuk mengunggah data angkatan baru secara massal (sistem menampilkan pratinjau validasi baris sebelum disimpan ke database).',
           'Gunakan tab Ma’had Putra / Ma’had Putri serta penyaring lantai, fakultas, status pembinaan, dan pencarian NIM/nama untuk menelusuri data dengan cepat.',
           'Klik tombol Ekspor Data untuk mengunduh biodata lengkap ke Excel atau PDF dengan pilihan Ma’had Putra, Ma’had Putri, atau Keduanya Terpisah per berkas/lembar serta filter lantai.',
           'Klik tombol Kartu QR pada baris mahasantri untuk mencetak atau mengunduh Kartu Identitas Mahasantri resmi ber-QR.',
+          'Untuk memperbaiki data yang salah ketik, klik Detail pada baris mahasantri lalu klik Edit Data. NIM, nama lengkap, email, nomor HP, serta fakultas/prodi dapat diubah, lalu klik Simpan Perubahan.',
+          'Apabila NIM diubah, NIM baru langsung menjadi username login (kata sandi tidak berubah) dan NIM lama tidak dapat dipakai lagi. Salinan NIM pada presensi, perizinan, dan catatan lain ikut diperbarui, mahasantri menerima notifikasi, dan perubahan tercatat pada Audit Log. Email baru juga langsung berlaku untuk Masuk dengan Google.',
         ],
+        note: 'Edit Data hanya tersedia bagi Admin & Super Admin. Jenis kelamin dan kamar tidak diubah dari sini; gunakan Mutasi Kamar untuk memindahkan kamar.',
       },
       {
         number: '03.',
-        title: 'Manajemen Asrama, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan Otomatis',
+        title: 'Manajemen Asrama, Edit Sebaran Kamar, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan Otomatis',
         menuPath: 'Menu Manajemen Asrama · Menu Jadwal Kegiatan',
         summary:
-          'Kelola hunian Ma’had Putra & Putri, proses mutasi kamar aman, tindak lanjuti kerusakan kamar, serta kelola 16+ kategori kegiatan dan jadwal presensi otomatis.',
+          'Kelola hunian Ma’had Putra & Putri, sesuaikan nomor kamar per lantai, proses mutasi kamar aman, tindak lanjuti kerusakan kamar, serta kelola 16+ kategori kegiatan dan jadwal presensi otomatis.',
         details: [
           'Pada menu Manajemen Asrama, pantau okupansi kamar pada tab Okupansi. Gunakan tombol Mutasi Kamar untuk memindahkan mahasantri ke kamar lain yang masih tersedia pada gedung sejenis kelamin (riwayat penempatan lama tetap tersimpan utuh).',
+          'Untuk menyesuaikan nomor kamar dengan kondisi asrama, klik Edit Kamar pada judul lantai di Peta Okupansi Kamar. Ubah nomor kamar, klik Tambah Kamar untuk kamar baru (kapasitas 4), atau hapus kamar yang kosong, lalu klik Simpan Perubahan. Kamar otomatis diurutkan dari nomor kecil ke besar.',
+          'Mengganti nomor kamar tidak memindahkan penghuni: mahasantri tetap di kamarnya dan nomor baru langsung tampil di profil, kartu, serta pilihan kamar formulir pendaftaran. Kamar berpenghuni tidak dapat dihapus, dan nomor kamar tidak boleh kembar dalam satu gedung.',
           'Buka tab Laporan Fasilitas untuk memeriksa keluhan kerusakan inventaris kamar, melihat pratinjau foto bukti kerusakan, dan memperbarui status penanganannya.',
           'Pada menu Jadwal Kegiatan, tersedia 16 kategori kegiatan baku Ma’had dan Anda dapat menambah kategori baru. Ketika kegiatan dijadwalkan dengan tanggal & jam (WITA), sistem mengaktifkan status Berlangsung dan membuka sesi QR presensi secara otomatis saat waktu pelaksanaan tiba.',
         ],
@@ -552,12 +591,27 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         details: [
           'Di menu Administrasi Persuratan, catat surat masuk, susun draf surat resmi & pembinaan atas persetujuan Pimpinan, isi/perbarui Nomor Surat Resmi melalui tombol Input Nomor, kirim surat pembinaan terbit ke WA Orang Tua, serta atur Format Penomoran Surat Izin Ma’had. (Keputusan persetujuan izin tetap berada pada Pengasuh & Pimpinan).',
           'Di menu Ujian Akhir & Wisuda, kelola daftar Komponen Evaluasi Akhir, isi nilai mahasantri secara langsung maupun melalui ekspor/impor template Excel (dengan penetapan status lulus otomatis ≥ 69,5, nilai rata-rata, dan predikat), serta ekspor berkas Excel landasan penerbitan sertifikat wisuda.',
-          'Di menu Database & Alumni, gunakan pusat unduhan Excel terpadu untuk mengekspor master data mahasantri aktif, daftar alumni, dan rekap wisuda secara terstruktur.',
+          'Di menu Database & Alumni, gunakan pusat unduhan Excel terpadu untuk mengekspor master data mahasantri aktif, daftar alumni, dan rekap wisuda secara terstruktur. Unduhan Excel Minat & Bakat berisi sheet Rekap jumlah per cabang (Putra/Putri) ditambah satu sheet untuk setiap cabang yang dipilih (mis. Futsal, Bahasa Arab, Quran 5 Juz, Olahraga Lainnya) agar penjaringan minat & bakat mudah dilakukan.',
           'Di menu Pengumuman, terbitkan pengumuman Publik (tampil di halaman beranda) maupun internal, gunakan Monitoring & Laporan untuk grafik statistik kehadiran dan unduhan Riwayat Presensi per Rentang Tanggal ke Excel, serta pantau menu Audit Log (khusus Admin & Super Admin) untuk menelusuri seluruh jejak aktivitas dan perubahan data sistem.',
         ],
       },
       {
         number: '05.',
+        title: 'Kontrol Akses Formulir Kelulusan & Verifikasi Alumni (Satuan & Kolektif)',
+        menuPath: 'Menu Database & Alumni → Tab Kontrol Akses Kelulusan · Menu Verifikasi Akun → Tab Verifikasi Alumni',
+        summary:
+          'Buka/kunci akses Formulir Output Pembinaan, verifikasi kiriman mahasantri sebelum menjadi alumni, dan kembalikan mahasantri yang terlanjur menjadi alumni.',
+        details: [
+          'Buka Database & Alumni → tab Kontrol Akses Kelulusan. Buka akses per angkatan (Buka 1 Angkatan), per mahasantri terpilih (Buka Terpilih), atau per baris (Buka Akses Form). Setiap pembukaan akses meminta konfirmasi terlebih dahulu agar tidak terbuka karena salah klik.',
+          'Untuk menutup kembali, gunakan Kunci Kembali (per baris), Kunci Terpilih, Kunci 1 Angkatan, atau Kunci Semua yang Terbuka untuk mengunci seluruh akses yang sedang terbuka sekaligus. Kolom status menandai mahasantri yang formulirnya sedang Menunggu Verifikasi.',
+          'Formulir yang dikirim mahasantri masuk ke menu Verifikasi Akun → tab Verifikasi Alumni. Selama menunggu, mahasantri tetap aktif, tetap menempati kamar, dan masih dapat mengubah isian. Klik Lihat untuk memeriksa isi formulir (perbandingan capaian masuk vs lulus, prestasi, kontak).',
+          'Klik Setujui untuk meresmikan kelulusan: akun berubah menjadi Alumni, kamar dilepas, dan data masuk ke Database Alumni. Klik Tolak (dapat disertai alasan) bila formulir terisi tidak sengaja atau mahasantri masih masa pembinaan: isian dibatalkan dan akses formulir dikunci kembali. Untuk verifikasi kolektif, centang beberapa formulir lalu klik Setujui Terpilih atau Tolak Terpilih.',
+          'Apabila ada mahasantri yang terlanjur berstatus alumni padahal masih masa pembinaan, buka Database & Alumni → tab Database Alumni, klik Detail pada alumni tersebut, lalu klik Kembalikan ke Mahasantri Aktif. Mahasantri ditempatkan kembali di kamar lamanya bila masih tersedia; bila kamar sudah penuh, tempatkan melalui Mutasi Kamar.',
+        ],
+        note: 'Mahasantri hanya berubah menjadi alumni setelah formulirnya disetujui pada tab Verifikasi Alumni.',
+      },
+      {
+        number: '06.',
         title: 'Identitas Resmi Lembaga & Pengelolaan Gambar Website (Khusus Super Admin)',
         menuPath: 'Menu Pengaturan Sistem → Tab Identitas & Logo Resmi · Tab Gambar Website',
         summary:
@@ -569,7 +623,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         ],
       },
       {
-        number: '06.',
+        number: '07.',
         title: 'Penyimpanan Permanen, Kunci Proteksi & Pencadangan Otomatis Ganda (Khusus Super Admin)',
         menuPath: 'Menu Pengaturan Sistem → Tab Data Demonstrasi & Backup',
         summary:
