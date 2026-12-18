@@ -1121,6 +1121,8 @@ export interface SimahadDataset {
   /** Informasi kontak resmi Mudir Ma'had untuk tautan WA pengajuan pengesahan dokumen nilai. Hanya di respons state. */
   mudirContact?: MudirContactInfo | null;
   demoSeeded: boolean;
+  /** true setelah Admin/Super Admin mengedit sebaran kamar: daftar kamar tersimpan tidak lagi diselaraskan ke katalog bawaan. */
+  roomCatalogCustomized?: boolean;
   dataProtection?: DataProtectionState;
   /** Pemberitahuan sistem untuk semua pengguna (mis. data sedang dipulihkan). Hanya di respons state. */
   systemNotice?: string | null;

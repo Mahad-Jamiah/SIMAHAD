@@ -11,6 +11,7 @@ import {
   DEFAULT_DORM_PUTRI_IMAGE_URL,
 } from './src/lib/mahadDormitoryCatalog.ts';
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
+import { applyFloorRoomEdit } from './src/lib/roomCatalogEdit.ts';
 import { buildPublicGovernanceDirectory, sanitizeMahadProfilePayload } from './src/lib/mahadProfile.ts';
 import {
   getLocalStoreDiagnostics,
@@ -4213,6 +4214,33 @@ export function createApiApp(): express.Express {
       `Mutasi ${student.fullName} (${student.nim}) dari ${transferRecord.fromRoomNumber} ke ${transferRecord.toRoomNumber}.`
     );
     res.json({ transfer: transferRecord, student });
+  });
+
+  // Edit sebaran nomor kamar satu lantai (ubah nomor, tambah, hapus kamar kosong) — khusus Admin/Super Admin.
+  app.put('/api/dormitories/floors/:floorId/rooms', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const rawRooms: unknown = req.body?.rooms;
+    if (!Array.isArray(rawRooms)) {
+      res.status(400).json({ error: 'Daftar kamar tidak valid.' });
+      return;
+    }
+    const inputs = rawRooms.map((r: { id?: unknown; roomNumber?: unknown }) => ({
+      id: typeof r?.id === 'string' ? r.id : null,
+      roomNumber: String(r?.roomNumber ?? ''),
+    }));
+    const result = applyFloorRoomEdit(dataset, String(req.params.floorId), inputs, (dormitoryId) => {
+      const sector = dormitoryId === 'dorm_putri' ? 'putri' : 'putra';
+      let id = '';
+      do {
+        id = `room_${sector}_c${crypto.randomBytes(4).toString('hex')}`;
+      } while (dataset.rooms.some((r) => r.id === id));
+      return id;
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    appendAudit(req.currentUser!, 'ROOM_CATALOG_UPDATE', 'DORMITORY', result.summary);
+    res.json({ ok: true, added: result.added, renamed: result.renamed, removed: result.removed });
   });
 
   app.post('/api/dormitories/facility-reports', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'), (req: AuthenticatedRequest, res) => {

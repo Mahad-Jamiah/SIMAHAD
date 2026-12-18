@@ -101,8 +101,9 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
     dataset.users.push(createMudabbirahLantai4User(nowIso));
   }
 
-  // Migrate legacy 24-room catalog (room_floor_putra_* / room_floor_putri_*) to official 88-room catalog
-  const officialRooms = buildOfficialRooms();
+  // Migrate legacy 24-room catalog (room_floor_putra_* / room_floor_putri_*) to official 88-room catalog.
+  // Setelah Admin mengedit sebaran kamar, daftar kamar tersimpan dipakai apa adanya (tidak diselaraskan ulang).
+  const officialRooms = dataset.roomCatalogCustomized ? [] : buildOfficialRooms();
   const officialRoomIds = new Set(officialRooms.map((r) => r.id));
   const existingRoomMap = new Map((dataset.rooms ?? []).map((r) => [r.id, r]));
   const mergedRooms = officialRooms.map((r) => {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeftRight, Building2, Camera, Download, Eye, FileText, Image as ImageIcon, Trash2, Upload, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Building2, Camera, Download, Eye, FileText, Image as ImageIcon, Pencil, Plus, Trash2, Upload, Wrench } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, getOccupancyStatus } from '../lib/domainLogic';
@@ -72,9 +72,63 @@ export default function DormitoryPage() {
   const [previewReport, setPreviewReport] = useState<FacilityReport | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Edit sebaran nomor kamar per lantai (khusus Admin/Super Admin)
+  const [roomEditFloorId, setRoomEditFloorId] = useState<string | null>(null);
+  const [roomEditRows, setRoomEditRows] = useState<{ key: string; id: string | null; roomNumber: string }[]>([]);
+  const [roomEditSaving, setRoomEditSaving] = useState(false);
+
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   const canTransfer = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
+  const canEditRooms = canTransfer;
+  const roomEditFloor = roomEditFloorId ? dataset.floors.find((f) => f.id === roomEditFloorId) : undefined;
+
+  function openRoomEditor(floorId: string) {
+    const rows = dataset!.rooms
+      .filter((r) => r.floorId === floorId)
+      .map((r) => ({ key: r.id, id: r.id as string | null, roomNumber: r.roomNumber }));
+    setRoomEditRows(rows);
+    setRoomEditFloorId(floorId);
+  }
+
+  function closeRoomEditor() {
+    if (roomEditSaving) return;
+    setRoomEditFloorId(null);
+    setRoomEditRows([]);
+  }
+
+  function roomOccupantCount(roomId: string | null): number {
+    if (!roomId) return 0;
+    return dataset!.students.filter((s) => s.roomId === roomId).length;
+  }
+
+  async function handleSaveRoomEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!roomEditFloorId) return;
+    if (roomEditRows.length === 0) {
+      pushToast('error', 'Setiap lantai minimal memiliki satu kamar.');
+      return;
+    }
+    if (roomEditRows.some((r) => !r.roomNumber.trim())) {
+      pushToast('error', 'Nomor kamar tidak boleh kosong.');
+      return;
+    }
+    setRoomEditSaving(true);
+    try {
+      await apiFetch(`/api/dormitories/floors/${encodeURIComponent(roomEditFloorId)}/rooms`, {
+        method: 'PUT',
+        body: JSON.stringify({ rooms: roomEditRows.map((r) => ({ id: r.id, roomNumber: r.roomNumber.trim() })) }),
+      });
+      await refreshState();
+      setRoomEditFloorId(null);
+      setRoomEditRows([]);
+      pushToast('success', 'Sebaran kamar berhasil diperbarui.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan sebaran kamar.');
+    } finally {
+      setRoomEditSaving(false);
+    }
+  }
   const canReportFacility = ['SUPER_ADMIN', 'ADMIN_OPERATOR', 'PENGASUH', 'MUDABBIR'].includes(user.role);
 
   const visibleFloors = dataset.floors.filter((f) => activeDormId === 'ALL' || f.dormitoryId === activeDormId);
@@ -327,9 +381,21 @@ export default function DormitoryPage() {
                     <Building2 className="w-4 h-4 text-[#005F99]" />
                     <h3 className="text-sm font-bold text-[#1E293B]">{floor.name}</h3>
                   </div>
-                  <div className="text-xs text-[#64748B]">
-                    Mudabbir/ah: <span className="font-medium text-[#1E293B]">{leader?.fullName || '-'}</span> · Pengasuh:{' '}
-                    <span className="font-medium text-[#1E293B]">{mentor?.fullName || '-'}</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <div className="text-xs text-[#64748B]">
+                      Mudabbir/ah: <span className="font-medium text-[#1E293B]">{leader?.fullName || '-'}</span> · Pengasuh:{' '}
+                      <span className="font-medium text-[#1E293B]">{mentor?.fullName || '-'}</span>
+                    </div>
+                    {canEditRooms && (
+                      <button
+                        type="button"
+                        onClick={() => openRoomEditor(floor.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 whitespace-nowrap"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        Edit Kamar
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -745,6 +811,80 @@ export default function DormitoryPage() {
               className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
             >
               {submitting ? 'Mengirim...' : 'Kirim Laporan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Sebaran Kamar per Lantai Modal (Admin/Super Admin) */}
+      <Modal
+        open={Boolean(roomEditFloor) && canEditRooms}
+        title={`Edit Sebaran Kamar — ${roomEditFloor?.name ?? ''}`}
+        subtitle="Ubah nomor kamar, tambah kamar baru, atau hapus kamar kosong. Penghuni tetap berada di kamarnya meskipun nomornya diubah."
+        onClose={closeRoomEditor}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleSaveRoomEdit} className="space-y-4 text-xs">
+          <div className="space-y-2">
+            {roomEditRows.map((row, idx) => {
+              const occupants = roomOccupantCount(row.id);
+              return (
+                <div key={row.key} className="flex items-center gap-2">
+                  <span className="w-6 text-right text-[11px] text-[#64748B] tabular-nums">{idx + 1}.</span>
+                  <input
+                    type="text"
+                    value={row.roomNumber}
+                    maxLength={10}
+                    onChange={(e) =>
+                      setRoomEditRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, roomNumber: e.target.value } : r)))
+                    }
+                    aria-label={`Nomor kamar baris ${idx + 1}`}
+                    placeholder="Nomor kamar"
+                    className="w-28 px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                  <span className="flex-1 text-[11px] text-[#64748B]">
+                    {row.id ? (occupants > 0 ? `${occupants} penghuni` : 'Kosong') : 'Kamar baru'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={occupants > 0}
+                    title={occupants > 0 ? 'Kamar berpenghuni tidak dapat dihapus. Pindahkan penghuninya lewat Mutasi Kamar.' : 'Hapus kamar'}
+                    onClick={() => setRoomEditRows((prev) => prev.filter((r) => r.key !== row.key))}
+                    aria-label={`Hapus kamar ${row.roomNumber || `baris ${idx + 1}`}`}
+                    className="inline-flex items-center justify-center w-7 h-7 text-[#DC2626] bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setRoomEditRows((prev) => [
+                ...prev,
+                { key: `new_${Date.now()}_${prev.length}`, id: null, roomNumber: '' },
+              ])
+            }
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tambah Kamar
+          </button>
+          <p className="text-[11px] text-[#64748B]">
+            Nomor kamar harus berbeda dalam satu gedung. Kamar baru berkapasitas 4 tempat. Perubahan dicatat di log audit.
+          </p>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={closeRoomEditor} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={roomEditSaving}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+            >
+              {roomEditSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
             </button>
           </div>
         </form>
