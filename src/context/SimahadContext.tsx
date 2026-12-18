@@ -190,6 +190,11 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/public/overview');
       if (res.ok) {
         const data = await res.json();
+        // Terapkan status Mode Pemeliharaan seketika, tanpa menunggu pemuatan logo/identitas dari cloud,
+        // agar halaman pemberitahuan langsung tampil (termasuk saat halaman login dimuat ulang).
+        setPublicOverview((prev) =>
+          prev ? { ...prev, maintenance: data?.maintenance ?? null } : data ? { ...data } : prev
+        );
         if (data?.institution) {
           const inst = data.institution as InstitutionSettings;
           const localUpdatedMs = Date.parse(inst.updatedAt || '');

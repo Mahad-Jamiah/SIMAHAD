@@ -1,5 +1,6 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { isMaintenanceLoginUnlocked } from './lib/maintenanceGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SimahadProvider, useSimahad } from './context/SimahadContext';
 import { ToastStack } from './components/UiPrimitives';
@@ -74,17 +75,28 @@ function ProtectedRoute({
 }
 
 function SimahadRouter() {
-  const { toasts, dismissToast, user, maintenanceBlock, publicOverview } = useSimahad();
+  const { toasts, dismissToast, user, authLoading, maintenanceBlock, publicOverview } = useSimahad();
   const location = useLocation();
-  // Mode Pemeliharaan: semua pengunjung (website & aplikasi Android) hanya melihat halaman pemberitahuan.
-  // Pengecualian: halaman cek keaslian surat, halaman masuk (dibuka lewat ketuk logo 5x), dan Super Admin.
+  const navigate = useNavigate();
+  // Mode Pemeliharaan: semua pengunjung (website & aplikasi Android) diarahkan ke beranda dan hanya melihat
+  // halaman pemberitahuan. Pengecualian: halaman cek keaslian surat, Super Admin yang sudah masuk, dan
+  // formulir masuk yang dibuka lewat ketuk logo 5x (izinnya hilang saat halaman dimuat ulang).
   const maintenanceInfo =
     maintenanceBlock ?? (publicOverview?.maintenance?.active ? publicOverview.maintenance : null);
   const bypassMaintenance =
-    location.pathname === '/login' ||
+    (location.pathname === '/login' && isMaintenanceLoginUnlocked()) ||
     location.pathname.startsWith('/verifikasi/') ||
     (user !== null && canAccessDuringMaintenance(user.role));
-  if (maintenanceInfo && !bypassMaintenance) {
+  // Saat sesi masih dipulihkan di halaman portal, tunggu dulu (ProtectedRoute menampilkan indikator memuat)
+  // agar Super Admin yang memuat ulang halaman tidak terlempar ke beranda.
+  const waitingForSession = authLoading && location.pathname.startsWith('/app');
+  const showMaintenance = Boolean(maintenanceInfo) && !bypassMaintenance && !waitingForSession;
+  useEffect(() => {
+    if (showMaintenance && !authLoading && location.pathname !== '/') {
+      navigate('/', { replace: true });
+    }
+  }, [showMaintenance, authLoading, location.pathname, navigate]);
+  if (maintenanceInfo && showMaintenance) {
     return (
       <>
         <MaintenanceScreen info={maintenanceInfo} />

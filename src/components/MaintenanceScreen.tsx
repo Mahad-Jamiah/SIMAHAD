@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSimahad } from '../context/SimahadContext';
 import { DEFAULT_MAINTENANCE_MESSAGE } from '../lib/maintenanceMode';
+import { unlockMaintenanceLogin } from '../lib/maintenanceGate';
 import { DEFAULT_DORM_PUTRA_IMAGE_URL, DEFAULT_DORM_PUTRI_IMAGE_URL } from '../lib/mahadDormitoryCatalog';
 import type { PublicMaintenanceInfo } from '../types/simahad';
 import './MaintenanceScreen.css';
@@ -59,6 +60,7 @@ export default function MaintenanceScreen({ info }: { info: PublicMaintenanceInf
     taps.last = now;
     if (taps.count >= SECRET_TAP_COUNT) {
       taps.count = 0;
+      unlockMaintenanceLogin();
       navigate('/login');
     }
   }
