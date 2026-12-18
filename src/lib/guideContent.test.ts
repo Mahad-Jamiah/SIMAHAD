@@ -6,7 +6,48 @@ import {
   countTotalGuideSteps,
   filterRoleGuideSteps,
   getDefaultRoleGuideId,
+  buildPersonalGuide,
+  getPublicRoleGuides,
 } from './guideContent';
+
+test('public landing guide menu stops at Pimpinan (no Admin & Super Admin guide)', () => {
+  assert.deepEqual(
+    getPublicRoleGuides().map((g) => g.id),
+    ['UMUM', 'MAHASANTRI', 'MUDABBIR', 'PENGASUH', 'PIMPINAN']
+  );
+});
+
+test('in-account guide shows only the Umum category plus the user own role guide', () => {
+  const titlesOf = (role: Parameters<typeof buildPersonalGuide>[0]) =>
+    buildPersonalGuide(role).categories.map((c) => c.id);
+
+  assert.deepEqual(titlesOf('MAHASANTRI'), ['UMUM', 'MAHASANTRI']);
+  assert.deepEqual(titlesOf('MUDABBIR'), ['UMUM', 'MUDABBIR']);
+  assert.deepEqual(titlesOf('PENGASUH'), ['UMUM', 'PENGASUH']);
+  assert.deepEqual(titlesOf('PIMPINAN'), ['UMUM', 'PIMPINAN']);
+  assert.deepEqual(titlesOf('ADMIN_OPERATOR'), ['UMUM', 'ADMIN']);
+  assert.deepEqual(titlesOf('SUPER_ADMIN'), ['UMUM', 'ADMIN']);
+  assert.deepEqual(titlesOf('ALUMNI'), ['UMUM']);
+
+  // Kategori Umum: hanya ubah sandi, navigasi, verifikasi surat (tanpa login/pendaftaran/beranda)
+  const umum = buildPersonalGuide('MAHASANTRI').categories[0];
+  assert.equal(umum.steps.length, 3);
+  assert.deepEqual(umum.steps.map((s) => s.number), ['01.', '02.', '03.']);
+  assert.ok(umum.steps.every((s) => !/Pendaftaran Akun Baru|Beranda Publik|Masuk ke Portal/.test(s.title)));
+});
+
+test('Admin Operator does not see Super Admin-only steps; Super Admin sees all Admin steps', () => {
+  const adminGroup = ROLE_GUIDES.find((g) => g.id === 'ADMIN')!;
+  const superOnly = adminGroup.steps.filter((s) => s.superAdminOnly).map((s) => s.title);
+  assert.ok(superOnly.length >= 3);
+
+  const opSteps = buildPersonalGuide('ADMIN_OPERATOR').categories[1].steps;
+  const saSteps = buildPersonalGuide('SUPER_ADMIN').categories[1].steps;
+  assert.equal(saSteps.length, adminGroup.steps.length);
+  assert.equal(opSteps.length, adminGroup.steps.length - superOnly.length);
+  assert.ok(opSteps.every((s) => !superOnly.includes(s.title)));
+  assert.ok(saSteps.some((s) => s.title.startsWith('Mode Pemeliharaan')));
+});
 
 test('ROLE_GUIDES covers all 6 distinct role groups with sequential numbering and complete content', () => {
   const ids = ROLE_GUIDES.map((g) => g.id);

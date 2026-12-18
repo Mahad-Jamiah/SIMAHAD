@@ -17,7 +17,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { MahadProfileSection, type ProfileSectionFilter } from '../components/MahadProfileSection';
-import { ROLE_GUIDES, type RoleGuideId } from '../lib/guideContent';
+import { ROLE_GUIDES, getPublicRoleGuides, type RoleGuideId } from '../lib/guideContent';
 import HadithOfTheDay from '../components/HadithOfTheDay';
 import { buildPublicGovernanceDirectory } from '../lib/mahadProfile';
 import {
@@ -42,7 +42,8 @@ const GUIDE_MENU_LABELS: Record<RoleGuideId, string> = {
   ADMIN: 'Admin & Super Admin',
 };
 
-const GUIDE_MENU: { id: RoleGuideId; label: string }[] = ROLE_GUIDES.map((g) => ({
+// Beranda publik: panduan Admin & Super Admin hanya tersedia di dalam akun Admin.
+const GUIDE_MENU: { id: RoleGuideId; label: string }[] = getPublicRoleGuides(ROLE_GUIDES).map((g) => ({
   id: g.id,
   label: GUIDE_MENU_LABELS[g.id] ?? g.shortLabel,
 }));

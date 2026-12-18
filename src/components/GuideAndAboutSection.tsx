@@ -17,6 +17,7 @@ import {
 import {
   APP_DEVELOPERS,
   ROLE_GUIDES,
+  buildPersonalGuide,
   countTotalGuideSteps,
   filterRoleGuideSteps,
   type AppDeveloper,
@@ -25,6 +26,7 @@ import {
   type RoleGuideId,
 } from '../lib/guideContent';
 import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
+import type { SystemRole } from '../types/simahad';
 
 export { APP_DEVELOPERS, ROLE_GUIDES };
 export type { AppDeveloper, GuideStep, RoleGuideGroup, RoleGuideId };
@@ -331,6 +333,181 @@ export function ApplicationGuideContent({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function GuideStepDetails({ step }: { step: GuideStep }) {
+  return (
+    <>
+      <ol className="space-y-2 text-sm text-[#334155] leading-relaxed list-decimal pl-5">
+        {step.details.map((line, idx) => (
+          <li key={idx} className="pl-1">
+            {line}
+          </li>
+        ))}
+      </ol>
+      {step.note && (
+        <p className="text-xs text-[#475569] bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 leading-relaxed">
+          <strong className="text-[#093F69]">Catatan Penting:</strong> {step.note}
+        </p>
+      )}
+    </>
+  );
+}
+
+function stepMatchesQuery(step: GuideStep, tokens: string[]): boolean {
+  const text = [step.title, step.menuPath, step.summary, ...step.details, step.note ?? ''].join(' ').toLowerCase();
+  return tokens.every((t) => text.includes(t));
+}
+
+/**
+ * Panduan di dalam akun: hanya panduan sesuai peran pengguna, dikelompokkan per kategori
+ * (Umum lalu panduan peran). Pencarian hanya mencakup panduan milik pengguna ini.
+ */
+export function PersonalGuideContent({ role }: { role: SystemRole | null | undefined }) {
+  const guide = useMemo(() => buildPersonalGuide(role), [role]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const roleCategory = guide.categories[guide.categories.length - 1];
+    const first = roleCategory?.steps[0];
+    return first ? { [`${roleCategory.id}-${first.number}`]: true } : {};
+  });
+
+  const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleCategories = guide.categories
+    .map((c) => ({ ...c, steps: tokens.length ? c.steps.filter((s) => stepMatchesQuery(s, tokens)) : c.steps }))
+    .filter((c) => c.steps.length > 0);
+  const totalSteps = guide.categories.reduce((n, c) => n + c.steps.length, 0);
+  const matchCount = visibleCategories.reduce((n, c) => n + c.steps.length, 0);
+
+  const allKeys = guide.categories.flatMap((c) => c.steps.map((s) => `${c.id}-${s.number}`));
+  const allExpanded = allKeys.length > 0 && allKeys.every((k) => expanded[k]);
+  const toggleAll = () => {
+    const next = !allExpanded;
+    setExpanded(Object.fromEntries(allKeys.map((k) => [k, next])));
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-xl">
+          <Search
+            className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            role="searchbox"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={`Cari topik di ${guide.label}...`}
+            aria-label="Cari topik panduan"
+            className="w-full pl-10 pr-9 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-[#1E293B] placeholder:text-slate-400 focus:outline-none focus:border-[#005F99] transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Hapus pencarian panduan"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-[#093F69] hover:bg-slate-100 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-[#64748B] tabular-nums shrink-0">
+          {tokens.length ? (
+            <>
+              Ditemukan <strong className="text-[#093F69]">{matchCount}</strong> topik untuk “{searchQuery.trim()}”
+            </>
+          ) : (
+            <>
+              {guide.categories.length} kategori <span aria-hidden="true">·</span> {totalSteps} panduan langkah
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-[#0075BA]">{guide.audience}</p>
+            <h3 className="text-base sm:text-lg font-bold text-[#093F69]">{guide.label}</h3>
+            <p className="text-sm text-[#475569] leading-relaxed max-w-3xl">{guide.intro}</p>
+          </div>
+          {!tokens.length && (
+            <button
+              type="button"
+              onClick={toggleAll}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#005F99] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {allExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>{allExpanded ? 'Tutup Semua Langkah' : 'Buka Semua Langkah'}</span>
+            </button>
+          )}
+        </div>
+
+        {visibleCategories.length === 0 ? (
+          <div className="px-6 py-10 text-center space-y-3">
+            <p className="text-sm font-semibold text-[#093F69]">Topik “{searchQuery.trim()}” belum ditemukan pada panduan Anda.</p>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#005F99] bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              Hapus Pencarian
+            </button>
+          </div>
+        ) : (
+          visibleCategories.map((category) => (
+            <section key={category.id} aria-label={`Kategori ${category.title}`}>
+              <div className="px-6 py-3 bg-[#005F99]/5 border-b border-slate-200">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-[#005F99]">Kategori: {category.title}</h4>
+                <p className="text-xs text-[#64748B] mt-0.5">{category.description}</p>
+              </div>
+              <div className="divide-y divide-slate-200 border-b border-slate-200 last:border-b-0">
+                {category.steps.map((step) => {
+                  const key = `${category.id}-${step.number}`;
+                  const open = tokens.length > 0 || Boolean(expanded[key]);
+                  return (
+                    <div key={key} className="bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
+                        aria-expanded={open}
+                        className="w-full px-6 py-4 text-left flex items-start justify-between gap-4 hover:bg-slate-50/80 transition-colors"
+                      >
+                        <div className="flex items-start gap-4 min-w-0">
+                          <span className="text-sm font-mono font-bold text-[#005F99] tabular-nums pt-0.5 shrink-0">
+                            {step.number}
+                          </span>
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-sm sm:text-base font-semibold text-[#1E293B]">{step.title}</p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B]">
+                              <span className="font-medium text-[#0075BA]">{step.menuPath}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{step.summary}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="mt-1 text-slate-400 shrink-0" aria-hidden="true">
+                          {open ? <ChevronUp className="w-4 h-4 text-[#005F99]" /> : <ChevronDown className="w-4 h-4" />}
+                        </span>
+                      </button>
+                      {open && (
+                        <div className="px-6 pb-5 pt-1 pl-14 sm:pl-16 space-y-3">
+                          <GuideStepDetails step={step} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
     </div>
   );
 }

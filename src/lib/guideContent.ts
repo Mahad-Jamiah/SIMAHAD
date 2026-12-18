@@ -15,6 +15,8 @@ export interface GuideStep {
   summary: string;
   details: string[];
   note?: string;
+  /** Langkah yang hanya relevan bagi Super Admin (disembunyikan dari Admin Operator). */
+  superAdminOnly?: boolean;
 }
 
 export interface RoleGuideGroup {
@@ -614,6 +616,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '06.',
         title: 'Identitas Resmi Lembaga & Pengelolaan Gambar Website (Khusus Super Admin)',
+        superAdminOnly: true,
         menuPath: 'Menu Pengaturan Sistem → Tab Identitas & Logo Resmi · Tab Gambar Website',
         summary:
           'Perbarui profil lembaga, logo resmi, foto utama beranda, serta foto gedung Ma’had Putra dan Ma’had Putri.',
@@ -626,6 +629,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '07.',
         title: 'Penyimpanan Permanen, Kunci Proteksi & Pencadangan Otomatis Ganda (Khusus Super Admin)',
+        superAdminOnly: true,
         menuPath: 'Menu Pengaturan Sistem → Tab Data Demonstrasi & Backup',
         summary:
           'Pastikan seluruh akun, foto profil, data pembinaan, dan media website tersimpan permanen di Cloud Firestore serta dicadangkan otomatis ke Google Drive.',
@@ -641,6 +645,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '08.',
         title: 'Mode Pemeliharaan saat Redeploy / Pembaruan Fitur (Khusus Super Admin)',
+        superAdminOnly: true,
         menuPath: 'Menu Pengaturan Sistem → Tab Data Demonstrasi & Backup → Kartu Mode Pemeliharaan',
         summary:
           'Tutup sementara akses seluruh pengguna selain Super Admin agar tidak ada data yang diisi lalu hilang selama server berganti versi.',
@@ -673,6 +678,85 @@ export function getDefaultRoleGuideId(role?: SystemRole | null): RoleGuideId {
     default:
       return 'UMUM';
   }
+}
+
+/** Panduan yang tampil di menu Panduan beranda publik (tanpa panduan Admin & Super Admin). */
+export const PUBLIC_GUIDE_IDS: readonly RoleGuideId[] = ['UMUM', 'MAHASANTRI', 'MUDABBIR', 'PENGASUH', 'PIMPINAN'];
+
+export function getPublicRoleGuides(groups: RoleGuideGroup[] = ROLE_GUIDES): RoleGuideGroup[] {
+  return groups.filter((g) => PUBLIC_GUIDE_IDS.includes(g.id));
+}
+
+/**
+ * Langkah "Akses & Umum" yang masih berguna setelah login (ubah sandi, navigasi & notifikasi,
+ * verifikasi surat QR). Langkah login, pendaftaran, dan beranda publik hanya untuk sebelum login.
+ */
+export const ACCOUNT_GENERAL_STEP_NUMBERS: readonly string[] = ['03.', '04.', '05.'];
+
+export interface PersonalGuideCategory {
+  id: string;
+  title: string;
+  description: string;
+  steps: GuideStep[];
+}
+
+export interface PersonalGuide {
+  label: string;
+  audience: string;
+  intro: string;
+  categories: PersonalGuideCategory[];
+}
+
+function renumberSteps(steps: GuideStep[]): GuideStep[] {
+  return steps.map((step, idx) => ({ ...step, number: `${String(idx + 1).padStart(2, '0')}.` }));
+}
+
+/**
+ * Panduan di dalam akun: hanya panduan peran pengguna, dengan kategori "Umum" di awal.
+ * Admin Operator tidak melihat langkah khusus Super Admin; Alumni hanya melihat kategori Umum.
+ */
+export function buildPersonalGuide(
+  role: SystemRole | null | undefined,
+  groups: RoleGuideGroup[] = ROLE_GUIDES
+): PersonalGuide {
+  const umum = groups.find((g) => g.id === 'UMUM');
+  const generalSteps = renumberSteps(
+    (umum?.steps ?? []).filter((s) => ACCOUNT_GENERAL_STEP_NUMBERS.includes(s.number))
+  );
+  const categories: PersonalGuideCategory[] = [
+    {
+      id: 'UMUM',
+      title: 'Umum',
+      description: 'Kata sandi, navigasi portal & notifikasi, serta verifikasi keaslian surat — berlaku untuk semua pengguna.',
+      steps: generalSteps,
+    },
+  ];
+
+  const roleGuideId = getDefaultRoleGuideId(role);
+  const roleGroup = roleGuideId === 'UMUM' ? null : groups.find((g) => g.id === roleGuideId) ?? null;
+  if (roleGroup) {
+    const roleSteps = roleGroup.steps.filter((s) => role === 'SUPER_ADMIN' || !s.superAdminOnly);
+    categories.push({
+      id: roleGroup.id,
+      title: role === 'ADMIN_OPERATOR' ? 'Panduan Administrator' : role === 'SUPER_ADMIN' ? 'Panduan Super Admin' : roleGroup.label,
+      description: roleGroup.scope,
+      steps: renumberSteps(roleSteps),
+    });
+  }
+
+  const label =
+    role === 'ADMIN_OPERATOR'
+      ? 'Panduan Administrator'
+      : role === 'SUPER_ADMIN'
+        ? 'Panduan Super Admin'
+        : roleGroup?.label ?? 'Panduan Alumni & Pengguna Umum';
+
+  return {
+    label,
+    audience: roleGroup?.audience ?? 'Alumni & Pengguna SIMA’HAD',
+    intro: roleGroup?.intro ?? umum?.intro ?? '',
+    categories,
+  };
 }
 
 export function countTotalGuideSteps(groups: RoleGuideGroup[] = ROLE_GUIDES): number {
