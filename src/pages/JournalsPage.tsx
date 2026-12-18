@@ -5,6 +5,7 @@ import { EmptyState, LoadingSkeleton, Modal } from '../components/UiPrimitives';
 import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
 import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
 import { isSeniorPengasuh } from '../lib/staffRoles';
+import { formatYmdWita } from '../lib/domainLogic';
 import type { CoachingJournal } from '../types/simahad';
 
 export default function JournalsPage() {
@@ -124,7 +125,7 @@ export default function JournalsPage() {
                     <span aria-hidden="true">·</span>
                     <span>{j.coachingType}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{j.date}</span>
+                    <span className="tabular-nums">{formatYmdWita(j.date)}</span>
                   </div>
                   <h2 className="text-base font-bold text-[#1E293B]">{j.topic}</h2>
                   <p className="text-xs text-[#64748B]">

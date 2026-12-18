@@ -145,7 +145,7 @@ export function ReportsPage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Monitoring &amp; Statistik Pimpinan</h1>
           <p className="text-xs text-[#64748B]">
-            Fokus pada grafik statistik pimpinan, ringkasan PDF eksekutif, dan riwayat presensi berkala. Unduhan Excel database induk dan sertifikat wisuda terpusat di Database &amp; Alumni serta Ujian Akhir &amp; Wisuda.
+            Grafik statistik, ringkasan PDF untuk pimpinan, dan riwayat presensi. Unduhan data mahasantri ada di menu Database &amp; Alumni.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -271,9 +271,9 @@ export function AuditLogsPage() {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#093F69]">Jejak Audit Aktivitas Sistem (Audit Trail)</h1>
+          <h1 className="text-xl font-bold text-[#093F69]">Catatan Aktivitas Sistem</h1>
           <p className="text-xs text-[#64748B]">
-            Bersifat append-only (tidak dapat diubah atau dihapus). Mencatat login, perubahan peran, mutasi, penerbitan QR, izin, evaluasi, dan ekspor.
+            Catatan ini tidak dapat diubah atau dihapus. Berisi riwayat login, perubahan peran, mutasi kamar, penerbitan QR, izin, nilai, dan unduhan data.
           </p>
         </div>
         <select
@@ -1058,7 +1058,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-xl font-bold text-[#093F69]">Pengaturan Kelembagaan, Akun &amp; Sistem</h1>
         <p className="text-xs text-[#64748B]">
-          Konfigurasi identitas UPT. Ma’had Al-Jami’ah UIN Kendari, manajemen akun &amp; RBAC, media website, dan data sistem.
+          Identitas UPT. Ma’had Al-Jami’ah UIN Kendari, akun dan hak akses, gambar website, serta data sistem.
         </p>
       </div>
 
@@ -1066,7 +1066,7 @@ export function SettingsPage() {
         {([
           { id: 'LEMBAGA' as const, label: 'Identitas & Logo Resmi' },
           ...(isSuperAdmin ? [{ id: 'MEDIA' as const, label: 'Gambar Website' }] : []),
-          { id: 'AKUN' as const, label: `Manajemen Akun & RBAC (${dataset.users.length})` },
+          { id: 'AKUN' as const, label: `Manajemen Akun & Hak Akses (${dataset.users.length})` },
           { id: 'DATABASE' as const, label: 'Data Demonstrasi & Backup' },
         ]).map((t) => (
           <button
@@ -1696,7 +1696,7 @@ export function SettingsPage() {
                       Pencadangan Otomatis #1: Firebase Cloud Firestore
                     </h2>
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A9343]">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Otomatis (Real-time)
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Aktif Otomatis (Langsung)
                     </span>
                   </div>
                   <p className="text-[#64748B] leading-relaxed">

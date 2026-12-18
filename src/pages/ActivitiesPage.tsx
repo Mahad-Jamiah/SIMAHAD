@@ -14,6 +14,7 @@ import {
   parseCoordinateText,
 } from '../lib/mudabbirCheckIn';
 import type { Activity } from '../types/simahad';
+import { formatYmdWita, formatClockRange, formatClock } from '../lib/domainLogic';
 
 interface ActivityFormState {
   title: string;
@@ -400,7 +401,7 @@ export default function ActivitiesPage() {
                 <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs text-[#64748B] tabular-nums">
                   <p className="flex items-center gap-1.5">
                     <CalendarDays className="w-3.5 h-3.5 text-[#0075BA]" />
-                    {act.date} · {act.startTime}–{act.endTime} WITA
+                    {formatYmdWita(act.date)} · {formatClockRange(act.startTime, act.endTime)} WITA
                   </p>
                   <p className="truncate text-right">
                     {act.location}
@@ -428,7 +429,7 @@ export default function ActivitiesPage() {
                       {act.status === 'TERJADWAL' && (
                         <span className="inline-flex items-center gap-1 text-[#005F99] font-medium">
                           <Clock className="w-3 h-3" />
-                          Otomatis mulai pukul {act.startTime} WITA
+                          Otomatis mulai pukul {formatClock(act.startTime)} WITA
                         </span>
                       )}
                     </div>
@@ -836,7 +837,7 @@ export default function ActivitiesPage() {
         title="Hapus Jadwal Kegiatan?"
         message={
           deleteTarget
-            ? `Jadwal kegiatan "${deleteTarget.title}" (${deleteTarget.date}, ${deleteTarget.startTime}–${deleteTarget.endTime} WITA) akan dihapus permanen beserta sesi QR otomatis yang belum memiliki data presensi. Tindakan ini tidak dapat dibatalkan.`
+            ? `Jadwal kegiatan "${deleteTarget.title}" (${formatYmdWita(deleteTarget.date)}, ${formatClockRange(deleteTarget.startTime, deleteTarget.endTime)} WITA) akan dihapus permanen beserta sesi QR otomatis yang belum memiliki data presensi. Tindakan ini tidak dapat dibatalkan.`
             : ''
         }
         confirmLabel={submitting ? 'Menghapus...' : 'Ya, Hapus Kegiatan'}

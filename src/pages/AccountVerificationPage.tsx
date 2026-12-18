@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Copy, KeyRound, MessageCircle, Pencil, ShieldCheck, Trash2, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
@@ -14,7 +15,11 @@ type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
 export default function AccountVerificationPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
 
-  const [mainTab, setMainTab] = useState<'PENDAFTARAN' | 'SANDI' | 'ALUMNI'>('PENDAFTARAN');
+  const [searchParams] = useSearchParams();
+  const [mainTab, setMainTab] = useState<'PENDAFTARAN' | 'SANDI' | 'ALUMNI'>(() => {
+    const fromLink = searchParams.get('tab');
+    return fromLink === 'sandi' ? 'SANDI' : fromLink === 'alumni' ? 'ALUMNI' : 'PENDAFTARAN';
+  });
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [resetPwdModal, setResetPwdModal] = useState<{
@@ -242,7 +247,7 @@ export default function AccountVerificationPage() {
       setResetPwdModal(null);
       setTempPassword('');
       setResetNote('');
-      pushToast('success', 'Kata sandi baru berhasil ditetapkan (hash scrypt). Anda dapat langsung mengirimnya via WhatsApp.');
+      pushToast('success', 'Kata sandi baru berhasil ditetapkan dan disimpan dengan aman. Anda dapat langsung mengirimnya via WhatsApp.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memproses reset kata sandi.');
     } finally {
@@ -666,7 +671,7 @@ export default function AccountVerificationPage() {
               Permohonan Lupa Kata Sandi ({pendingResetCount} Menunggu)
             </h2>
             <p className="text-xs text-[#64748B]">
-              Verifikasi identitas pemohon lalu tetapkan kata sandi sementara yang aman (di-hash scrypt di server).
+              Periksa identitas pemohon, lalu tetapkan kata sandi sementara untuknya.
             </p>
           </div>
         </div>
@@ -778,7 +783,7 @@ export default function AccountVerificationPage() {
       <Modal
         open={Boolean(resetPwdModal)}
         title={`Tetapkan Kata Sandi Baru (${resetPwdModal?.ticketCode || ''})`}
-        subtitle={`Target akun: ${resetPwdModal?.targetName || ''}. Sandi disimpan terenkripsi hash scrypt.`}
+        subtitle={`Target akun: ${resetPwdModal?.targetName || ''}. Kata sandi disimpan dengan aman.`}
         onClose={() => setResetPwdModal(null)}
         maxWidth="max-w-sm"
       >

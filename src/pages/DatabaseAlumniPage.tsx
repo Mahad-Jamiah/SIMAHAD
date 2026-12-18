@@ -19,6 +19,7 @@ import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { isGraduationPending } from '../lib/graduationVerification';
 import { buildInterestBreakdown } from '../lib/interestBreakdown';
+import { buildInventorySheets } from '../lib/roomInventory';
 import {
   FOREIGN_LANGUAGE_OPTIONS,
   QURAN_MEMORIZATION_OPTIONS,
@@ -619,7 +620,7 @@ export default function DatabaseAlumniPage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Database &amp; Alumni Ma’had</h1>
           <p className="text-xs text-[#64748B]">
-            Kontrol akses kelulusan mahasantri (masa pembinaan 1–2 tahun), arsip alumni &amp; perbandingan output pembinaan, database minat bakat, serta pusat unduhan Excel rapi.
+            Akses formulir kelulusan, data alumni dan hasil pembinaannya, minat & bakat mahasantri, serta unduhan data.
           </p>
         </div>
         {isAdmin && (
@@ -1490,6 +1491,43 @@ export default function DatabaseAlumniPage() {
                   className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-[#1E293B] border border-slate-200 rounded-lg hover:bg-slate-50"
                 >
                   <Download className="w-3.5 h-3.5" /> CSV
+                </button>
+              </div>
+            </div>
+
+            {/* Card 6: Inventaris Kamar */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm text-[#093F69] flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-[#005F99]" /> Inventaris Kamar Asrama
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#64748B] tabular-nums">
+                    {dataset.rooms.length} kamar
+                  </span>
+                </div>
+                <p className="text-[#475569] leading-relaxed">
+                  Daftar barang setiap kamar beserta jumlah dan kondisinya: rekap per gedung, rincian Putra &amp; Putri, dan barang yang perlu diperbaiki.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={exportingKey === 'dl_inventory'}
+                  onClick={() =>
+                    void runExcelDownload(
+                      'dl_inventory',
+                      `SIMAHAD_Inventaris_Kamar_${dateStamp}.xlsx`,
+                      buildInventorySheets(
+                        dataset,
+                        new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' })
+                      ),
+                      'Inventaris Kamar Asrama'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" /> Unduh Excel (.xlsx)
                 </button>
               </div>
             </div>

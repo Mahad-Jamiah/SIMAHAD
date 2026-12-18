@@ -13,7 +13,7 @@ import {
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { ParentWhatsAppNotifyModal } from '../components/ParentWhatsAppNotifyModal';
-import { formatDateTimeWita, formatDateWita } from '../lib/domainLogic';
+import { formatDateTimeWita, formatDateWita, formatYmdWita } from '../lib/domainLogic';
 import { buildParentWaRecipientsFromStudent, type ParentCoachingWaPlan } from '../lib/whatsapp';
 import { isSeniorPengasuh } from '../lib/staffRoles';
 import {
@@ -573,7 +573,7 @@ export default function DisciplinePage() {
                         <p className="font-semibold text-[#0075BA]">
                           {a.studentName} <span className="font-mono text-[#64748B]">({a.nim})</span>
                         </p>
-                        <span className="tabular-nums text-slate-500">{a.date}</span>
+                        <span className="tabular-nums text-slate-500">{formatYmdWita(a.date)}</span>
                       </div>
 
                       {a.description ? (
@@ -841,7 +841,7 @@ export default function DisciplinePage() {
                         />
                       </div>
                       <p className="text-slate-600">
-                        {a.category} · Tingkat {formatAchievementLevel(a.level, a.customLevel)} · {a.date}
+                        {a.category} · Tingkat {formatAchievementLevel(a.level, a.customLevel)} · {formatYmdWita(a.date)}
                       </p>
                       {a.verificationNote ? (
                         <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
@@ -1137,7 +1137,7 @@ export default function DisciplinePage() {
               </p>
               <p className="text-slate-600">
                 Bidang: {verifyTarget.category} · Tingkat:{' '}
-                {formatAchievementLevel(verifyTarget.level, verifyTarget.customLevel)} · {verifyTarget.date}
+                {formatAchievementLevel(verifyTarget.level, verifyTarget.customLevel)} · {formatYmdWita(verifyTarget.date)}
               </p>
               {verifyTarget.description ? (
                 <p className="text-slate-600 pt-1">{verifyTarget.description}</p>

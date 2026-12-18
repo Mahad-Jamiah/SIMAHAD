@@ -224,6 +224,17 @@ export interface Room {
   occupiedCount: number;
   status: 'AKTIF' | 'PERBAIKAN' | 'NONAKTIF';
   inventorySummary: string;
+  /** Daftar barang inventaris kamar (terstruktur). Bila kosong, diturunkan dari inventorySummary. */
+  inventoryItems?: RoomInventoryItem[];
+}
+
+export type RoomInventoryCondition = 'BAIK' | 'RUSAK_RINGAN' | 'RUSAK_BERAT';
+
+export interface RoomInventoryItem {
+  name: string;
+  quantity: number;
+  condition: RoomInventoryCondition;
+  note?: string;
 }
 
 export interface RoomTransfer {

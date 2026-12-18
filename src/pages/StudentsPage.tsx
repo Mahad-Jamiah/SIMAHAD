@@ -614,7 +614,7 @@ export default function StudentsPage() {
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-[#093F69]">Master Data Mahasantri</h1>
           <p className="text-xs text-[#64748B]">
-            Database identitas mahasantri terintegrasi otomatis dengan formulir biodata, penempatan lantai, dan pembina asrama.
+            Data identitas mahasantri beserta biodata, kamar, dan pembina asramanya.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">

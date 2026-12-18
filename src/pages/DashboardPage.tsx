@@ -24,6 +24,7 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Info,
   QrCode,
@@ -47,7 +48,8 @@ import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { AboutApplicationContent, ApplicationGuideContent } from '../components/GuideAndAboutSection';
 import { getDefaultRoleGuideId } from '../lib/guideContent';
 import { computeAutomaticAcademicTerm } from '../lib/landingShowcase';
-import { formatDateWita } from '../lib/domainLogic';
+import { formatDateWita, formatYmdWita, formatClockRange } from '../lib/domainLogic';
+import { isGraduationPending } from '../lib/graduationVerification';
 
 /** Baris angka ringkas: satu bingkai, 2×2 di HP dan 4 kolom di layar lebar. */
 function StatStrip({ children }: { children: React.ReactNode }) {
@@ -136,11 +138,12 @@ export default function DashboardPage() {
     });
 
     const attendancePie = [
-      { name: 'Hadir', value: hadirCount, color: '#0075BA' },
+      // Warna identitas Ma'had (biru & emas); merah hanya untuk Alpa yang perlu perhatian.
+      { name: 'Hadir', value: hadirCount, color: '#005F99' },
       { name: 'Terlambat', value: terlambatCount, color: '#EDC72A' },
-      { name: 'Izin', value: izinCount, color: '#0284C7' },
-      { name: 'Sakit', value: sakitCount, color: '#64748B' },
-      { name: 'Alpa', value: alpaCount, color: '#DC2626' },
+      { name: 'Izin', value: izinCount, color: '#8EC5E8' },
+      { name: 'Sakit', value: sakitCount, color: '#A9B4C2' },
+      { name: 'Alpa', value: alpaCount, color: '#C0392B' },
     ].filter((d) => d.value > 0);
 
     return {
@@ -286,7 +289,7 @@ export default function DashboardPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-[#1E293B] truncate">{act.title}</p>
                       <p className="text-xs text-[#64748B] tabular-nums">
-                        {act.date} · {act.startTime}–{act.endTime} WITA · {act.location}
+                        {formatYmdWita(act.date)} · {formatClockRange(act.startTime, act.endTime)} WITA · {act.location}
                       </p>
                     </div>
                     <StatusText status={act.status} />
@@ -325,7 +328,7 @@ export default function DashboardPage() {
   // STAFF / EXECUTIVE / ADMIN / PENGASUH / MUDABBIR DASHBOARD
   // =========================================================================
   const roleSubtitle: Record<string, string> = {
-    SUPER_ADMIN: 'Pusat Kendali Sistem, RBAC, dan Konfigurasi Kelembagaan UPT. Ma’had Al-Jami’ah',
+    SUPER_ADMIN: 'Pengelolaan sistem, hak akses, dan pengaturan kelembagaan UPT. Ma’had Al-Jami’ah',
     ADMIN_OPERATOR: 'Ringkasan Operasional Administrasi, Asrama, Presensi, dan Pembinaan Mahasantri',
     PIMPINAN: 'Executive Information System — Pemantauan Capaian Program & Pengambilan Keputusan Pimpinan',
     PENGASUH: 'Dashboard Wilayah Pengasuhan (Musyrif / Musyrifah) dan Monitoring Mahasantri Binaan',
@@ -374,7 +377,7 @@ export default function DashboardPage() {
             <p className="text-xs font-bold text-[#B45309]">Hari ini · sedang berlangsung</p>
             <p className="text-base font-bold text-[#1E293B] truncate">{ongoingActivity.title}</p>
             <p className="text-xs text-[#64748B] tabular-nums">
-              {ongoingActivity.startTime}–{ongoingActivity.endTime} WITA · {ongoingActivity.location}
+              {formatClockRange(ongoingActivity.startTime, ongoingActivity.endTime)} WITA · {ongoingActivity.location}
             </p>
           </div>
           {(user.role === 'MUDABBIR' || user.role === 'PENGASUH' || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR') && (
@@ -388,6 +391,46 @@ export default function DashboardPage() {
           )}
         </div>
       )}
+
+      {/* Perlu Ditindaklanjuti — Admin, Super Admin & Pimpinan */}
+      {(user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR' || user.role === 'PIMPINAN') && (() => {
+        const isAdminRole = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
+        const waiting = (status: string) => status === 'MENUNGGU_VERIFIKASI';
+        const tasks = [
+          { label: 'Izin mahasantri menunggu keputusan', count: metrics.pendingPermissions, to: '/app/persuratan?tab=perizinan', show: true },
+          { label: 'Pendaftaran akun baru', count: (dataset.registrationRequests ?? []).filter((r) => waiting(r.status)).length, to: '/app/verifikasi-akun', show: isAdminRole },
+          { label: 'Permohonan lupa kata sandi', count: (dataset.passwordResetRequests ?? []).filter((r) => waiting(r.status)).length, to: '/app/verifikasi-akun?tab=sandi', show: isAdminRole },
+          { label: 'Formulir alumni menunggu verifikasi', count: dataset.students.filter((st) => isGraduationPending(st)).length, to: '/app/verifikasi-akun?tab=alumni', show: isAdminRole },
+          { label: 'Laporan kerusakan belum selesai', count: dataset.facilityReports.filter((r) => r.status !== 'SELESAI').length, to: '/app/asrama', show: true },
+        ].filter((t) => t.show && t.count > 0);
+        return (
+          <div className="bg-white border border-slate-200 border-l-4 border-l-[#005F99] rounded-xl p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#093F69]">Perlu Ditindaklanjuti</h2>
+            {tasks.length === 0 ? (
+              <p className="text-xs text-[#64748B] inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-[#1A9343]" />
+                Alhamdulillah, tidak ada antrean yang menunggu saat ini.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {tasks.map((t) => (
+                  <Link
+                    key={t.label}
+                    to={t.to}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#F8FAFC] border border-slate-200 hover:border-[#0075BA]/50 hover:bg-sky-50/60 transition-colors"
+                  >
+                    <span className="text-xs text-[#1E293B]">{t.label}</span>
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800 tabular-nums">{t.count}</span>
+                      <ChevronRight className="w-4 h-4 text-[#94A3B8]" />
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* KPI Strip — 100% Computed from Live Dataset */}
       <StatStrip>
@@ -573,7 +616,7 @@ export default function DashboardPage() {
                   <p className="text-sm font-medium text-[#1E293B] truncate">{act.title}</p>
                   <p className="text-xs text-[#64748B] tabular-nums">
                     <CalendarDays className="w-3.5 h-3.5 inline mr-1 text-slate-400" />
-                    {act.date} · {act.startTime}–{act.endTime} WITA · {act.location}
+                    {formatYmdWita(act.date)} · {formatClockRange(act.startTime, act.endTime)} WITA · {act.location}
                   </p>
                 </div>
                 <StatusText status={act.status} />

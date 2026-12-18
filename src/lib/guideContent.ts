@@ -73,7 +73,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     audience: 'Seluruh Civitas UPT. Ma’had Al-Jami’ah',
     scope: 'Portal Login Terpadu · Navigasi · Verifikasi Dokumen QR',
     intro:
-      'SIMA’HAD menerapkan satu pintu autentikasi terpadu berbasis peran (RBAC). Menu, data, dan tampilan dashboard pengguna disesuaikan secara otomatis dengan identitas resmi yang terdaftar pada database UPT. Ma’had Al-Jami’ah UIN Kendari.',
+      'SIMA’HAD menerapkan satu pintu masuk dengan hak akses sesuai peran. Menu, data, dan tampilan dashboard pengguna disesuaikan secara otomatis dengan identitas resmi yang terdaftar pada database UPT. Ma’had Al-Jami’ah UIN Kendari.',
     steps: [
       {
         number: '01.',
@@ -119,7 +119,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Permohonan otomatis diterima Administrator pada menu Verifikasi Akun untuk diverifikasi dan diberikan kata sandi sementara resmi melalui WhatsApp.',
           'Untuk mengubah kata sandi secara mandiri setelah masuk, klik kartu profil di pojok kanan atas bilah atas, pilih Ubah Kata Sandi, masukkan kata sandi baru minimal 8 karakter (tersedia ikon mata untuk melihat sandi), lalu klik Simpan Sandi.',
         ],
-        note: 'Kata sandi disimpan menggunakan enkripsi satu arah (scrypt) pada server demi keamanan akun.',
+        note: 'Kata sandi disimpan dengan aman di server sehingga tidak dapat dibaca siapa pun, termasuk Admin.',
       },
       {
         number: '04.',
@@ -219,8 +219,8 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pindai QR dinamis yang ditampilkan Mudabbir/Mudabbirah atau Pengasuh dengan validasi server otomatis berbasis waktu WITA.',
         details: [
           'Saat kegiatan pembinaan berlangsung, buka menu Presensi QR Digital (atau ketuk menu Presensi di bilah bawah HP) lalu pilih tab Pindai QR Presensi.',
-          'Klik Aktifkan Kamera Pemindai untuk membuka kamera belakang HP dan arahkan ke QR Code yang ditampilkan petugas. Apabila perangkat tidak mendukung kamera, tempelkan kode token presensi pada kolom input manual lalu kirim.',
-          'Sistem langsung memvalidasi token di server: menolak QR palsu/lama/kedaluwarsa, menolak lintas lantai penugasan, dan mencegah presensi ganda.',
+          'Klik Aktifkan Kamera Pemindai untuk membuka kamera belakang HP dan arahkan ke QR Code yang ditampilkan petugas. Apabila perangkat tidak mendukung kamera, tempelkan kode cadangan presensi pada kolom yang tersedia lalu kirim.',
+          'Sistem langsung memeriksa kode QR di server: menolak QR palsu/lama/kedaluwarsa, menolak lintas lantai penugasan, dan mencegah presensi ganda.',
           'Status kehadiran (Hadir atau Terlambat) ditetapkan otomatis mengikuti jam server WITA (Asia/Makassar) dibandingkan jam mulai kegiatan dan batas toleransi keterlambatan.',
           'Jika HP atau jaringan sedang bermasalah saat kegiatan, segera melapor kepada petugas pembuka sesi agar kehadiran Anda dicatat melalui fitur Manual Terbatas dengan alasan resmi.',
           'Setelah kegiatan selesai dan petugas menutup sesi, mahasantri yang belum tercatat hadir otomatis direkonsiliasi menjadi Izin/Sakit (jika memiliki pengajuan izin yang disetujui) atau Alpa.',
@@ -542,8 +542,8 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     steps: [
       {
         number: '01.',
-        title: 'Verifikasi Antrean Daftar Akun (Satuan & Kolektif), Lupa Sandi & Manajemen Akun RBAC',
-        menuPath: 'Menu Verifikasi Akun → Tab Verifikasi Pendaftaran & Tab Verifikasi Lupa Sandi · Pengaturan Sistem → Manajemen Akun & RBAC',
+        title: 'Verifikasi Antrean Daftar Akun (Satuan & Kolektif), Lupa Sandi & Manajemen Akun',
+        menuPath: 'Menu Verifikasi Akun → Tab Verifikasi Pendaftaran & Tab Verifikasi Lupa Sandi · Pengaturan Sistem → Manajemen Akun & Hak Akses',
         summary:
           'Proses pengajuan akun baru satu per satu maupun sekaligus, koreksi NIM/email yang salah ketik, tangani reset sandi dengan kirim info WhatsApp, serta kelola seluruh akun pengurus.',
         details: [
@@ -551,7 +551,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Sebelum menyetujui, periksa NIM dan email pendaftar. Apabila salah ketik, klik Koreksi pada baris pendaftar, perbaiki NIM (username login) dan/atau email (dipakai untuk Masuk dengan Google), lalu klik Simpan Koreksi. NIM/email yang sudah dipakai akun lain akan ditolak sistem.',
           'Klik Setujui atau Tolak pada pendaftaran satuan. Untuk verifikasi kolektif, centang beberapa pendaftar (atau centang kotak di judul tabel untuk memilih semua yang menunggu), lalu klik Setujui Terpilih atau Tolak Terpilih dan konfirmasi. Pendaftar yang gagal diproses (mis. NIM bentrok) ditampilkan beserta alasannya, sedangkan pendaftar lainnya tetap diproses.',
           'Pada tab Verifikasi Lupa Sandi, periksa kecocokan akun pemohon, klik Atur Sandi Baru, masukkan kata sandi sementara minimal 8 karakter beserta catatan, lalu gunakan tombol Kirim Info via WhatsApp agar pesan resmi otomatis siap dikirim ke pengguna. Klik Tolak bila permohonan tidak valid.',
-          'Untuk membuat akun pengurus secara langsung, buka Pengaturan Sistem → Manajemen Akun & RBAC → Tambah Akun Pengelola Baru, lalu isi Nama Lengkap, Jabatan/Peran (Mudir, Sekretaris, Pengasuh, Musyrif/ah, Mudabbir/ah, Admin Operator), Status Kepegawaian (ASN/Non-ASN), NIP/NIK/NIM, serta cakupan gedung atau lantai tugas.',
+          'Untuk membuat akun pengurus secara langsung, buka Pengaturan Sistem → Manajemen Akun & Hak Akses → Tambah Akun Pengelola Baru, lalu isi Nama Lengkap, Jabatan/Peran (Mudir, Sekretaris, Pengasuh, Musyrif/ah, Mudabbir/ah, Admin Operator), Status Kepegawaian (ASN/Non-ASN), NIP/NIK/NIM, serta cakupan gedung atau lantai tugas.',
           'Gunakan tab Pengurus & Pimpinan, Mahasantri, atau Semua untuk menyaring, mengedit, maupun memeriksa status seluruh akun terdaftar.',
         ],
       },
@@ -573,7 +573,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       },
       {
         number: '03.',
-        title: 'Manajemen Asrama, Edit Sebaran Kamar, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan Otomatis',
+        title: 'Manajemen Asrama, Edit Sebaran Kamar, Inventaris Kamar, Mutasi Kamar, Laporan Fasilitas & Master Kegiatan Otomatis',
         menuPath: 'Menu Manajemen Asrama · Menu Jadwal Kegiatan',
         summary:
           'Kelola hunian Ma’had Putra & Putri, sesuaikan nomor kamar per lantai, proses mutasi kamar aman, tindak lanjuti kerusakan kamar, serta kelola 16+ kategori kegiatan dan jadwal presensi otomatis.',
@@ -581,6 +581,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pada menu Manajemen Asrama, pantau okupansi kamar pada tab Okupansi. Gunakan tombol Mutasi Kamar untuk memindahkan mahasantri ke kamar lain yang masih tersedia pada gedung sejenis kelamin (riwayat penempatan lama tetap tersimpan utuh).',
           'Untuk menyesuaikan nomor kamar dengan kondisi asrama, klik Edit Kamar pada judul lantai di Peta Okupansi Kamar. Ubah nomor kamar, klik Tambah Kamar untuk kamar baru (kapasitas 4), atau hapus kamar yang kosong, lalu klik Simpan Perubahan. Kamar otomatis diurutkan dari nomor kecil ke besar.',
           'Mengganti nomor kamar tidak memindahkan penghuni: mahasantri tetap di kamarnya dan nomor baru langsung tampil di profil, kartu, serta pilihan kamar formulir pendaftaran. Kamar berpenghuni tidak dapat dihapus, dan nomor kamar tidak boleh kembar dalam satu gedung.',
+          'Setiap kartu kamar menampilkan inventarisnya (barang rusak diberi tanda kuning/merah). Klik Edit pada bagian Inventaris untuk menambah, mengubah jumlah atau kondisi (Baik, Rusak Ringan, Rusak Berat), dan menghapus barang. Centang Terapkan ke semua kamar di lantai ini bila isinya sama. Data inventaris dapat diunduh lewat tombol Unduh Inventaris (Excel) di tab Inventaris & Kerusakan atau di Pusat Unduhan Database: berisi Rekap, rincian Putra/Putri, dan daftar Perlu Perbaikan.',
           'Buka tab Laporan Fasilitas untuk memeriksa keluhan kerusakan inventaris kamar, melihat pratinjau foto bukti kerusakan, dan memperbarui status penanganannya.',
           'Pada menu Jadwal Kegiatan, tersedia 16 kategori kegiatan baku Ma’had dan Anda dapat menambah kategori baru. Ketika kegiatan dijadwalkan dengan tanggal & jam (WITA), sistem mengaktifkan status Berlangsung dan membuka sesi QR presensi secara otomatis saat waktu pelaksanaan tiba.',
         ],
@@ -636,7 +637,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         details: [
           'Kartu Penyimpanan Permanen (Cloud Firestore): menampilkan status sinkronisasi otomatis server ke Cloud Firestore setiap ada perubahan data agar seluruh akun dan data tetap utuh meskipun aplikasi di-deploy ulang atau dikembangkan. Tersedia tombol Simpan ke Cloud Sekarang serta status Cadangan Otomatis Malam (Nightly Backup) ke folder server/Google Drive lembaga.',
           'Kartu Kunci Proteksi Akun, Data Pembinaan & Media Website: pastikan status tetap TERKUNCI AMAN agar akun Super Admin, seluruh akun pengguna, data pembinaan, logo, dan foto gedung terlindungi dari reset. Gunakan Unduh Backup JSON Lengkap atau Pulihkan dari Backup (.json / .json.gz) untuk arsip luring.',
-          'Pencadangan Otomatis #1 (Firebase Cloud Firestore): menyalin perubahan data secara real-time saat masuk dengan akun Google, dilengkapi tombol Sinkronkan Penuh Sekarang.',
+          'Pencadangan Otomatis #1 (Firebase Cloud Firestore): menyalin perubahan data secara langsung saat masuk dengan akun Google, dilengkapi tombol Sinkronkan Penuh Sekarang.',
           'Pencadangan Otomatis #2 (Google Drive): klik Hubungkan Google Drive (dapat memilih akun Google lembaga maupun akun pengelola) untuk menyimpan salinan JSON lengkap otomatis ke folder SIMAHAD_Backup_Otomatis setiap ada perubahan data. Anda juga dapat menjeda/mengaktifkan cadangan otomatis, melihat riwayat berkas, memulihkan data dari berkas Drive, atau menghapus cadangan lama.',
           'Pembersihan Akun & Data Demonstrasi: apabila masih terdapat akun contoh bawaan, klik Hapus Semua Akun & Data Demo untuk membersihkan data contoh saja tanpa menyentuh akun resmi, data pembinaan, identitas lembaga, logo, maupun foto gedung.',
         ],

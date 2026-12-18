@@ -12,6 +12,7 @@ import {
 } from './src/lib/mahadDormitoryCatalog.ts';
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
 import { applyFloorRoomEdit } from './src/lib/roomCatalogEdit.ts';
+import { applyRoomInventory, normalizeInventoryInput } from './src/lib/roomInventory.ts';
 import {
   MAINTENANCE_BLOCKED_PUBLIC_PATHS,
   MAINTENANCE_LOGIN_PATHS,
@@ -4501,6 +4502,22 @@ export function createApiApp(): express.Express {
       `Mutasi ${student.fullName} (${student.nim}) dari ${transferRecord.fromRoomNumber} ke ${transferRecord.toRoomNumber}.`
     );
     res.json({ transfer: transferRecord, student });
+  });
+
+  // Edit inventaris barang satu kamar (atau seluruh kamar satu lantai) — khusus Admin/Super Admin.
+  app.put('/api/dormitories/rooms/:roomId/inventory', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const validation = normalizeInventoryInput(req.body?.items);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+    const result = applyRoomInventory(dataset, String(req.params.roomId), validation.items, req.body?.applyToFloor === true);
+    if (!result.ok) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    appendAudit(req.currentUser!, 'ROOM_INVENTORY_UPDATE', 'DORMITORY', result.summary);
+    res.json({ ok: true, updatedRoomIds: result.updatedRoomIds });
   });
 
   // Edit sebaran nomor kamar satu lantai (ubah nomor, tambah, hapus kamar kosong) — khusus Admin/Super Admin.

@@ -66,7 +66,7 @@ export default function AnnouncementsPage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Pengumuman &amp; Notifikasi Internal</h1>
           <p className="text-xs text-[#64748B]">
-            Distribusi pengumuman resmi berdasarkan target penerima, mencakup beranda publik SIMA’HAD dan seluruh portal internal Ma’had.
+            Pengumuman resmi untuk beranda publik maupun pengguna di dalam aplikasi, sesuai sasaran penerimanya.
           </p>
         </div>
         {canPublish && (
@@ -133,7 +133,7 @@ export default function AnnouncementsPage() {
                 <span className="font-semibold text-[#093F69] tabular-nums">{internalCount}</span>
               </li>
               <li className="flex justify-between py-1.5">
-                <span className="text-[#64748B]">Notifikasi Portal Terintegrasi</span>
+                <span className="text-[#64748B]">Notifikasi di Portal</span>
                 <span className="font-semibold text-[#1A9343]">Aktif</span>
               </li>
             </ul>

@@ -1,10 +1,20 @@
 import React, { useState } from 'react';
-import { ArrowLeftRight, Building2, Camera, Download, Eye, FileText, Image as ImageIcon, Pencil, Plus, Trash2, Upload, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Building2, Camera, Download, Eye, FileSpreadsheet, FileText, Image as ImageIcon, Package, Pencil, Plus, Trash2, Upload, Wrench } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita, getOccupancyStatus } from '../lib/domainLogic';
 import { isSafeFacilityImagePreviewUrl, validateFacilityEvidenceImage } from '../lib/featureHelpers';
-import type { FacilityReport } from '../types/simahad';
+import { exportStyledExcelWorkbook } from '../lib/excelExport';
+import {
+  INVENTORY_CONDITION_LABEL,
+  INVENTORY_CONDITIONS,
+  INVENTORY_NAME_SUGGESTIONS,
+  buildInventorySheets,
+  getRoomInventory,
+} from '../lib/roomInventory';
+import type { FacilityReport, RoomInventoryCondition } from '../types/simahad';
+
+type InventoryRow = { key: string; name: string; quantity: string; condition: RoomInventoryCondition; note: string };
 
 function compressDamageEvidenceImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -77,11 +87,97 @@ export default function DormitoryPage() {
   const [roomEditRows, setRoomEditRows] = useState<{ key: string; id: string | null; roomNumber: string }[]>([]);
   const [roomEditSaving, setRoomEditSaving] = useState(false);
 
+  // Edit inventaris barang per kamar (khusus Admin/Super Admin)
+  const [invRoomId, setInvRoomId] = useState<string | null>(null);
+  const [invRows, setInvRows] = useState<InventoryRow[]>([]);
+  const [invApplyFloor, setInvApplyFloor] = useState(false);
+  const [invSaving, setInvSaving] = useState(false);
+  const [invExporting, setInvExporting] = useState(false);
+
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
   const canTransfer = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_OPERATOR';
   const canEditRooms = canTransfer;
   const roomEditFloor = roomEditFloorId ? dataset.floors.find((f) => f.id === roomEditFloorId) : undefined;
+  const canDownloadInventory = canTransfer || user.role === 'PIMPINAN';
+  const invRoom = invRoomId ? dataset.rooms.find((r) => r.id === invRoomId) : undefined;
+  const invRoomFloor = invRoom ? dataset.floors.find((f) => f.id === invRoom.floorId) : undefined;
+
+  function openInventoryEditor(roomId: string) {
+    const room = dataset!.rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    setInvRows(
+      getRoomInventory(room).map((item, idx) => ({
+        key: `${roomId}_${idx}`,
+        name: item.name,
+        quantity: String(item.quantity),
+        condition: item.condition,
+        note: item.note ?? '',
+      }))
+    );
+    setInvApplyFloor(false);
+    setInvRoomId(roomId);
+  }
+
+  function closeInventoryEditor() {
+    if (invSaving) return;
+    setInvRoomId(null);
+    setInvRows([]);
+  }
+
+  async function handleSaveInventory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!invRoomId) return;
+    if (invRows.some((r) => r.name.trim().length < 2)) {
+      pushToast('error', 'Nama barang minimal 2 huruf.');
+      return;
+    }
+    setInvSaving(true);
+    try {
+      await apiFetch(`/api/dormitories/rooms/${encodeURIComponent(invRoomId)}/inventory`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          applyToFloor: invApplyFloor,
+          items: invRows.map((r) => ({
+            name: r.name.trim(),
+            quantity: Number(r.quantity),
+            condition: r.condition,
+            note: r.note.trim(),
+          })),
+        }),
+      });
+      await refreshState();
+      setInvRoomId(null);
+      setInvRows([]);
+      pushToast('success', invApplyFloor ? 'Inventaris seluruh kamar di lantai ini diperbarui.' : 'Inventaris kamar diperbarui.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan inventaris.');
+    } finally {
+      setInvSaving(false);
+    }
+  }
+
+  async function handleDownloadInventory() {
+    setInvExporting(true);
+    try {
+      const now = new Date();
+      const label = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' });
+      const stamp = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Makassar' });
+      await exportStyledExcelWorkbook({
+        fileName: `Inventaris_Kamar_Asrama_${stamp}.xlsx`,
+        sheets: buildInventorySheets(dataset!, label),
+      });
+      void apiFetch('/api/audit/export', {
+        method: 'POST',
+        body: JSON.stringify({ reportName: 'Inventaris Kamar Asrama', format: 'XLSX' }),
+      }).catch(() => {});
+      pushToast('success', 'Data inventaris kamar berhasil diunduh.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal membuat file Excel inventaris.');
+    } finally {
+      setInvExporting(false);
+    }
+  }
 
   function openRoomEditor(floorId: string) {
     const rows = dataset!.rooms
@@ -252,9 +348,9 @@ export default function DormitoryPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#093F69]">Manajemen Asrama Hierarkis</h1>
+          <h1 className="text-xl font-bold text-[#093F69]">Manajemen Asrama</h1>
           <p className="text-xs text-[#64748B]">
-            Struktur Gedung Asrama → Lantai → Kamar → Mahasantri dengan validasi kapasitas dan kategori Putra/Putri.
+            Penempatan mahasantri per gedung, lantai, dan kamar, beserta inventaris dan laporan kerusakan.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -412,7 +508,47 @@ export default function DormitoryPage() {
                         <div className="text-xs text-[#64748B] tabular-nums">
                           Terisi <strong className="text-[#1E293B]">{room.occupiedCount}</strong> dari {room.capacity} tempat · Sisa {Math.max(0, room.capacity - room.occupiedCount)}
                         </div>
-                        <p className="text-[11px] text-[#64748B]">{room.inventorySummary}</p>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10px] font-semibold text-[#64748B]">Inventaris</p>
+                            {canEditRooms && (
+                              <button
+                                type="button"
+                                onClick={() => openInventoryEditor(room.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#005F99] hover:underline"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                          {(() => {
+                            const items = getRoomInventory(room);
+                            if (items.length === 0) {
+                              return <p className="text-[11px] text-[#94A3B8]">Belum ada data barang.</p>;
+                            }
+                            return (
+                              <div className="flex flex-wrap gap-1">
+                                {items.map((item, idx) => (
+                                  <span
+                                    key={`${item.name}_${idx}`}
+                                    title={item.note || undefined}
+                                    className={`px-1.5 py-0.5 text-[11px] rounded border tabular-nums ${
+                                      item.condition === 'BAIK'
+                                        ? 'bg-white border-slate-200 text-[#334155]'
+                                        : item.condition === 'RUSAK_RINGAN'
+                                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                          : 'bg-red-50 border-red-200 text-[#B91C1C]'
+                                    }`}
+                                  >
+                                    {item.quantity} {item.name}
+                                    {item.condition !== 'BAIK' && ` · ${INVENTORY_CONDITION_LABEL[item.condition]}`}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                        </div>
                         {occupants.length > 0 && (
                           <div className="pt-2 border-t border-slate-200/80 space-y-0.5">
                             <p className="text-[10px] font-semibold text-[#64748B]">Penghuni ({occupants.length})</p>
@@ -465,6 +601,29 @@ export default function DormitoryPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {tab === 'FASILITAS' && canDownloadInventory && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Package className="w-4 h-4 mt-0.5 text-[#005F99] shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-[#093F69]">Data Inventaris Kamar</p>
+              <p className="text-xs text-[#64748B]">
+                Unduh daftar barang seluruh kamar: rekap per gedung, rincian per kamar, dan barang yang perlu diperbaiki.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleDownloadInventory()}
+            disabled={invExporting}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            {invExporting ? 'Menyiapkan...' : 'Unduh Inventaris (Excel)'}
+          </button>
         </div>
       )}
 
@@ -885,6 +1044,134 @@ export default function DormitoryPage() {
               className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
             >
               {roomEditSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Inventaris Kamar Modal (Admin/Super Admin) */}
+      <Modal
+        open={Boolean(invRoom) && canEditRooms}
+        title={`Inventaris Kamar ${invRoom?.roomNumber ?? ''}`}
+        subtitle={invRoomFloor ? `${invRoomFloor.name} · Catat jumlah dan kondisi setiap barang di kamar ini.` : undefined}
+        onClose={closeInventoryEditor}
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleSaveInventory} className="space-y-4 text-xs">
+          <datalist id="inventory-name-suggestions">
+            {INVENTORY_NAME_SUGGESTIONS.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+          {invRows.length === 0 ? (
+            <p className="py-4 text-center text-[#64748B] border border-dashed border-slate-200 rounded-lg">
+              Belum ada barang. Klik Tambah Barang untuk mulai mencatat.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <div className="hidden sm:grid grid-cols-[1fr_70px_130px_1fr_28px] gap-2 text-[11px] font-semibold text-[#64748B]">
+                <span>Nama Barang</span>
+                <span>Jumlah</span>
+                <span>Kondisi</span>
+                <span>Catatan</span>
+                <span />
+              </div>
+              {invRows.map((row, idx) => (
+                <div key={row.key} className="grid grid-cols-2 sm:grid-cols-[1fr_70px_130px_1fr_28px] gap-2 items-center">
+                  <input
+                    type="text"
+                    list="inventory-name-suggestions"
+                    value={row.name}
+                    maxLength={60}
+                    onChange={(e) => setInvRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, name: e.target.value } : r)))}
+                    aria-label={`Nama barang baris ${idx + 1}`}
+                    placeholder="Nama barang"
+                    className="col-span-2 sm:col-span-1 px-2.5 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={row.quantity}
+                    onChange={(e) => setInvRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, quantity: e.target.value } : r)))}
+                    aria-label={`Jumlah barang baris ${idx + 1}`}
+                    className="px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                  />
+                  <select
+                    value={row.condition}
+                    onChange={(e) =>
+                      setInvRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, condition: e.target.value as RoomInventoryCondition } : r))
+                      )
+                    }
+                    aria-label={`Kondisi barang baris ${idx + 1}`}
+                    className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {INVENTORY_CONDITIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {INVENTORY_CONDITION_LABEL[c]}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={row.note}
+                    maxLength={120}
+                    onChange={(e) => setInvRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, note: e.target.value } : r)))}
+                    aria-label={`Catatan barang baris ${idx + 1}`}
+                    placeholder="Catatan (opsional)"
+                    className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setInvRows((prev) => prev.filter((r) => r.key !== row.key))}
+                    aria-label={`Hapus barang ${row.name || `baris ${idx + 1}`}`}
+                    className="inline-flex items-center justify-center w-7 h-7 text-[#DC2626] bg-red-50 border border-red-200 rounded-md hover:bg-red-100"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              setInvRows((prev) => [
+                ...prev,
+                { key: `new_${Date.now()}_${prev.length}`, name: '', quantity: '1', condition: 'BAIK', note: '' },
+              ])
+            }
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tambah Barang
+          </button>
+          <p className="text-[11px] text-[#64748B]">
+            Bila satu jenis barang kondisinya berbeda, tulis dalam dua baris (mis. Lemari 3 Baik dan Lemari 1 Rusak Ringan).
+          </p>
+          <label className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer">
+            <input
+              type="checkbox"
+              checked={invApplyFloor}
+              onChange={(e) => setInvApplyFloor(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="text-[#78350F]">
+              Terapkan daftar yang sama ke <strong>semua kamar di {invRoomFloor?.name ?? 'lantai ini'}</strong>. Inventaris kamar lain di
+              lantai tersebut akan diganti.
+            </span>
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={closeInventoryEditor} className="px-4 py-2 border border-slate-200 rounded-lg">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={invSaving}
+              className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+            >
+              {invSaving ? 'Menyimpan...' : 'Simpan Inventaris'}
             </button>
           </div>
         </form>

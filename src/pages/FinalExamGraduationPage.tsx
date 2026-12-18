@@ -1388,7 +1388,7 @@ export function FinalExamGraduationPage() {
               Evaluasi Akhir Mahasantri &amp; Data Wisuda
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Pengelolaan komponen evaluasi akhir, pengisian &amp; impor Excel nilai, penetapan kelulusan otomatis (≥ 69,5) beserta predikat, pengesahan dokumen resmi Mudir, serta pengunduhan data sertifikat wisuda.
+              Pengisian nilai ujian akhir, penetapan kelulusan (nilai minimal 69,5) dan predikat, pengesahan Mudir, serta data sertifikat wisuda.
             </p>
           </div>
           {canViewWisuda && safeActiveTab !== 'wisuda' ? (

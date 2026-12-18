@@ -114,6 +114,7 @@ function migrateAssetPaths(dataset: SimahadDataset): SimahadDataset {
           capacity: existing.capacity || r.capacity,
           status: existing.status || r.status,
           inventorySummary: existing.inventorySummary || r.inventorySummary,
+          ...(Array.isArray(existing.inventoryItems) ? { inventoryItems: existing.inventoryItems } : {}),
           occupiedCount: 0,
         }
       : { ...r, occupiedCount: 0 };

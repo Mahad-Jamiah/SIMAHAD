@@ -540,7 +540,7 @@ export function AboutApplicationContent({
             {fullName} ({appName})
           </h3>
           <p className="text-sm sm:text-base text-[#334155] leading-relaxed">
-            <strong>{appName}</strong> adalah aplikasi web terintegrasi yang dirancang khusus untuk mendukung tata
+            <strong>{appName}</strong> adalah aplikasi web yang dirancang khusus untuk mendukung tata
             kelola pembinaan nonakademik, keagamaan, pengasuhan berasrama, dan layanan administrasi mahasantri pada{' '}
             <strong>
               {unitName} {parentInstitution}
@@ -588,7 +588,7 @@ export function AboutApplicationContent({
         <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-[#64748B]">
           <span className="inline-flex items-center gap-1.5">
             <Building2 className="w-3.5 h-3.5 text-[#0075BA]" />
-            <span>Terintegrasi dengan portal kelembagaan</span>
+            <span>Terhubung dengan portal kelembagaan</span>
           </span>
           <a
             href={`https://${website}`}

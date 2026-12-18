@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { CheckCircle2, FileText, MapPin, Plus, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { LoadingSkeleton, Modal } from '../components/UiPrimitives';
-import { formatDateTimeWita } from '../lib/domainLogic';
+import { formatDateTimeWita, formatYmdWita, formatClockRange } from '../lib/domainLogic';
 import { witaDateYmd } from '../lib/activityWindow';
 import {
   LEAVE_REASON_LABELS,
@@ -206,7 +206,7 @@ export default function MudabbirActivityPage() {
                       {l.userName} <span className="font-normal text-[#64748B]">· {floorName(l.floorId)}</span>
                     </p>
                     <p className="text-[#475569]">
-                      {l.activityTitle} · {l.occurrenceDate} · <strong>{LEAVE_REASON_LABELS[l.reasonType]}</strong>
+                      {l.activityTitle} · {formatYmdWita(l.occurrenceDate)} · <strong>{LEAVE_REASON_LABELS[l.reasonType]}</strong>
                     </p>
                     <p className="text-[#64748B]">{l.reason}</p>
                     {l.attachmentDataUrl && (
@@ -256,7 +256,7 @@ export default function MudabbirActivityPage() {
               <li key={l.id} className="py-2.5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-semibold text-[#1E293B]">
-                    {l.activityTitle} · {l.occurrenceDate}
+                    {l.activityTitle} · {formatYmdWita(l.occurrenceDate)}
                   </p>
                   <p className="text-[#64748B]">
                     {LEAVE_REASON_LABELS[l.reasonType]} — {l.reason}
@@ -399,11 +399,11 @@ export default function MudabbirActivityPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.slice(0, 500).map((r) => (
-                  <tr key={`${r.userId}-${r.activityId}-${r.occurrenceDate}`}>
+                  <tr key={`${r.userId}-${r.activityId}-${formatYmdWita(r.occurrenceDate)}`}>
                     <td className="py-2 pr-3 whitespace-nowrap">
-                      {r.occurrenceDate}
+                      {formatYmdWita(r.occurrenceDate)}
                       <span className="block text-[11px] text-[#64748B]">
-                        {r.startTime}–{r.endTime}
+                        {formatClockRange(r.startTime, r.endTime)}
                       </span>
                     </td>
                     <td className="py-2 pr-3">
@@ -453,7 +453,7 @@ export default function MudabbirActivityPage() {
             >
               {myCheckInActivities.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.title} ({a.startTime}–{a.endTime} WITA)
+                  {a.title} ({formatClockRange(a.startTime, a.endTime)} WITA)
                 </option>
               ))}
             </select>

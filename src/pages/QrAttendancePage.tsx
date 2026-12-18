@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
-import { formatDateTimeWita } from '../lib/domainLogic';
+import { formatDateTimeWita, formatYmdWita, formatClockRange } from '../lib/domainLogic';
 import { getAttendanceBasisActivitiesForStudent } from '../lib/studentCoachingHelpers';
 import { findOngoingActivityWindow, witaDateYmd } from '../lib/activityWindow';
 import { activityRequiresCheckIn, findCheckIn } from '../lib/mudabbirCheckIn';
@@ -251,7 +251,7 @@ export default function QrAttendancePage() {
         body: JSON.stringify({ sessionId: activeSession.id }),
       });
       await refreshState();
-      pushToast('success', 'Token QR baru diterbitkan. QR sebelumnya otomatis tidak berlaku.');
+      pushToast('success', 'Kode QR baru diterbitkan. QR sebelumnya otomatis tidak berlaku.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal merotasi QR.');
     }
@@ -661,13 +661,13 @@ export default function QrAttendancePage() {
                           <StatusText status={sessionOpen ? 'OPEN' : act.status} />
                         </div>
                         <p className="text-xs text-[#64748B] tabular-nums">
-                          {act.date} · {act.startTime}–{act.endTime} WITA · {act.location}
+                          {formatYmdWita(act.date)} · {formatClockRange(act.startTime, act.endTime)} WITA · {act.location}
                         </p>
                         <p className="text-[11px] font-medium text-[#005F99]">
                           {sessionOpen
                             ? 'Sesi QR sedang aktif — silakan pindai QR Code pada layar pembina.'
                             : act.attendanceMethod === 'QR_DINAMIS'
-                            ? `Aktif otomatis pada ${act.date} pukul ${act.startTime}–${act.endTime} WITA.`
+                            ? `Aktif otomatis pada ${formatYmdWita(act.date)} pukul ${formatClockRange(act.startTime, act.endTime)} WITA.`
                             : 'Dicatat secara manual oleh petugas pembina.'}
                         </p>
                       </div>
@@ -1029,7 +1029,7 @@ export default function QrAttendancePage() {
               >
                 {ongoingActivities.map(({ activity: a }) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} ({a.startTime}–{a.endTime} WITA)
+                    {a.title} ({formatClockRange(a.startTime, a.endTime)} WITA)
                   </option>
                 ))}
               </select>
@@ -1092,7 +1092,7 @@ export default function QrAttendancePage() {
       <Modal
         open={manualModal}
         title="Presensi Manual Terbatas (Kendala Perangkat/Jaringan)"
-        subtitle="Diotorisasi khusus untuk mahasantri dalam cakupan sesi aktif dan tercatat dalam audit trail."
+        subtitle="Diotorisasi khusus untuk mahasantri dalam cakupan sesi aktif dan tercatat dalam catatan aktivitas."
         onClose={() => setManualModal(false)}
         maxWidth="max-w-md"
       >

@@ -337,7 +337,7 @@ const KIP_LABELS: Record<string, string> = {
 };
 
 const ROLE_RIGHTS_SUMMARY: Record<string, string> = {
-  SUPER_ADMIN: 'Kendali Teknis Sistem, RBAC, Keamanan Data, Backup/Restore, Media Web, Evaluasi Akhir & Wisuda',
+  SUPER_ADMIN: 'Pengelolaan sistem, hak akses, keamanan data, cadangan data, media web, ujian akhir & wisuda',
   ADMIN_OPERATOR: 'Tata Usaha, Verifikasi Akun, Master Mahasantri/Asrama, Jadwal Kegiatan, Penomoran Surat, Evaluasi Akhir & Database Alumni',
   PIMPINAN: 'Executive Dashboard, Persetujuan Akhir Izin & Surat, Tanda Tangan Resmi, Pengesahan Kartu Hasil Evaluasi Akhir & Pemantauan Laporan',
   PENGASUH: 'Pembinaan Asrama Binaan, Verifikasi Jurnal, Tindak Lanjut Disiplin, Persetujuan Izin, Presensi, Pembinaan Keagamaan & Pemantauan Evaluasi Akhir',
@@ -901,7 +901,7 @@ export default function ProfilePage() {
                     <h2 className="text-sm font-semibold text-[#093F69]">Kewenangan &amp; Peran Kelembagaan</h2>
                   </div>
                   <div>
-                    <InfoRow label="Kode Peran RBAC" value={user.role} mono />
+                    <InfoRow label="Kode Hak Akses" value={user.role} mono />
                     <InfoRow label="Peran Sistem" value={user.roleLabel} />
                     <InfoRow label="Jabatan / Unit Kerja" value={user.positionUnit || user.roleLabel} />
                     <InfoRow label="Cakupan Hak Akses" value={ROLE_RIGHTS_SUMMARY[user.role] || '-'} />

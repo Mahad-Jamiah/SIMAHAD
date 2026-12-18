@@ -808,7 +808,7 @@ export function PermanentStorageCard({ onDownloadManualBackup, manualBackupBusy 
               <dd className="inline">
                 {manual.currentUsers.toLocaleString('id-ID')} akun ·{' '}
                 {manual.currentStudents.toLocaleString('id-ID')} mahasantri ·{' '}
-                {manual.currentAttendances.toLocaleString('id-ID')} presensi (termasuk hash kata sandi &amp; media).
+                {manual.currentAttendances.toLocaleString('id-ID')} presensi (termasuk kata sandi tersandi &amp; media).
                 Gunakan tombol <strong>Unduh Backup JSON Lengkap</strong> atau <strong>Pulihkan dari Backup</strong> pada
                 kartu Kunci Proteksi di bawah untuk ekspor dan pemulihan penuh.
               </dd>

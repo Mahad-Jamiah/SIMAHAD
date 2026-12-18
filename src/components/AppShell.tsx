@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo, Modal, PasswordInput } from './UiPrimitives';
-import { formatDateTimeWita } from '../lib/domainLogic';
+import { formatDateTimeWita, formatYmdWita, formatClock } from '../lib/domainLogic';
 import type { SystemRole } from '../types/simahad';
 
 interface NavItem {
@@ -232,7 +232,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/app/laporan': 'Monitoring & Pelaporan',
   '/app/audit': 'Jejak Audit Sistem',
   '/app/verifikasi-akun': 'Verifikasi Akun & Reset Sandi',
-  '/app/pengaturan': 'Pengaturan Kelembagaan & RBAC',
+  '/app/pengaturan': 'Pengaturan Kelembagaan & Hak Akses',
   '/app/profil': 'Profil Pengguna',
   '/app/profil-mahad': 'Profil UPT. Ma’had Al-Jami’ah',
   '/app/panduan': 'Panduan Penggunaan Aplikasi',
@@ -282,7 +282,7 @@ export default function AppShell() {
       .filter((a) => a.title.toLowerCase().includes(q))
       .slice(0, 3)
       .forEach((a) =>
-        results.push({ label: a.title, sub: `Kegiatan · ${a.date} ${a.startTime}`, to: '/app/kegiatan' })
+        results.push({ label: a.title, sub: `Kegiatan · ${formatYmdWita(a.date)} ${formatClock(a.startTime)}`, to: '/app/kegiatan' })
       );
 
     dataset.announcements

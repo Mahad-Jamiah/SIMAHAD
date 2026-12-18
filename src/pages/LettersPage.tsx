@@ -485,7 +485,7 @@ export default function LettersPage() {
         <div>
           <h1 className="text-xl font-bold text-[#093F69]">Administrasi Persuratan &amp; Perizinan</h1>
           <p className="text-xs text-[#64748B] max-w-2xl leading-relaxed">
-            Layanan terpadu pengajuan Perizinan Mahasantri, penerbitan Surat Resmi &amp; Pembinaan (dilengkapi pengiriman WhatsApp ke Orang Tua), serta pengelolaan penomoran surat oleh Admin dan persetujuan/penandatanganan oleh Pimpinan &amp; Pengasuh.
+            Pengajuan izin mahasantri, penerbitan surat resmi dan surat pembinaan (dapat dikirim ke orang tua lewat WhatsApp), serta persetujuan oleh Pimpinan dan Pengasuh.
           </p>
         </div>
         {activeTab === 'resmi' && canCreateOfficial && (

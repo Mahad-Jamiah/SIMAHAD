@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Clock, LocateFixed, MapPin } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { formatDateTimeWita } from '../lib/domainLogic';
+import { formatDateTimeWita, formatClockRange } from '../lib/domainLogic';
 import {
   CHECK_IN_EARLY_MS,
   DEFAULT_CHECK_IN_RADIUS_M,
@@ -111,7 +111,7 @@ export default function MudabbirCheckInPanel({ nowMs }: { nowMs: number }) {
                 <p className="text-sm font-semibold text-[#1E293B]">{activity.title}</p>
                 <p className="text-[11px] text-[#64748B] tabular-nums flex items-center gap-1">
                   <Clock className="w-3 h-3" />
-                  {activity.startTime}–{activity.endTime} WITA · {activity.location} · radius{' '}
+                  {formatClockRange(activity.startTime, activity.endTime)} WITA · {activity.location} · radius{' '}
                   {activity.checkInRadiusM ?? DEFAULT_CHECK_IN_RADIUS_M} m ·{' '}
                   <a
                     href={googleMapsUrl(activity.checkInLat as number, activity.checkInLng as number)}

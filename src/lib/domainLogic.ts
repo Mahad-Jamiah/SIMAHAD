@@ -56,7 +56,25 @@ export function formatTimeWita(isoOrDate: string | Date): string {
     minute: '2-digit',
     hour12: false,
   }).format(date);
-  return `${formatted.replace('.', ':')} WITA`;
+  return `${formatted.replace(':', '.')} WITA`;
+}
+
+/** "2026-12-18" (tanggal kalender tanpa jam) → "18 Desember 2026". Teks lain dikembalikan apa adanya. */
+export function formatYmdWita(ymd: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd ?? '').trim());
+  if (!match) return String(ymd ?? '') || '-';
+  const monthIdx = Number(match[2]) - 1;
+  return `${Number(match[3])} ${INDONESIAN_MONTHS[monthIdx] ?? ''} ${match[1]}`.trim();
+}
+
+/** "18:30" → "18.30" (penulisan jam baku bahasa Indonesia). */
+export function formatClock(hhmm: string | null | undefined): string {
+  return String(hhmm ?? '').replace(/^(\d{1,2}):(\d{2})$/, '$1.$2');
+}
+
+/** "18:30", "20:00" → "18.30–20.00". */
+export function formatClockRange(start: string | null | undefined, end: string | null | undefined): string {
+  return `${formatClock(start)}–${formatClock(end)}`;
 }
 
 export function formatDateTimeWita(isoOrDate: string | Date): string {
