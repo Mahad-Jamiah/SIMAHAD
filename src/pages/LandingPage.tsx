@@ -400,6 +400,7 @@ export default function LandingPage() {
                 dormitories={dormitories}
                 activeSection={profileSection}
                 onSectionChange={setProfileSection}
+                hideSectionTabs
               />
             </div>
           </section>
@@ -433,11 +434,11 @@ export default function LandingPage() {
                   </div>
                 </div>
                 <p className="text-xs sm:text-sm text-[#64748B] max-w-sm sm:text-right leading-relaxed">
-                  Pilih kategori peran di bawah untuk membaca langkah penggunaan setiap fitur SIMA’HAD secara rinci.
+                  Langkah penggunaan setiap fitur SIMA’HAD secara rinci. Panduan peran lain dapat dipilih dari menu Panduan.
                 </p>
               </div>
 
-              <ApplicationGuideContent key={guideOpenCount} defaultRoleId={guideRole} />
+              <ApplicationGuideContent key={guideOpenCount} defaultRoleId={guideRole} hideRoleTabs />
             </div>
           </section>
         )}

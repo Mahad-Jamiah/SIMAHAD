@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   GraduationCap,
   Lock,
   Send,
@@ -29,6 +30,7 @@ import {
   isAlumniStudent,
 } from '../lib/alumniOutput';
 import { formatDateTimeWita } from '../lib/domainLogic';
+import { isGraduationPending } from '../lib/graduationVerification';
 import type { CoachingDurationOption, Student, UserAccount } from '../types/simahad';
 
 export function AlumniPortalView({
@@ -219,8 +221,35 @@ export function AlumniPortalView({
   );
 }
 
+function PendingVerificationNotice({
+  submission,
+  editable,
+}: {
+  submission: NonNullable<Student['graduationSubmission']>;
+  editable: boolean;
+}) {
+  return (
+    <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3 text-xs text-[#093F69]">
+      <Clock className="w-5 h-5 text-[#005F99] shrink-0 mt-0.5" />
+      <div className="space-y-1 leading-relaxed">
+        <p className="font-bold text-sm">Formulir Anda Sedang Menunggu Verifikasi Admin</p>
+        <p>
+          Dikirim {formatDateTimeWita(submission.submittedAt)}
+          {submission.lastEditedAt ? ` · terakhir diubah ${formatDateTimeWita(submission.lastEditedAt)}` : ''}. Anda tetap
+          berstatus <strong>mahasantri aktif</strong> sampai Admin / Super Admin menyetujui formulir ini.
+        </p>
+        <p className="text-[#475569]">
+          {editable
+            ? 'Masih ada yang perlu diperbaiki? Ubah isian di bawah lalu tekan "Simpan Perubahan Formulir".'
+            : 'Akses formulir sedang dikunci Admin, jadi isian belum bisa diubah. Isian Anda tetap tersimpan untuk diverifikasi.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function GraduationAlumniPage() {
-  const { user, dataset, loading, apiFetch, refreshState, updateCurrentUser, pushToast } = useSimahad();
+  const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
 
   const myStudent = useMemo(() => {
     if (!dataset || !user) return null;
@@ -260,6 +289,29 @@ export default function GraduationAlumniPage() {
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Formulir yang sudah dikirim dan menunggu verifikasi: isian dimuat kembali agar bisa diubah.
+  const pendingSubmission = myStudent && isGraduationPending(myStudent) ? myStudent.graduationSubmission : undefined;
+  const loadedSubmissionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingSubmission || loadedSubmissionRef.current === pendingSubmission.submittedAt) return;
+    loadedSubmissionRef.current = pendingSubmission.submittedAt;
+    setForm({
+      graduationYear: pendingSubmission.graduationYear,
+      coachingDuration: pendingSubmission.coachingDuration,
+      exitQuranCategory: pendingSubmission.exitQuranCategory || '',
+      exitQuranCustom: pendingSubmission.exitQuranCustom || '',
+      exitHadithCategory: pendingSubmission.exitHadithCategory || '',
+      exitHadithCustom: pendingSubmission.exitHadithCustom || '',
+      exitForeignLanguages: [...(pendingSubmission.exitForeignLanguages || [])],
+      exitForeignLanguageCustom: pendingSubmission.exitForeignLanguageCustom || '',
+      exitSportsInterest: pendingSubmission.exitSportsInterest || '',
+      achievementsSummary: pendingSubmission.achievementsSummary || '',
+      postGradPhone: pendingSubmission.postGradPhone || '',
+      postGradEmail: pendingSubmission.postGradEmail || '',
+      reflectionNote: pendingSubmission.reflectionNote || '',
+    });
+  }, [pendingSubmission]);
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={5} />;
 
@@ -301,6 +353,8 @@ export default function GraduationAlumniPage() {
             Evaluasi capaian akhir masa pembinaan (1–2 tahun) dan peralihan status menjadi Alumni UPT. Ma’had Al-Jami’ah.
           </p>
         </div>
+
+        {pendingSubmission && <PendingVerificationNotice submission={pendingSubmission} editable={false} />}
 
         <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -409,16 +463,17 @@ export default function GraduationAlumniPage() {
   async function handleSubmitGraduation() {
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ student: Student; user: UserAccount }>('/api/student/graduation-output', {
+      const res = await apiFetch<{ student: Student; mode: 'CREATED' | 'UPDATED' }>('/api/student/graduation-output', {
         method: 'POST',
         body: JSON.stringify(form),
       });
       setConfirmOpen(false);
-      updateCurrentUser(res.user);
       await refreshState();
       pushToast(
         'success',
-        'Formulir Output Pembinaan berhasil dikirim! Akun Anda kini resmi tercatat sebagai Alumni UPT. Ma’had Al-Jami’ah.'
+        res.mode === 'UPDATED'
+          ? 'Perubahan formulir tersimpan. Formulir Anda tetap menunggu verifikasi Admin.'
+          : 'Formulir terkirim dan sedang menunggu verifikasi Admin. Anda masih bisa mengubah isian selama menunggu.'
       );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mengirim formulir kelulusan.');
@@ -440,6 +495,8 @@ export default function GraduationAlumniPage() {
           <CheckCircle2 className="w-4 h-4" /> Akses Dibuka oleh {myStudent.graduationFormUnlockedBy || 'Admin Ma’had'}
         </span>
       </div>
+
+      {pendingSubmission && <PendingVerificationNotice submission={pendingSubmission} editable />}
 
       {/* Ringkasan Perbandingan Langsung */}
       <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-4 space-y-2.5 text-xs">
@@ -730,7 +787,7 @@ export default function GraduationAlumniPage() {
         </div>
 
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-[11px] text-amber-950 leading-relaxed">
-          <strong>Perhatian:</strong> Setelah formulir ini dikirim, akun Anda akan <strong>otomatis berubah menjadi Akun Alumni</strong>, kamar asrama Anda dilepas dari hunian aktif, data Anda masuk ke Database Alumni Ma’had, dan Anda tidak lagi dapat melakukan presensi QR atau aktivitas kemahasantrian aktif lainnya.
+          <strong>Perhatian:</strong> Setelah dikirim, formulir ini akan <strong>diverifikasi oleh Admin / Super Admin</strong>. Selama menunggu, Anda tetap mahasantri aktif dan masih bisa mengubah isian. Setelah disetujui, akun Anda berubah menjadi <strong>Akun Alumni</strong>, kamar asrama dilepas dari hunian aktif, dan aktivitas kemahasantrian (presensi QR, perizinan, dll.) ditutup.
         </div>
 
         <div className="flex justify-end">
@@ -740,16 +797,16 @@ export default function GraduationAlumniPage() {
             className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-emerald-700 disabled:opacity-60"
           >
             <Send className="w-4 h-4" />
-            Kirim Formulir &amp; Selesaikan Pembinaan (Jadi Alumni)
+            {pendingSubmission ? 'Simpan Perubahan Formulir' : 'Kirim Formulir untuk Diverifikasi Admin'}
           </button>
         </div>
       </form>
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Konfirmasi Pengiriman & Konversi ke Akun Alumni"
-        message={`Anda akan mencatat kelulusan tahun ${form.graduationYear} (${formatCoachingDuration(form.coachingDuration)}) dengan capaian Al-Qur’an "${formatQuranMemorization(form.exitQuranCategory, form.exitQuranCustom)}". Setelah dikirim, akun Anda otomatis berubah menjadi Akun Alumni (baca-saja) dan seluruh aktivitas kemahasantrian aktif akan ditutup. Lanjutkan?`}
-        confirmLabel={submitting ? 'Memproses...' : 'Ya, Kirim & Jadi Alumni'}
+        title={pendingSubmission ? 'Simpan Perubahan Formulir?' : 'Kirim Formulir untuk Diverifikasi?'}
+        message={`Anda akan mencatat kelulusan tahun ${form.graduationYear} (${formatCoachingDuration(form.coachingDuration)}) dengan capaian Al-Qur’an "${formatQuranMemorization(form.exitQuranCategory, form.exitQuranCustom)}". Formulir akan diverifikasi Admin; akun Anda baru berubah menjadi Alumni setelah disetujui. Lanjutkan?`}
+        confirmLabel={submitting ? 'Memproses...' : pendingSubmission ? 'Ya, Simpan' : 'Ya, Kirim'}
         onConfirm={() => void handleSubmitGraduation()}
         onCancel={() => setConfirmOpen(false)}
       />

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { CreditCard, Download, Eye, FileSpreadsheet, FileText, Plus, Search, Upload } from 'lucide-react';
+import { CreditCard, Download, Eye, FileSpreadsheet, FileText, Pencil, Plus, Search, Upload } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { EmptyState, LoadingSkeleton, Modal, PaginationBar, StatusText } from '../components/UiPrimitives';
 import { StudentIdCardModal } from '../components/StudentIdCardModal';
@@ -61,6 +61,18 @@ export default function StudentsPage() {
   const [importRows, setImportRows] = useState<StudentImportRow[]>([]);
   const [importValidation, setImportValidation] = useState<ReturnType<typeof validateStudentImportRows> | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Edit identitas mahasantri (Admin/Super Admin)
+  const [identityForm, setIdentityForm] = useState<{
+    studentId: string;
+    nim: string;
+    fullName: string;
+    email: string;
+    phone: string;
+    facultyId: string;
+    studyProgramId: string;
+  } | null>(null);
+  const [identityOriginalNim, setIdentityOriginalNim] = useState('');
 
   const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN_OPERATOR';
   const showGenderSwitch =
@@ -445,6 +457,46 @@ export default function StudentsPage() {
       pushToast('success', `Status beasiswa ${stu.fullName} diubah menjadi ${kipStatus === 'AKTIF_KIP' ? 'Penerima KIP Kuliah' : 'Non KIP'}.`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal mengubah status beasiswa.');
+    }
+  }
+
+  function openIdentityEditor(stu: Student) {
+    setIdentityOriginalNim(stu.nim);
+    setIdentityForm({
+      studentId: stu.id,
+      nim: stu.nim,
+      fullName: stu.fullName,
+      email: stu.email || '',
+      phone: stu.phone || '',
+      facultyId: stu.facultyId,
+      studyProgramId: stu.studyProgramId,
+    });
+  }
+
+  async function handleSaveIdentity(e: React.FormEvent) {
+    e.preventDefault();
+    if (!identityForm) return;
+    setSubmitting(true);
+    try {
+      const { studentId, ...payload } = identityForm;
+      const res = await apiFetch<{ student: Student; changes: string[] }>(`/api/students/${studentId}/identity`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      await refreshState();
+      setSelectedStudent(res.student);
+      setIdentityForm(null);
+      if (res.changes.length === 0) {
+        pushToast('info', 'Tidak ada data yang berubah.');
+      } else if (res.student.nim !== identityOriginalNim) {
+        pushToast('success', `Data tersimpan. Mahasantri kini masuk dengan NIM ${res.student.nim} (kata sandi tetap sama).`);
+      } else {
+        pushToast('success', 'Data mahasantri berhasil diperbarui.');
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan data mahasantri.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -1030,6 +1082,19 @@ export default function StudentsPage() {
 
             {canManage && (
               <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-sky-50 border border-sky-200 rounded-lg">
+                  <p className="text-[#093F69]">
+                    Salah ketik NIM, nama, email, atau prodi? Perbaiki di sini. NIM baru langsung menjadi username login.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openIdentityEditor(selectedStudent)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] whitespace-nowrap"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit Data
+                  </button>
+                </div>
                 <p className="font-semibold text-[#1E293B]">Ubah Status Pembinaan (Data Historis Tetap Terjaga)</p>
                 <div className="flex flex-wrap gap-2">
                   {(['AKTIF', 'CUTI', 'SELESAI', 'NONAKTIF', 'MENGUNDURKAN_DIRI'] as CoachingStatus[]).map((st) => (
@@ -1070,6 +1135,121 @@ export default function StudentsPage() {
               </div>
             )}
           </div>
+        )}
+      </Modal>
+
+      {/* Edit Identitas Mahasantri Modal (Admin/Super Admin) */}
+      <Modal
+        open={Boolean(identityForm) && canManage}
+        title="Edit Data Mahasantri"
+        subtitle="Perbaiki data yang salah ketik. Jika NIM diubah, mahasantri masuk memakai NIM baru dengan kata sandi yang sama."
+        onClose={() => {
+          if (!submitting) setIdentityForm(null);
+        }}
+        maxWidth="max-w-lg"
+      >
+        {identityForm && (
+          <form onSubmit={handleSaveIdentity} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="identity-nim" className="block font-medium mb-1">NIM (username login)</label>
+                <input
+                  id="identity-nim"
+                  type="text"
+                  required
+                  value={identityForm.nim}
+                  onChange={(e) => setIdentityForm({ ...identityForm, nim: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor="identity-phone" className="block font-medium mb-1">No. HP / WhatsApp</label>
+                <input
+                  id="identity-phone"
+                  type="text"
+                  required
+                  value={identityForm.phone}
+                  onChange={(e) => setIdentityForm({ ...identityForm, phone: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            {identityForm.nim.trim() !== identityOriginalNim && (
+              <p className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-[#92400E]">
+                NIM akan diganti dari <strong className="font-mono">{identityOriginalNim}</strong> menjadi{' '}
+                <strong className="font-mono">{identityForm.nim.trim() || '-'}</strong>. NIM lama tidak bisa dipakai login lagi.
+              </p>
+            )}
+            <div>
+              <label htmlFor="identity-name" className="block font-medium mb-1">Nama Lengkap</label>
+              <input
+                id="identity-name"
+                type="text"
+                required
+                value={identityForm.fullName}
+                onChange={(e) => setIdentityForm({ ...identityForm, fullName: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="identity-email" className="block font-medium mb-1">Email (juga untuk Masuk dengan Google)</label>
+              <input
+                id="identity-email"
+                type="email"
+                required
+                value={identityForm.email}
+                onChange={(e) => setIdentityForm({ ...identityForm, email: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="identity-faculty" className="block font-medium mb-1">Fakultas</label>
+                <select
+                  id="identity-faculty"
+                  value={identityForm.facultyId}
+                  onChange={(e) => {
+                    const facultyId = e.target.value;
+                    const firstProdi = dataset.studyPrograms.find((p) => p.facultyId === facultyId);
+                    setIdentityForm({ ...identityForm, facultyId, studyProgramId: firstProdi?.id || '' });
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {dataset.faculties.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="identity-prodi" className="block font-medium mb-1">Program Studi</label>
+                <select
+                  id="identity-prodi"
+                  required
+                  value={identityForm.studyProgramId}
+                  onChange={(e) => setIdentityForm({ ...identityForm, studyProgramId: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {dataset.studyPrograms
+                    .filter((p) => p.facultyId === identityForm.facultyId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIdentityForm(null)} className="px-4 py-2 border border-slate-200 rounded-lg">
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+              >
+                {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
 

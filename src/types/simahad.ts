@@ -331,6 +331,11 @@ export interface Student {
   graduationFormUnlockedAt?: string;
   graduationFormUnlockedBy?: string;
   graduationOutput?: GraduationOutputRecord;
+  /**
+   * Formulir output pembinaan yang sudah dikirim mahasantri tetapi BELUM diverifikasi Admin.
+   * Selama masih di sini, mahasantri tetap aktif (bukan alumni), tetap di kamarnya, dan masih bisa mengubah isian.
+   */
+  graduationSubmission?: GraduationOutputRecord & { lastEditedAt?: string };
   graduatedAt?: string;
   graduationYear?: string;
   createdAt: string;

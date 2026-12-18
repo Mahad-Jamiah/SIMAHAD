@@ -12,6 +12,19 @@ import {
 } from './src/lib/mahadDormitoryCatalog.ts';
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
 import { applyFloorRoomEdit } from './src/lib/roomCatalogEdit.ts';
+import {
+  approveGraduationSubmission,
+  rejectGraduationSubmission,
+  revertAlumniToActive,
+  storeGraduationSubmission,
+} from './src/lib/graduationVerification.ts';
+import {
+  applyStudentIdentityUpdate,
+  checkEmailAvailable,
+  checkNimAvailable,
+  normalizeEmailInput,
+  normalizeNimInput,
+} from './src/lib/identityCorrection.ts';
 import { buildPublicGovernanceDirectory, sanitizeMahadProfilePayload } from './src/lib/mahadProfile.ts';
 import {
   getLocalStoreDiagnostics,
@@ -2055,17 +2068,22 @@ export function createApiApp(): express.Express {
   });
 
   // Admin: Verify & Approve/Reject Pending Account Registration
-  app.post('/api/admin/registrations/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
-    const actor = req.currentUser!;
-    const fbToken = extractFirebaseIdToken(req);
-    const reg = dataset.registrationRequests.find((r) => r.id === req.params.id);
-    if (!reg || reg.status !== 'MENUNGGU_VERIFIKASI') {
-      res.status(404).json({ error: 'Permohonan pendaftaran tidak ditemukan atau sudah diproses.' });
-      return;
-    }
+  type RegistrationResolveOutcome =
+    | { ok: true; registration: AccountRegistrationRequest; user?: UserAccount }
+    | { ok: false; status: number; error: string };
 
-    const approve = Boolean(req.body?.approve);
-    const reviewNote = sanitizePlainText(req.body?.reviewNote ?? '', 220);
+  /** Memproses satu permohonan pendaftaran (dipakai oleh verifikasi satu per satu maupun kolektif). */
+  async function resolveRegistrationRequest(
+    actor: UserAccount,
+    fbToken: string | null,
+    regId: string,
+    approve: boolean,
+    reviewNote: string
+  ): Promise<RegistrationResolveOutcome> {
+    const reg = dataset.registrationRequests.find((r) => r.id === regId);
+    if (!reg || reg.status !== 'MENUNGGU_VERIFIKASI') {
+      return { ok: false, status: 404, error: 'Permohonan pendaftaran tidak ditemukan atau sudah diproses.' };
+    }
     const nowIso = new Date().toISOString();
 
     if (!approve) {
@@ -2078,20 +2096,16 @@ export function createApiApp(): express.Express {
         runCloudSyncBg(() => syncRegistrationToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, reg));
       }
       appendAudit(actor, 'REGISTRATION_REJECTED', 'REGISTRATION', `Menolak pendaftaran ${reg.ticketCode} (${reg.fullName}): ${reg.reviewNote}`, true);
-      persistAllState(true);
-      res.json({ ok: true, registration: reg });
-      return;
+      return { ok: true, registration: reg };
     }
 
     // Re-check uniqueness before creating active account
     if (dataset.users.some((u) => u.email.toLowerCase() === reg.email.toLowerCase())) {
-      res.status(409).json({ error: 'Email pendaftar sudah digunakan oleh akun aktif lain.' });
-      return;
+      return { ok: false, status: 409, error: 'Email pendaftar sudah digunakan oleh akun aktif lain.' };
     }
     if (reg.nim) {
       if (dataset.users.some((u) => u.nim && u.nim.toLowerCase() === reg.nim!.toLowerCase())) {
-        res.status(409).json({ error: `NIM ${reg.nim} sudah digunakan oleh akun aktif lain.` });
-        return;
+        return { ok: false, status: 409, error: `NIM ${reg.nim} sudah digunakan oleh akun aktif lain.` };
       }
     }
     const normalizedRegNip =
@@ -2101,8 +2115,7 @@ export function createApiApp(): express.Express {
     if (normalizedRegNip) {
       const normNip = normalizeIdentityCode(normalizedRegNip);
       if (dataset.users.some((u) => u.nip && normalizeIdentityCode(u.nip) === normNip)) {
-        res.status(409).json({ error: `NIP ${normalizedRegNip} sudah digunakan oleh akun aktif lain.` });
-        return;
+        return { ok: false, status: 409, error: `NIP ${normalizedRegNip} sudah digunakan oleh akun aktif lain.` };
       }
     }
 
@@ -2249,8 +2262,93 @@ export function createApiApp(): express.Express {
     }
 
     appendAudit(actor, 'REGISTRATION_APPROVED', 'REGISTRATION', `Menyetujui pendaftaran ${reg.ticketCode} dan mengaktifkan akun ${newUser.fullName} (${newUser.role}).`, true);
+    return { ok: true, registration: reg, user: newUser };
+  }
+
+  app.post('/api/admin/registrations/:id/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    const outcome = await resolveRegistrationRequest(
+      req.currentUser!,
+      extractFirebaseIdToken(req),
+      String(req.params.id),
+      Boolean(req.body?.approve),
+      sanitizePlainText(req.body?.reviewNote ?? '', 220)
+    );
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
     persistAllState(true);
-    res.json({ ok: true, registration: reg, user: newUser });
+    res.json({ ok: true, registration: outcome.registration, ...(outcome.user ? { user: outcome.user } : {}) });
+  });
+
+  // Verifikasi kolektif: setujui/tolak banyak pendaftaran sekaligus; kegagalan satu pendaftar tidak menghentikan yang lain.
+  app.post('/api/admin/registrations/bulk-resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), async (req: AuthenticatedRequest, res) => {
+    const ids: string[] = Array.isArray(req.body?.ids)
+      ? Array.from(new Set((req.body.ids as unknown[]).map((v) => String(v ?? '')).filter(Boolean))).slice(0, 300)
+      : [];
+    if (ids.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu pendaftaran.' });
+      return;
+    }
+    const approve = Boolean(req.body?.approve);
+    const reviewNote = sanitizePlainText(req.body?.reviewNote ?? '', 220);
+    const fbToken = extractFirebaseIdToken(req);
+    const succeeded: string[] = [];
+    const failed: { id: string; name: string; error: string }[] = [];
+    for (const id of ids) {
+      const name = dataset.registrationRequests.find((r) => r.id === id)?.fullName || id;
+      const outcome = await resolveRegistrationRequest(req.currentUser!, fbToken, id, approve, reviewNote);
+      if (outcome.ok) succeeded.push(id);
+      else failed.push({ id, name, error: outcome.error });
+    }
+    if (succeeded.length > 0) persistAllState(true);
+    res.json({ ok: true, approve, succeeded, failed });
+  });
+
+  // Koreksi NIM / email pendaftar sebelum disetujui (salah ketik saat mendaftar).
+  app.patch('/api/admin/registrations/:id', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const reg = dataset.registrationRequests.find((r) => r.id === req.params.id);
+    if (!reg || reg.status !== 'MENUNGGU_VERIFIKASI') {
+      res.status(404).json({ error: 'Permohonan pendaftaran tidak ditemukan atau sudah diproses.' });
+      return;
+    }
+    const changes: string[] = [];
+    let nextNim: string | undefined;
+    if (req.body?.nim !== undefined && reg.nim) {
+      const nim = normalizeNimInput(req.body.nim);
+      if (nim !== reg.nim) {
+        const check = checkNimAvailable(dataset, nim, { registrationId: reg.id });
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        nextNim = nim;
+      }
+    }
+    let nextEmail: string | undefined;
+    if (req.body?.email !== undefined) {
+      const email = normalizeEmailInput(req.body.email);
+      if (email !== reg.email.toLowerCase()) {
+        const check = checkEmailAvailable(dataset, email, { registrationId: reg.id });
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        nextEmail = email;
+      }
+    }
+    if (nextNim !== undefined) {
+      changes.push(`NIM ${reg.nim} → ${nextNim}`);
+      reg.nim = nextNim;
+    }
+    if (nextEmail !== undefined) {
+      changes.push(`email ${reg.email} → ${nextEmail}`);
+      reg.email = nextEmail;
+    }
+    if (changes.length > 0) {
+      appendAudit(req.currentUser!, 'REGISTRATION_CORRECTED', 'REGISTRATION', `Koreksi pendaftaran ${reg.ticketCode} (${reg.fullName}): ${changes.join('; ')}.`);
+    }
+    res.json({ ok: true, registration: reg });
   });
 
   // Admin: Resolve Forgot Password Request with Secure Temporary Password Hash
@@ -3876,6 +3974,59 @@ export function createApiApp(): express.Express {
     res.json({ student: stu });
   });
 
+  // Edit identitas mahasantri (NIM, nama, email, HP, fakultas/prodi) — khusus Admin/Super Admin.
+  // NIM baru langsung menjadi username login; kata sandi tidak berubah.
+  app.put('/api/students/:id/identity', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const b = req.body ?? {};
+    const nowIso = new Date().toISOString();
+    const result = applyStudentIdentityUpdate(
+      dataset,
+      String(req.params.id),
+      {
+        nim: b.nim,
+        fullName: b.fullName,
+        email: b.email,
+        phone: b.phone,
+        facultyId: b.facultyId,
+        studyProgramId: b.studyProgramId,
+      },
+      nowIso
+    );
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    const stu = dataset.students.find((s) => s.id === req.params.id)!;
+    const userAcc = dataset.users.find((u) => u.id === stu.userId || u.studentId === stu.id);
+    if (result.changes.length === 0) {
+      res.json({ ok: true, student: stu, changes: [] });
+      return;
+    }
+    if (result.nimChanged && userAcc) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+        userId: userAcc.id,
+        title: 'NIM Anda Telah Diperbarui',
+        message: `Administrator memperbaiki NIM Anda dari ${result.oldNim} menjadi ${stu.nim}. Gunakan NIM ${stu.nim} untuk masuk; kata sandi tetap sama.`,
+        type: 'TINDAK_LANJUT',
+        read: false,
+        createdAt: nowIso,
+      });
+    }
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+      if (userAcc) runCloudSyncBg(() => syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, userAcc));
+    }
+    appendAudit(
+      req.currentUser!,
+      'UPDATE_STUDENT_IDENTITY',
+      'STUDENT',
+      `Koreksi data mahasantri ${stu.fullName}: ${result.changes.join('; ')}.`
+    );
+    res.json({ ok: true, student: stu, changes: result.changes });
+  });
+
   // Kontrol Akses Formulir Output Pembinaan & Kelulusan (Khusus Admin & Super Admin)
   app.post('/api/admin/graduation-access', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
     const b = req.body ?? {};
@@ -3942,7 +4093,8 @@ export function createApiApp(): express.Express {
     });
   });
 
-  // Pengisian Formulir Output Pembinaan & Kelulusan oleh Mahasantri -> Konversi Otomatis Akun Alumni
+  // Pengisian Formulir Output Pembinaan & Kelulusan oleh Mahasantri -> Menunggu Verifikasi Admin.
+  // Akun BELUM menjadi alumni sampai Admin/Super Admin menyetujui; selama menunggu, isian masih boleh diubah.
   app.post('/api/student/graduation-output', requireAuth, requireRoles('MAHASANTRI'), (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const stu = dataset.students.find((s) => s.id === actor.studentId || s.userId === actor.id);
@@ -3951,12 +4103,14 @@ export function createApiApp(): express.Express {
       return;
     }
     if (stu.coachingStatus === 'SELESAI' || stu.graduationOutput) {
-      res.status(409).json({ error: 'Formulir kelulusan sudah pernah dikirim dan akun Anda telah berstatus Alumni.' });
+      res.status(409).json({ error: 'Formulir kelulusan sudah diverifikasi dan akun Anda telah berstatus Alumni.' });
       return;
     }
     if (!stu.graduationFormUnlocked) {
       res.status(403).json({
-        error: 'Formulir Output Pembinaan & Kelulusan belum dibuka oleh Admin. Mohon tunggu pembukaan akses pada masa akhir pembinaan Anda.',
+        error: stu.graduationSubmission
+          ? 'Akses formulir sedang dikunci Admin. Isian Anda tetap tersimpan dan menunggu verifikasi.'
+          : 'Formulir Output Pembinaan & Kelulusan belum dibuka oleh Admin. Mohon tunggu pembukaan akses pada masa akhir pembinaan Anda.',
       });
       return;
     }
@@ -3968,90 +4122,160 @@ export function createApiApp(): express.Express {
     }
 
     const nowIso = new Date().toISOString();
-    const prevDorm = dataset.dormitories.find((d) => d.id === stu.dormitoryId);
-    const prevFloor = dataset.floors.find((f) => f.id === stu.floorId);
-    const prevRoom = dataset.rooms.find((r) => r.id === stu.roomId);
-
     const record = buildGraduationOutputRecord(
       stu,
       validation.data,
       {
-        dormitoryName: prevDorm?.name,
-        floorName: prevFloor?.name,
-        roomNumber: prevRoom?.roomNumber,
+        dormitoryName: dataset.dormitories.find((d) => d.id === stu.dormitoryId)?.name,
+        floorName: dataset.floors.find((f) => f.id === stu.floorId)?.name,
+        roomNumber: dataset.rooms.find((r) => r.id === stu.roomId)?.roomNumber,
       },
       nowIso
     );
+    const mode = storeGraduationSubmission(stu, record, nowIso);
 
-    stu.graduationOutput = record;
-    stu.graduationFormUnlocked = false;
-    stu.coachingStatus = 'SELESAI';
-    stu.graduatedAt = nowIso;
-    stu.graduationYear = record.graduationYear;
-    if (record.postGradPhone) stu.phone = record.postGradPhone;
-    // Lepas kamar asrama agar kuota kamar langsung tersedia kembali untuk angkatan baru
-    const oldRoomId = stu.roomId;
-    stu.roomId = '';
-    stu.floorId = '';
-    stu.updatedAt = nowIso;
-
-    if (oldRoomId) {
-      const roomObj = dataset.rooms.find((r) => r.id === oldRoomId);
-      if (roomObj) {
-        roomObj.occupiedCount = dataset.students.filter(
-          (s) => s.roomId === oldRoomId && s.coachingStatus === 'AKTIF'
-        ).length;
-      }
-    }
-
-    // Konversi otomatis akun menjadi Akun Alumni (tidak lagi bisa melakukan aktivitas kemahasantrian)
-    const userAccount = dataset.users.find((u) => u.id === actor.id || u.studentId === stu.id);
-    if (userAccount) {
-      userAccount.role = 'ALUMNI';
-      userAccount.roleLabel = 'Alumni Ma’had';
-      userAccount.graduatedAt = nowIso;
-      userAccount.scopeFloorId = undefined;
-      userAccount.requiresProfileOnboarding = false;
-      userAccount.updatedAt = nowIso;
-    }
-
-    for (const staff of dataset.users) {
-      if (
-        staff.status === 'ACTIVE' &&
-        (staff.role === 'SUPER_ADMIN' || staff.role === 'ADMIN_OPERATOR' || staff.role === 'PIMPINAN')
-      ) {
-        dataset.notifications.unshift({
-          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
-          userId: staff.id,
-          title: `Alumni Baru Tercatat: ${stu.fullName}`,
-          message: `${stu.fullName} (${stu.nim}) telah menyelesaikan Formulir Output Pembinaan Lulus ${record.graduationYear} (${record.quranDeltaLabel}) dan otomatis menjadi Alumni Ma’had.`,
-          type: 'EVALUASI',
-          read: false,
-          createdAt: nowIso,
-        });
+    if (mode === 'CREATED') {
+      for (const staff of dataset.users) {
+        if (staff.status === 'ACTIVE' && (staff.role === 'SUPER_ADMIN' || staff.role === 'ADMIN_OPERATOR')) {
+          dataset.notifications.unshift({
+            id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+            userId: staff.id,
+            title: `Verifikasi Alumni: ${stu.fullName}`,
+            message: `${stu.fullName} (${stu.nim}) mengirim Formulir Output Pembinaan Lulus ${record.graduationYear}. Periksa dan verifikasi di menu Verifikasi Akun → Verifikasi Alumni.`,
+            type: 'TINDAK_LANJUT',
+            read: false,
+            createdAt: nowIso,
+          });
+        }
       }
     }
 
     const fbToken = extractFirebaseIdToken(req);
-    if (fbToken) {
-      runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
-      if (userAccount) {
-        runCloudSyncBg(() => syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, userAccount));
-      }
-    }
+    if (fbToken) runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
 
     appendAudit(
-      userAccount || actor,
-      'GRADUATION_CONVERTED_TO_ALUMNI',
+      actor,
+      mode === 'CREATED' ? 'GRADUATION_SUBMITTED' : 'GRADUATION_SUBMISSION_EDITED',
       'STUDENT',
-      `${stu.fullName} (${stu.nim}) mengirim Formulir Output Pembinaan Lulus ${record.graduationYear} (${record.quranDeltaLabel}) dan otomatis berstatus Alumni Ma’had.`
+      `${stu.fullName} (${stu.nim}) ${mode === 'CREATED' ? 'mengirim' : 'memperbarui'} Formulir Output Pembinaan Lulus ${record.graduationYear}; menunggu verifikasi Admin.`
     );
 
-    res.status(201).json({
-      student: stu,
-      user: userAccount ? { ...userAccount, signatureDataUrl: undefined, hasSignature: Boolean(userAccount.signatureDataUrl) } : actor,
-      graduationOutput: record,
+    res.status(mode === 'CREATED' ? 201 : 200).json({ student: stu, pending: true, mode });
+  });
+
+  // Verifikasi Alumni (satu atau banyak sekaligus) — khusus Admin/Super Admin.
+  app.post('/api/admin/graduation-submissions/resolve', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const ids: string[] = Array.isArray(req.body?.studentIds)
+      ? Array.from(new Set((req.body.studentIds as unknown[]).map((v) => String(v ?? '')).filter(Boolean))).slice(0, 500)
+      : [];
+    if (ids.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu formulir alumni.' });
+      return;
+    }
+    const approve = Boolean(req.body?.approve);
+    const note = sanitizePlainText(req.body?.note ?? '', 220);
+    const nowIso = new Date().toISOString();
+    const fbToken = extractFirebaseIdToken(req);
+    const succeeded: string[] = [];
+    const failed: { id: string; name: string; error: string }[] = [];
+
+    for (const id of ids) {
+      const stu = dataset.students.find((s) => s.id === id);
+      if (!stu) {
+        failed.push({ id, name: id, error: 'Data mahasantri tidak ditemukan.' });
+        continue;
+      }
+      if (approve) {
+        const result = approveGraduationSubmission(dataset, stu, nowIso);
+        if (!result.ok) {
+          failed.push({ id, name: stu.fullName, error: result.error });
+          continue;
+        }
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: stu.userId,
+          title: 'Formulir Kelulusan Disetujui',
+          message: `Selamat! Formulir Output Pembinaan Lulus ${result.record.graduationYear} telah diverifikasi Admin. Akun Anda kini berstatus Alumni Ma’had.`,
+          type: 'EVALUASI',
+          read: false,
+          createdAt: nowIso,
+        });
+        if (fbToken) {
+          runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+          if (result.account) runCloudSyncBg(() => syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, result.account!));
+        }
+      } else {
+        const result = rejectGraduationSubmission(stu, nowIso);
+        if (!result.ok) {
+          failed.push({ id, name: stu.fullName, error: result.error });
+          continue;
+        }
+        dataset.notifications.unshift({
+          id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+          userId: stu.userId,
+          title: 'Formulir Kelulusan Belum Disetujui',
+          message: `Formulir Output Pembinaan Anda belum disetujui Admin${note ? `: ${note}` : '.'} Status Anda tetap mahasantri aktif.`,
+          type: 'TINDAK_LANJUT',
+          read: false,
+          createdAt: nowIso,
+        });
+        if (fbToken) runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+      }
+      succeeded.push(id);
+    }
+
+    if (succeeded.length > 0) {
+      const names = succeeded
+        .map((id) => dataset.students.find((s) => s.id === id))
+        .filter(Boolean)
+        .map((s) => `${s!.fullName} (${s!.nim})`);
+      appendAudit(
+        req.currentUser!,
+        approve ? 'GRADUATION_APPROVED' : 'GRADUATION_REJECTED',
+        'STUDENT',
+        `${approve ? 'Menyetujui' : 'Menolak'} formulir kelulusan ${succeeded.length} mahasantri: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ', …' : ''}.`
+      );
+      persistAllState(true);
+    }
+    res.json({ ok: true, approve, succeeded, failed });
+  });
+
+  // Kembalikan alumni yang terlanjur dikonversi menjadi mahasantri aktif — khusus Admin/Super Admin.
+  app.post('/api/admin/students/:id/revert-alumni', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {
+    const stu = dataset.students.find((s) => s.id === req.params.id);
+    if (!stu) {
+      res.status(404).json({ error: 'Data mahasantri tidak ditemukan.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const result = revertAlumniToActive(dataset, stu, nowIso);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    dataset.notifications.unshift({
+      id: `ntf_${crypto.randomBytes(5).toString('hex')}`,
+      userId: stu.userId,
+      title: 'Status Anda Dikembalikan ke Mahasantri Aktif',
+      message: result.roomRestored
+        ? `Admin mengembalikan status Anda menjadi mahasantri aktif di ${result.roomLabel}.`
+        : 'Admin mengembalikan status Anda menjadi mahasantri aktif. Penempatan kamar akan diatur oleh Admin.',
+      type: 'TINDAK_LANJUT',
+      read: false,
+      createdAt: nowIso,
     });
+    const fbToken = extractFirebaseIdToken(req);
+    if (fbToken) {
+      runCloudSyncBg(() => syncStudentToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, stu));
+      if (result.account) runCloudSyncBg(() => syncUserAccountToCloud(FIREBASE_RUNTIME_CONFIG, fbToken, result.account!));
+    }
+    appendAudit(
+      req.currentUser!,
+      'ALUMNI_REVERTED_TO_ACTIVE',
+      'STUDENT',
+      `Mengembalikan ${stu.fullName} (${stu.nim}) dari Alumni menjadi Mahasantri Aktif${result.roomRestored ? ` (${result.roomLabel})` : ' (kamar perlu ditempatkan ulang)'}.`
+    );
+    res.json({ ok: true, student: stu, roomRestored: result.roomRestored, roomLabel: result.roomLabel });
   });
 
   app.post('/api/students/import', requireAuth, requireRoles('SUPER_ADMIN', 'ADMIN_OPERATOR'), (req: AuthenticatedRequest, res) => {

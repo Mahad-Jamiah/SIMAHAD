@@ -51,6 +51,8 @@ interface MahadProfileSectionProps {
   onEditSection?: (tab: MahadProfileEditorTab) => void;
   onManageStructure?: () => void;
   onManageDormitories?: () => void;
+  /** Sembunyikan deretan tab bagian (dipakai beranda publik: cukup tampilkan bagian yang dipilih dari menu). */
+  hideSectionTabs?: boolean;
 }
 
 export function MahadProfileSection({
@@ -62,6 +64,7 @@ export function MahadProfileSection({
   onEditSection,
   onManageStructure,
   onManageDormitories,
+  hideSectionTabs = false,
 }: MahadProfileSectionProps) {
   const [internalFilter, setInternalFilter] = useState<ProfileSectionFilter>('SEMUA');
   const sectionFilter = activeSection ?? internalFilter;
@@ -99,6 +102,7 @@ export function MahadProfileSection({
   return (
     <div className="space-y-8">
       {/* Interactive Section Switcher */}
+      {!hideSectionTabs && (
       <div
         role="tablist"
         aria-label="Navigasi bagian profil UPT. Ma’had Al-Jami’ah"
@@ -124,6 +128,7 @@ export function MahadProfileSection({
           );
         })}
       </div>
+      )}
 
       {/* SECTION 01: PROFIL UPT. MA'HAD AL-JAMI'AH UIN KENDARI */}
       {showProfil && (

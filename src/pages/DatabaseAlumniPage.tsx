@@ -16,7 +16,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
-import { LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { ConfirmDialog, LoadingSkeleton, Modal, StatusText } from '../components/UiPrimitives';
+import { isGraduationPending } from '../lib/graduationVerification';
+import { buildInterestBreakdown } from '../lib/interestBreakdown';
 import {
   FOREIGN_LANGUAGE_OPTIONS,
   QURAN_MEMORIZATION_OPTIONS,
@@ -50,6 +52,11 @@ export default function DatabaseAlumniPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCohort, setBulkCohort] = useState('');
   const [savingAccess, setSavingAccess] = useState(false);
+  const [unlockConfirm, setUnlockConfirm] = useState<{
+    payload: { studentIds?: string[]; cohort?: string; unlocked: boolean };
+    label: string;
+  } | null>(null);
+  const [revertTarget, setRevertTarget] = useState<Student | null>(null);
 
   // Database Alumni states
   const [alumniSearch, setAlumniSearch] = useState('');
@@ -75,6 +82,7 @@ export default function DatabaseAlumniPage() {
     () => students.filter((s) => !isAlumniStudent(s)),
     [students]
   );
+  const unlockedActiveIds = activeStudents.filter((s) => s.graduationFormUnlocked).map((s) => s.id);
   const alumniStudents = useMemo(
     () =>
       students
@@ -176,6 +184,44 @@ export default function DatabaseAlumniPage() {
   });
 
   // --- Access toggle handlers ---
+  /** Membuka akses selalu lewat konfirmasi (mencegah salah klik); mengunci langsung dijalankan. */
+  function requestGraduationAccess(payload: { studentIds?: string[]; cohort?: string; unlocked: boolean }) {
+    if (!payload.unlocked) {
+      void updateGraduationAccess(payload);
+      return;
+    }
+    const count = payload.cohort
+      ? activeStudents.filter((s) => s.cohort === payload.cohort).length
+      : payload.studentIds?.length ?? 0;
+    setUnlockConfirm({
+      payload,
+      label: payload.cohort ? `seluruh Angkatan ${payload.cohort} (${count} mahasantri)` : `${count} mahasantri`,
+    });
+  }
+
+  async function handleRevertAlumni(stu: Student) {
+    setSavingAccess(true);
+    try {
+      const res = await apiFetch<{ roomRestored: boolean; roomLabel?: string }>(`/api/admin/students/${stu.id}/revert-alumni`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await refreshState();
+      setRevertTarget(null);
+      setDetailAlumni(null);
+      pushToast(
+        'success',
+        res.roomRestored
+          ? `${stu.fullName} kembali menjadi mahasantri aktif di ${res.roomLabel}.`
+          : `${stu.fullName} kembali menjadi mahasantri aktif. Kamar lama tidak tersedia — tempatkan lewat Mutasi Kamar.`
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal mengembalikan status mahasantri.');
+    } finally {
+      setSavingAccess(false);
+    }
+  }
+
   async function updateGraduationAccess(payload: { studentIds?: string[]; cohort?: string; unlocked: boolean }) {
     setSavingAccess(true);
     try {
@@ -281,6 +327,72 @@ export default function DatabaseAlumniPage() {
         qDelta: `${improvedQuran} Meningkat`,
       },
     };
+  }
+
+  /** Excel minat & bakat: sheet "Rekap" + satu sheet per cabang (mis. Futsal, Bahasa Arab, Quran 5 Juz). */
+  function buildInterestBreakdownSheets(list: Student[], filterLabel: string): ExcelSheetSpec[] {
+    const { branches, recap } = buildInterestBreakdown(list);
+    const recapSheet: ExcelSheetSpec = {
+      name: 'Rekap',
+      title: 'REKAP MINAT & BAKAT MAHASANTRI PER CABANG',
+      subtitle: `Filter: ${filterLabel} · Total ${list.length} mahasantri · Satu mahasantri dapat terhitung di beberapa cabang bahasa/olahraga.`,
+      columns: [
+        { header: 'No.', key: 'no', width: 6, align: 'center' },
+        { header: 'Kategori', key: 'category', width: 20 },
+        { header: 'Cabang', key: 'branch', minWidth: 22, maxWidth: 32 },
+        { header: 'Jumlah', key: 'total', width: 10, align: 'center' },
+        { header: 'Putra', key: 'putra', width: 9, align: 'center' },
+        { header: 'Putri', key: 'putri', width: 9, align: 'center' },
+        { header: 'Lihat Sheet', key: 'sheet', minWidth: 18, maxWidth: 26 },
+      ],
+      rows: recap.map((r, idx) => ({
+        no: idx + 1,
+        category: r.category,
+        branch: r.branch,
+        total: r.total,
+        putra: r.putra,
+        putri: r.putri,
+        sheet: r.sheetName || '-',
+      })),
+    };
+
+    const branchSheets: ExcelSheetSpec[] = branches.map((b) => ({
+      name: b.sheetName,
+      title: `${b.category.toUpperCase()} — ${b.branch.toUpperCase()}`,
+      subtitle: `Filter: ${filterLabel} · ${b.members.length} mahasantri`,
+      columns: [
+        { header: 'No.', key: 'no', width: 6, align: 'center' },
+        { header: 'NIM', key: 'nim', width: 15, align: 'center' },
+        { header: 'Nama Lengkap', key: 'fullName', minWidth: 24, maxWidth: 34 },
+        { header: 'L/P', key: 'gender', width: 9, align: 'center' },
+        { header: 'Status', key: 'status', width: 13, align: 'center' },
+        { header: 'Angkatan', key: 'cohort', width: 11, align: 'center' },
+        { header: 'Asrama / Kamar', key: 'dorm', minWidth: 22, maxWidth: 32 },
+        { header: 'Fakultas / Prodi', key: 'academic', minWidth: 26, maxWidth: 38 },
+        ...(b.members.some((m) => m.detail) ? [{ header: 'Keterangan', key: 'detail', minWidth: 20, maxWidth: 34 }] : []),
+        { header: 'No. HP / WhatsApp', key: 'phone', width: 18, align: 'center' },
+      ] as ExcelColumnSpec[],
+      rows: b.members
+        .slice()
+        .sort((x, y) => x.student.fullName.localeCompare(y.student.fullName, 'id'))
+        .map((m, idx) => {
+          const s = m.student;
+          return {
+            no: idx + 1,
+            nim: s.nim,
+            fullName: s.fullName,
+            gender: s.gender,
+            status: isAlumniStudent(s) ? `ALUMNI ${s.graduationYear || ''}`.trim() : s.coachingStatus,
+            cohort: s.cohort,
+            dorm: s.roomId ? `${dormName(s.dormitoryId)} · ${floorName(s.floorId)} · Kamar ${roomNumber(s.roomId)}` : dormName(s.dormitoryId),
+            academic: `${facultyName(s.facultyId)} / ${prodiName(s.studyProgramId)}`,
+            detail: m.detail || '-',
+            phone: s.phone || '-',
+          };
+        }),
+    }));
+
+    return [recapSheet, ...branchSheets];
   }
 
   function buildInterestsSheetSpec(list: Student[], filterLabel: string): ExcelSheetSpec {
@@ -587,7 +699,7 @@ export default function DatabaseAlumniPage() {
               <button
                 type="button"
                 disabled={!bulkCohort || savingAccess}
-                onClick={() => void updateGraduationAccess({ cohort: bulkCohort, unlocked: true })}
+                onClick={() => requestGraduationAccess({ cohort: bulkCohort, unlocked: true })}
                 className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
               >
                 <Unlock className="w-3.5 h-3.5" /> Buka 1 Angkatan
@@ -599,6 +711,15 @@ export default function DatabaseAlumniPage() {
                 className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-[#475569] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
               >
                 <Lock className="w-3.5 h-3.5" /> Kunci 1 Angkatan
+              </button>
+              <button
+                type="button"
+                disabled={savingAccess || unlockedActiveIds.length === 0}
+                onClick={() => void updateGraduationAccess({ studentIds: unlockedActiveIds, unlocked: false })}
+                className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-white bg-[#DC2626] rounded-lg hover:bg-red-700 disabled:opacity-50"
+                title="Kunci kembali semua akses formulir kelulusan yang sedang terbuka"
+              >
+                <Lock className="w-3.5 h-3.5" /> Kunci Semua yang Terbuka ({unlockedActiveIds.length})
               </button>
             </div>
           </div>
@@ -652,7 +773,7 @@ export default function DatabaseAlumniPage() {
                   <button
                     type="button"
                     disabled={savingAccess}
-                    onClick={() => void updateGraduationAccess({ studentIds: selectedIds, unlocked: true })}
+                    onClick={() => requestGraduationAccess({ studentIds: selectedIds, unlocked: true })}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1A9343] rounded-lg hover:bg-emerald-700"
                   >
                     <Unlock className="w-3.5 h-3.5" /> Buka Terpilih ({selectedIds.length})
@@ -726,6 +847,11 @@ export default function DatabaseAlumniPage() {
                           </p>
                         </td>
                         <td className="py-2.5 px-3">
+                          {isGraduationPending(s) && (
+                            <span className="block mb-1 text-[11px] font-semibold text-amber-700">
+                              Formulir terkirim · Menunggu Verifikasi
+                            </span>
+                          )}
                           {s.graduationFormUnlocked ? (
                             <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
                               <Unlock className="w-3.5 h-3.5" /> Terbuka (Siap Diisi)
@@ -750,7 +876,7 @@ export default function DatabaseAlumniPage() {
                             <button
                               type="button"
                               disabled={savingAccess}
-                              onClick={() => void updateGraduationAccess({ studentIds: [s.id], unlocked: true })}
+                              onClick={() => requestGraduationAccess({ studentIds: [s.id], unlocked: true })}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA]"
                             >
                               <Unlock className="w-3 h-3" /> Buka Akses Form
@@ -1041,7 +1167,7 @@ export default function DatabaseAlumniPage() {
                   void runExcelDownload(
                     'interests_xlsx',
                     `SIMAHAD_Database_Minat_Bakat_${dateStamp}.xlsx`,
-                    [buildInterestsSheetSpec(filteredInterests, `Status: ${interestStatus} · ${filteredInterests.length} data`)],
+                    buildInterestBreakdownSheets(filteredInterests, `Status: ${interestStatus} · ${filteredInterests.length} data`),
                     'Database Minat & Bakat Mahasantri'
                   )
                 }
@@ -1250,7 +1376,7 @@ export default function DatabaseAlumniPage() {
                     void runExcelDownload(
                       'dl_minat',
                       `SIMAHAD_Database_Minat_Bakat_${dateStamp}.xlsx`,
-                      [buildInterestsSheetSpec(students, 'Seluruh Mahasantri & Alumni')],
+                      buildInterestBreakdownSheets(students, 'Seluruh Mahasantri & Alumni'),
                       'Database Minat & Bakat Mahasantri'
                     )
                   }
@@ -1462,10 +1588,57 @@ export default function DatabaseAlumniPage() {
                   )}
                 </div>
               </div>
+
+              {isAdmin && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                  <p className="text-amber-950 leading-relaxed">
+                    Terlanjur menjadi alumni padahal masih masa pembinaan? Kembalikan statusnya menjadi mahasantri aktif.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={savingAccess}
+                    onClick={() => setRevertTarget(detailAlumni)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Kembalikan ke Mahasantri Aktif
+                  </button>
+                </div>
+              )}
             </div>
           );
         })()}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(unlockConfirm)}
+        title="Buka Akses Formulir Kelulusan?"
+        message={`Akses Formulir Output Pembinaan & Kelulusan akan dibuka untuk ${unlockConfirm?.label ?? ''}. Formulir yang mereka kirim tetap harus diverifikasi Admin di menu Verifikasi Akun → Verifikasi Alumni sebelum akunnya menjadi alumni.`}
+        confirmLabel={savingAccess ? 'Memproses...' : 'Ya, Buka Akses'}
+        onConfirm={() => {
+          const payload = unlockConfirm?.payload;
+          setUnlockConfirm(null);
+          if (payload) void updateGraduationAccess(payload);
+        }}
+        onCancel={() => setUnlockConfirm(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(revertTarget)}
+        title="Kembalikan ke Mahasantri Aktif?"
+        message={
+          revertTarget
+            ? `Status alumni ${revertTarget.fullName} (${revertTarget.nim}) akan dibatalkan. Akunnya kembali menjadi mahasantri aktif dan ditempatkan lagi di kamar lamanya bila kamar itu masih tersedia; bila tidak, tempatkan lewat Mutasi Kamar. Data output kelulusan yang terlanjur terisi akan dihapus.`
+            : ''
+        }
+        confirmLabel={savingAccess ? 'Memproses...' : 'Ya, Kembalikan'}
+        danger
+        onConfirm={() => {
+          if (revertTarget) void handleRevertAlumni(revertTarget);
+        }}
+        onCancel={() => {
+          if (!savingAccess) setRevertTarget(null);
+        }}
+      />
     </div>
   );
 }

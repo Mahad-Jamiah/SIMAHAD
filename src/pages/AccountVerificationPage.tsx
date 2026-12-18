@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Copy, KeyRound, MessageCircle, ShieldCheck, Trash2, UserCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, KeyRound, MessageCircle, Pencil, ShieldCheck, Trash2, UserCheck, XCircle } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { ConfirmDialog, LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
 import { formatDateTimeWita } from '../lib/domainLogic';
 import { buildAccountApprovalWaUrl, buildPasswordResetWaUrl } from '../lib/featureHelpers';
 import { isProtectedPrimarySuperAdmin } from '../lib/dataProtection';
+import { isGraduationPending } from '../lib/graduationVerification';
+import { GraduationVerificationPanel } from '../components/GraduationVerificationPanel';
 import type { UserAccount } from '../types/simahad';
 
 type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
@@ -12,6 +14,7 @@ type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
 export default function AccountVerificationPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
 
+  const [mainTab, setMainTab] = useState<'PENDAFTARAN' | 'ALUMNI'>('PENDAFTARAN');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [resetPwdModal, setResetPwdModal] = useState<{
@@ -31,6 +34,12 @@ export default function AccountVerificationPage() {
     message: string;
   } | null>(null);
   const [deleteUserTarget, setDeleteUserTarget] = useState<UserAccount | null>(null);
+  // Verifikasi kolektif pendaftaran
+  const [selectedRegIds, setSelectedRegIds] = useState<string[]>([]);
+  const [bulkRegAction, setBulkRegAction] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [bulkRegFailures, setBulkRegFailures] = useState<{ id: string; name: string; error: string }[]>([]);
+  // Koreksi NIM/email pendaftar sebelum disetujui
+  const [correctReg, setCorrectReg] = useState<{ id: string; fullName: string; nim: string; email: string; hasNim: boolean } | null>(null);
 
   const registrations = dataset?.registrationRequests ?? [];
   const passwordResets = dataset?.passwordResetRequests ?? [];
@@ -61,6 +70,11 @@ export default function AccountVerificationPage() {
     if (statusFilter === 'PROCESSED') return passwordResets.filter((r) => r.status !== 'MENUNGGU_VERIFIKASI');
     return passwordResets;
   }, [passwordResets, statusFilter]);
+
+  const pendingAlumniCount = useMemo(
+    () => (dataset ? dataset.students.filter((s) => isGraduationPending(s)).length : 0),
+    [dataset]
+  );
 
   if (loading || !dataset || !user) return <LoadingSkeleton rows={6} />;
 
@@ -117,6 +131,67 @@ export default function AccountVerificationPage() {
       );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal memproses pendaftaran akun.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const pendingVisibleRegIds = filteredRegistrations.filter((r) => r.status === 'MENUNGGU_VERIFIKASI').map((r) => r.id);
+  const activeSelectedRegIds = selectedRegIds.filter((id) => pendingVisibleRegIds.includes(id));
+  const allPendingSelected =
+    pendingVisibleRegIds.length > 0 && pendingVisibleRegIds.every((id) => selectedRegIds.includes(id));
+
+  function toggleRegSelection(id: string) {
+    setSelectedRegIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  function toggleSelectAllPendingRegs() {
+    setSelectedRegIds(allPendingSelected ? [] : pendingVisibleRegIds);
+  }
+
+  async function handleBulkResolveRegistrations() {
+    if (!bulkRegAction || activeSelectedRegIds.length === 0) return;
+    const approve = bulkRegAction === 'APPROVE';
+    setSubmitting(true);
+    try {
+      const result = await apiFetch<{ succeeded: string[]; failed: { id: string; name: string; error: string }[] }>(
+        '/api/admin/registrations/bulk-resolve',
+        { method: 'POST', body: JSON.stringify({ ids: activeSelectedRegIds, approve }) }
+      );
+      await refreshState();
+      setBulkRegAction(null);
+      setSelectedRegIds(result.failed.map((f) => f.id));
+      setBulkRegFailures(result.failed);
+      const verb = approve ? 'disetujui & diaktifkan' : 'ditolak';
+      if (result.failed.length === 0) {
+        pushToast('success', `${result.succeeded.length} pendaftaran berhasil ${verb}.`);
+      } else {
+        pushToast(
+          result.succeeded.length > 0 ? 'info' : 'error',
+          `${result.succeeded.length} pendaftaran ${verb}, ${result.failed.length} gagal (lihat keterangan di atas tabel).`
+        );
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal memproses verifikasi kolektif.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSubmitRegistrationCorrection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!correctReg) return;
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/admin/registrations/${correctReg.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(correctReg.hasNim ? { nim: correctReg.nim, email: correctReg.email } : { email: correctReg.email }),
+      });
+      await refreshState();
+      setCorrectReg(null);
+      pushToast('success', `Data pendaftaran ${correctReg.fullName} berhasil dikoreksi.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Gagal menyimpan koreksi pendaftaran.');
     } finally {
       setSubmitting(false);
     }
@@ -207,6 +282,7 @@ export default function AccountVerificationPage() {
           </p>
         </div>
 
+        {mainTab === 'PENDAFTARAN' && (
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit shrink-0">
           {([
             { id: 'ALL' as const, label: 'Semua Antrean' },
@@ -225,8 +301,39 @@ export default function AccountVerificationPage() {
             </button>
           ))}
         </div>
+        )}
       </div>
 
+      {/* Tab utama: Verifikasi Pendaftaran / Verifikasi Alumni */}
+      <div role="tablist" aria-label="Jenis verifikasi" className="flex flex-wrap gap-2 border-b border-slate-200">
+        {([
+          { id: 'PENDAFTARAN' as const, label: 'Verifikasi Pendaftaran', count: pendingRegCount + pendingResetCount },
+          { id: 'ALUMNI' as const, label: 'Verifikasi Alumni', count: pendingAlumniCount },
+        ]).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={mainTab === t.id}
+            onClick={() => setMainTab(t.id)}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 -mb-px text-sm font-semibold border-b-2 transition-colors ${
+              mainTab === t.id
+                ? 'border-[#005F99] text-[#005F99]'
+                : 'border-transparent text-[#64748B] hover:text-[#1E293B]'
+            }`}
+          >
+            {t.label}
+            {t.count > 0 && (
+              <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800 tabular-nums">
+                {t.count}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {mainTab === 'PENDAFTARAN' && (
+      <>
       {/* Summary KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
@@ -304,6 +411,57 @@ export default function AccountVerificationPage() {
           </div>
         </div>
 
+        {bulkRegFailures.length > 0 && (
+          <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-[#B91C1C]">{bulkRegFailures.length} pendaftaran belum dapat diproses:</p>
+              <button type="button" onClick={() => setBulkRegFailures([])} className="text-[11px] text-[#64748B] hover:text-[#1E293B]">
+                Tutup
+              </button>
+            </div>
+            <ul className="list-disc pl-5 text-[#7F1D1D] space-y-0.5">
+              {bulkRegFailures.map((f) => (
+                <li key={f.id}>
+                  <strong>{f.name}</strong>: {f.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {activeSelectedRegIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-sky-50 border border-sky-200 rounded-lg text-xs">
+            <span className="font-semibold text-[#093F69]">{activeSelectedRegIds.length} pendaftaran dipilih</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setBulkRegAction('APPROVE')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-white bg-[#1A9343] rounded-md hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Setujui Terpilih ({activeSelectedRegIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setBulkRegAction('REJECT')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-white bg-[#DC2626] rounded-md hover:bg-red-700 disabled:opacity-50"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                Tolak Terpilih ({activeSelectedRegIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedRegIds([])}
+                className="px-2.5 py-1.5 text-[#64748B] hover:text-[#1E293B]"
+              >
+                Batal Pilih
+              </button>
+            </div>
+          </div>
+        )}
+
         {filteredRegistrations.length === 0 ? (
           <p className="text-xs text-[#64748B] py-6 text-center border border-dashed border-slate-200 rounded-lg">
             {statusFilter === 'PENDING'
@@ -315,6 +473,16 @@ export default function AccountVerificationPage() {
             <table className="w-full text-left border-collapse min-w-[820px] text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[#64748B]">
+                  <th className="py-2.5 px-3 w-8">
+                    {pendingVisibleRegIds.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={allPendingSelected}
+                        onChange={toggleSelectAllPendingRegs}
+                        aria-label="Pilih semua pendaftaran yang menunggu verifikasi"
+                      />
+                    )}
+                  </th>
                   <th className="py-2.5 px-3">Tiket &amp; Waktu</th>
                   <th className="py-2.5 px-3">Nama &amp; Identitas</th>
                   <th className="py-2.5 px-3">Peran, Ma’had &amp; Prodi</th>
@@ -328,7 +496,17 @@ export default function AccountVerificationPage() {
                   const fac = dataset.faculties.find((f) => f.id === reg.facultyId);
                   const prodi = dataset.studyPrograms.find((p) => p.id === reg.studyProgramId);
                   return (
-                    <tr key={reg.id}>
+                    <tr key={reg.id} className={selectedRegIds.includes(reg.id) ? 'bg-sky-50/60' : undefined}>
+                      <td className="py-2.5 px-3">
+                        {reg.status === 'MENUNGGU_VERIFIKASI' && (
+                          <input
+                            type="checkbox"
+                            checked={selectedRegIds.includes(reg.id)}
+                            onChange={() => toggleRegSelection(reg.id)}
+                            aria-label={`Pilih pendaftaran ${reg.fullName}`}
+                          />
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <p className="font-mono font-semibold text-[#005F99]">{reg.ticketCode}</p>
                         <p className="text-[11px] text-[#64748B] tabular-nums">{formatDateTimeWita(reg.createdAt)}</p>
@@ -378,6 +556,23 @@ export default function AccountVerificationPage() {
                             >
                               <XCircle className="w-3.5 h-3.5 shrink-0" />
                               Tolak
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() =>
+                                setCorrectReg({
+                                  id: reg.id,
+                                  fullName: reg.fullName,
+                                  nim: reg.nim || '',
+                                  email: reg.email,
+                                  hasNim: Boolean(reg.nim),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#005F99] bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Pencil className="w-3.5 h-3.5 shrink-0" />
+                              Koreksi
                             </button>
                           </div>
                         ) : (
@@ -563,6 +758,10 @@ export default function AccountVerificationPage() {
           </div>
         )}
       </div>
+      </>
+      )}
+
+      {mainTab === 'ALUMNI' && <GraduationVerificationPanel />}
 
       <Modal
         open={Boolean(resetPwdModal)}
@@ -616,6 +815,77 @@ export default function AccountVerificationPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(bulkRegAction)}
+        title={bulkRegAction === 'APPROVE' ? 'Setujui Pendaftaran Terpilih?' : 'Tolak Pendaftaran Terpilih?'}
+        message={
+          bulkRegAction === 'APPROVE'
+            ? `${activeSelectedRegIds.length} pendaftaran akan disetujui dan akunnya langsung aktif. Pendaftar yang NIM/email-nya bentrok dengan akun lain akan dilewati dan ditampilkan keterangannya.`
+            : `${activeSelectedRegIds.length} pendaftaran akan ditolak. Pendaftar dapat mendaftar ulang bila diperlukan.`
+        }
+        confirmLabel={submitting ? 'Memproses...' : bulkRegAction === 'APPROVE' ? 'Ya, Setujui Semua' : 'Ya, Tolak Semua'}
+        danger={bulkRegAction === 'REJECT'}
+        onConfirm={() => void handleBulkResolveRegistrations()}
+        onCancel={() => {
+          if (!submitting) setBulkRegAction(null);
+        }}
+      />
+
+      <Modal
+        open={Boolean(correctReg)}
+        title="Koreksi Data Pendaftar"
+        subtitle={correctReg ? `${correctReg.fullName} — perbaiki salah ketik sebelum pendaftaran disetujui.` : undefined}
+        onClose={() => {
+          if (!submitting) setCorrectReg(null);
+        }}
+        maxWidth="max-w-sm"
+      >
+        {correctReg && (
+          <form onSubmit={handleSubmitRegistrationCorrection} className="space-y-4 text-xs">
+            {correctReg.hasNim && (
+              <div>
+                <label htmlFor="correct-reg-nim" className="block font-medium mb-1">
+                  NIM (dipakai sebagai username login)
+                </label>
+                <input
+                  id="correct-reg-nim"
+                  type="text"
+                  required
+                  value={correctReg.nim}
+                  onChange={(e) => setCorrectReg({ ...correctReg, nim: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            )}
+            <div>
+              <label htmlFor="correct-reg-email" className="block font-medium mb-1">
+                Email (juga dipakai untuk Masuk dengan Google)
+              </label>
+              <input
+                id="correct-reg-email"
+                type="email"
+                required
+                value={correctReg.email}
+                onChange={(e) => setCorrectReg({ ...correctReg, email: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCorrectReg(null)} className="px-4 py-2 border border-slate-200 rounded-lg">
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 font-semibold text-white bg-[#005F99] rounded-lg hover:bg-[#0075BA] disabled:opacity-50"
+              >
+                {submitting ? 'Menyimpan...' : 'Simpan Koreksi'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <ConfirmDialog

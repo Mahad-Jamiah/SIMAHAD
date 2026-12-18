@@ -41,9 +41,12 @@ const ROLE_ICONS: Record<RoleGuideId, React.ComponentType<{ className?: string }
 export function ApplicationGuideContent({
   compact = false,
   defaultRoleId = 'UMUM',
+  hideRoleTabs = false,
 }: {
   compact?: boolean;
   defaultRoleId?: RoleGuideId;
+  /** Beranda publik: tampilkan hanya panduan peran yang dipilih dari menu, tanpa deretan tab peran. */
+  hideRoleTabs?: boolean;
 }) {
   const [activeRoleId, setActiveRoleId] = useState<RoleGuideId>(defaultRoleId);
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,9 +66,11 @@ export function ApplicationGuideContent({
   const activeGuide = ROLE_GUIDES.find((g) => g.id === activeRoleId) ?? ROLE_GUIDES[0];
   const totalStepCount = useMemo(() => countTotalGuideSteps(ROLE_GUIDES), []);
   const trimmedQuery = searchQuery.trim();
+  const searchableGuides = hideRoleTabs ? [activeGuide] : ROLE_GUIDES;
   const searchMatches = useMemo(
-    () => (trimmedQuery ? filterRoleGuideSteps(ROLE_GUIDES, trimmedQuery) : []),
-    [trimmedQuery]
+    () => (trimmedQuery ? filterRoleGuideSteps(searchableGuides, trimmedQuery) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trimmedQuery, hideRoleTabs, activeGuide.id]
   );
 
   const isStepOpen = (groupId: RoleGuideId, stepNumber: string) =>
@@ -124,6 +129,10 @@ export function ApplicationGuideContent({
               Ditemukan <strong className="text-[#093F69]">{searchMatches.length}</strong> topik panduan untuk “
               {trimmedQuery}”
             </>
+          ) : hideRoleTabs ? (
+            <>
+              {activeGuide.steps.length} panduan langkah untuk {activeGuide.shortLabel}
+            </>
           ) : (
             <>
               {ROLE_GUIDES.length} kategori peran <span aria-hidden="true">·</span> {totalStepCount} panduan langkah
@@ -134,7 +143,7 @@ export function ApplicationGuideContent({
       </div>
 
       {/* Interactive Role Selector (Hidden when showing cross-role search results) */}
-      {!trimmedQuery && (
+      {!trimmedQuery && !hideRoleTabs && (
         <div
           role="tablist"
           aria-label="Pilih peran panduan penggunaan aplikasi"
@@ -209,7 +218,7 @@ export function ApplicationGuideContent({
                     }}
                     className="text-xs font-semibold text-[#005F99] hover:text-[#0075BA] hover:underline whitespace-nowrap shrink-0"
                   >
-                    Lihat di tab {ROLE_GUIDES.find((g) => g.id === groupId)?.shortLabel}
+                    {hideRoleTabs ? 'Lihat di panduan' : `Lihat di tab ${ROLE_GUIDES.find((g) => g.id === groupId)?.shortLabel}`}
                   </button>
                 </div>
                 <div className="flex items-start gap-3">
