@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SimahadProvider, useSimahad } from './context/SimahadContext';
 import { ToastStack } from './components/UiPrimitives';
+import MaintenanceScreen from './components/MaintenanceScreen';
+import { canAccessDuringMaintenance } from './lib/maintenanceMode';
 import AppShell from './components/AppShell';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
@@ -40,7 +42,7 @@ function ProtectedRoute({
   children: React.ReactNode;
   allowedRoles?: SystemRole[];
 }) {
-  const { user, authLoading } = useSimahad();
+  const { user, authLoading, maintenanceBlock } = useSimahad();
   const location = useLocation();
   if (authLoading) {
     return (
@@ -54,6 +56,9 @@ function ProtectedRoute({
   }
   if (!user) {
     return <Navigate to="/login" replace />;
+  }
+  if (maintenanceBlock && !canAccessDuringMaintenance(user.role)) {
+    return <MaintenanceScreen info={maintenanceBlock} />;
   }
   const isOnboardingPath = location.pathname === '/app/lengkapi-profil';
   if (user.role === 'MAHASANTRI' && user.requiresProfileOnboarding && !isOnboardingPath) {

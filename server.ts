@@ -13,6 +13,15 @@ import {
 import { buildPublicDormitoryShowcase } from './src/lib/landingShowcase.ts';
 import { applyFloorRoomEdit } from './src/lib/roomCatalogEdit.ts';
 import {
+  MAINTENANCE_BLOCKED_PUBLIC_PATHS,
+  MAINTENANCE_LOGIN_PATHS,
+  buildMaintenanceErrorBody,
+  buildMaintenanceState,
+  isBlockedByMaintenance,
+  isMaintenanceActive,
+  toPublicMaintenanceInfo,
+} from './src/lib/maintenanceMode.ts';
+import {
   approveGraduationSubmission,
   rejectGraduationSubmission,
   revertAlumniToActive,
@@ -933,6 +942,12 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     res.status(403).json({ error: 'Akun Anda tidak aktif atau telah dinonaktifkan oleh administrator.' });
     return;
   }
+  // Mode Pemeliharaan: hanya Super Admin yang dilayani; sesi pengguna lain tetap disimpan
+  // agar dapat langsung dipakai lagi setelah pemeliharaan selesai.
+  if (isBlockedByMaintenance(dataset, user.role)) {
+    res.status(503).json(buildMaintenanceErrorBody(dataset.maintenance));
+    return;
+  }
   req.currentUser = user;
   req.sessionToken = extracted.token;
   req.sessionJti = session.jti;
@@ -1261,6 +1276,7 @@ function buildScopedState(user: UserAccount): SimahadDataset {
     mutabaahEntries: visibleMutabaah,
     religiousSettings: dataset.religiousSettings,
     demoSeeded: dataset.demoSeeded,
+    maintenance: user.role === 'SUPER_ADMIN' ? dataset.maintenance ?? null : null,
   };
 }
 
@@ -1340,6 +1356,46 @@ export function createApiApp(): express.Express {
     next();
   });
 
+  // Mode Pemeliharaan (khusus Super Admin): tutup pendaftaran & lupa sandi, dan
+  // tolak login selain Super Admin. Permintaan lain yang memerlukan login ditahan di requireAuth.
+  app.use('/api', (req, res, next) => {
+    if (!isMaintenanceActive(dataset) || req.method !== 'POST') {
+      next();
+      return;
+    }
+    if (MAINTENANCE_BLOCKED_PUBLIC_PATHS.includes(req.path)) {
+      res.status(503).json(buildMaintenanceErrorBody(dataset.maintenance));
+      return;
+    }
+    if (MAINTENANCE_LOGIN_PATHS.includes(req.path)) {
+      const originalJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        const payload = body as { token?: unknown; user?: UserAccount } | null;
+        if (
+          res.statusCode < 400 &&
+          payload?.token &&
+          payload.user &&
+          isBlockedByMaintenance(dataset, payload.user.role)
+        ) {
+          // Batalkan sesi yang baru diterbitkan; Super Admin tetap dapat masuk.
+          res.removeHeader('Set-Cookie');
+          clearSessionCookie(res);
+          appendAudit(
+            payload.user,
+            'LOGIN_DENIED_MAINTENANCE',
+            'AUTH',
+            `Login ditolak karena Mode Pemeliharaan aktif (${payload.user.roleLabel}).`,
+            false
+          );
+          res.status(503);
+          return originalJson(buildMaintenanceErrorBody(dataset.maintenance));
+        }
+        return originalJson(body);
+      }) as typeof res.json;
+    }
+    next();
+  });
+
   // Automatically flush mutated state to persistent disk store on successful API mutations
   app.use('/api', (req, res, next) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.path !== '/auth/logout') {
@@ -1372,7 +1428,14 @@ export function createApiApp(): express.Express {
       demoSeeded: dataset.demoSeeded,
       isProduction: IS_PROD,
       timezone: 'Asia/Makassar',
+      maintenance: toPublicMaintenanceInfo(dataset.maintenance),
     });
+  });
+
+  // Status Mode Pemeliharaan (ringan, tanpa data pribadi) untuk pemeriksaan berkala aplikasi.
+  app.get('/api/public/maintenance', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ maintenance: toPublicMaintenanceInfo(dataset.maintenance) });
   });
 
   // =========================================================================
@@ -7788,6 +7851,27 @@ export function createApiApp(): express.Express {
   });
 
   // =========================================================================
+  // MODE PEMELIHARAAN (KHUSUS SUPER ADMIN)
+  // =========================================================================
+  app.put('/api/admin/maintenance', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
+    const active = req.body?.active === true;
+    const nowIso = new Date().toISOString();
+    const actor = req.currentUser!;
+    dataset.maintenance = buildMaintenanceState(active, req.body?.message, actor.fullName, nowIso);
+    appendAudit(
+      actor,
+      active ? 'MAINTENANCE_ON' : 'MAINTENANCE_OFF',
+      'SYSTEM',
+      active
+        ? `Super Admin mengaktifkan Mode Pemeliharaan: "${dataset.maintenance.message}".`
+        : 'Super Admin menonaktifkan Mode Pemeliharaan; seluruh pengguna dapat kembali masuk.'
+    );
+    // Simpan segera (disk + cloud) agar status tetap berlaku setelah redeploy.
+    persistAllState(true);
+    res.json({ ok: true, maintenance: dataset.maintenance });
+  });
+
+  // =========================================================================
   // DATA PROTECTION LOCK, BACKUP RESTORE & SAFE DEMO OPERATIONS (SUPER ADMIN)
   // =========================================================================
   app.patch('/api/admin/data-protection', requireAuth, requireRoles('SUPER_ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -7943,6 +8027,8 @@ export function createApiApp(): express.Express {
       floors: Array.isArray(incoming.floors) && incoming.floors.length > 0 ? incoming.floors : baseEmpty.floors,
       rooms: Array.isArray(incoming.rooms) && incoming.rooms.length > 0 ? incoming.rooms : baseEmpty.rooms,
       dataProtection: buildDefaultDataProtection(),
+      // Mode Pemeliharaan mengikuti keputusan Super Admin saat ini, bukan isi berkas cadangan.
+      maintenance: dataset.maintenance ?? null,
     };
     dataset = enforceCoreProtectionInvariants(restored, BOOTSTRAP_SUPER_ADMIN_EMAIL);
     const restoredCredentials = restoreCredentialMaps(req.body?.credentials);

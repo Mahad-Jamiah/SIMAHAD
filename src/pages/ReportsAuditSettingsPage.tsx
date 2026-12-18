@@ -39,6 +39,7 @@ import {
 } from 'recharts';
 import { useSimahad } from '../context/SimahadContext';
 import { PermanentStorageCard } from '../components/PermanentStorageCard';
+import MaintenanceModeCard from '../components/MaintenanceModeCard';
 import { AttendanceHistoryExport } from '../components/AttendanceHistoryExport';
 import { deduplicateUsers, isSyntheticDemoUserId } from '../lib/dataProtection';
 import { ConfirmDialog, InstitutionLogo, LoadingSkeleton, Modal, PasswordInput, StatusText } from '../components/UiPrimitives';
@@ -1610,6 +1611,7 @@ export function SettingsPage() {
 
       {tab === 'DATABASE' && (
         <div className="space-y-5 max-w-3xl text-xs">
+          {isSuperAdmin && <MaintenanceModeCard />}
           {isSuperAdmin && (
             <PermanentStorageCard
               onDownloadManualBackup={() => void handleDownloadServerBackup()}

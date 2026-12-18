@@ -23,7 +23,8 @@ import {
   type DriveBackupUploadResult,
 } from '../lib/googleDriveBackup';
 import { deduplicateUsers } from '../lib/dataProtection';
-import type { InstitutionSettings, SimahadDataset, UserAccount } from '../types/simahad';
+import { MAINTENANCE_ERROR_CODE, canAccessDuringMaintenance } from '../lib/maintenanceMode';
+import type { InstitutionSettings, PublicMaintenanceInfo, SimahadDataset, UserAccount } from '../types/simahad';
 
 export interface ToastItem {
   id: string;
@@ -57,7 +58,12 @@ interface SimahadContextValue {
     bootstrapRequired: boolean;
     demoSeeded: boolean;
     isProduction?: boolean;
+    maintenance?: PublicMaintenanceInfo | null;
   } | null;
+  /** Terisi bila pengguna yang sedang masuk ditahan oleh Mode Pemeliharaan. */
+  maintenanceBlock: PublicMaintenanceInfo | null;
+  /** Periksa ulang status pemeliharaan; mengembalikan true bila sistem sudah dapat dipakai lagi. */
+  recheckMaintenance: () => Promise<boolean>;
   toasts: ToastItem[];
   driveBackup: DriveAutoBackupState;
   pushToast: (type: ToastItem['type'], message: string) => void;
@@ -100,7 +106,8 @@ function readCachedPublicOverview(): SimahadContextValue['publicOverview'] {
 function writeCachedPublicOverview(data: SimahadContextValue['publicOverview']): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage || !data) return;
-    window.localStorage.setItem(PUBLIC_OVERVIEW_CACHE_KEY, JSON.stringify(data));
+    // Status pemeliharaan selalu dibaca langsung dari server, tidak dari cache.
+    window.localStorage.setItem(PUBLIC_OVERVIEW_CACHE_KEY, JSON.stringify({ ...data, maintenance: null }));
   } catch {
     // ignore QuotaExceededError safely
   }
@@ -122,6 +129,9 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     readCachedPublicOverview()
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [maintenanceBlock, setMaintenanceBlock] = useState<PublicMaintenanceInfo | null>(null);
+  const maintenanceBlockRef = useRef<PublicMaintenanceInfo | null>(null);
+  maintenanceBlockRef.current = maintenanceBlock;
 
   // Automatic Google Drive backup state (token stays strictly in memory via firebase.ts)
   const [driveBackup, setDriveBackup] = useState<DriveAutoBackupState>(() => ({
@@ -284,6 +294,11 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (res.status === 503 && data?.code === MAINTENANCE_ERROR_CODE && tokenRef.current) {
+        setMaintenanceBlock(
+          data.maintenance ?? { active: true, message: String(data.error || ''), startedAt: new Date().toISOString() }
+        );
+      }
       throw Object.assign(new Error(data?.error || `Permintaan gagal (${res.status})`), { code: data?.code, details: data });
     }
     return data as T;
@@ -442,6 +457,46 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       }
     }
   }, [performRawFetch]);
+
+  // Mode Pemeliharaan: periksa status ringan secara berkala bagi pengguna selain Super Admin,
+  // agar mereka langsung dialihkan ke halaman pemberitahuan dan kembali otomatis setelah selesai.
+  const recheckMaintenance = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/public/maintenance', { cache: 'no-store' });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { maintenance: PublicMaintenanceInfo | null };
+      setPublicOverview((prev) => (prev ? { ...prev, maintenance: data.maintenance } : prev));
+      const activeUser = userRef.current;
+      if (data.maintenance?.active) {
+        if (activeUser && !canAccessDuringMaintenance(activeUser.role)) {
+          setMaintenanceBlock(data.maintenance);
+        }
+        return false;
+      }
+      const wasBlocked = maintenanceBlockRef.current !== null;
+      setMaintenanceBlock(null);
+      if (wasBlocked && tokenRef.current) {
+        void refreshState().catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [refreshState]);
+
+  useEffect(() => {
+    if (!user || canAccessDuringMaintenance(user.role)) {
+      setMaintenanceBlock(null);
+      return;
+    }
+    const intervalMs = maintenanceBlock ? 30_000 : 60_000;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void recheckMaintenance();
+      }
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [user, maintenanceBlock, recheckMaintenance]);
 
   // Restore active session seamlessly on page reload via server HttpOnly cookie,
   // with automatic Firebase Auth token exchange fallback for serverless/cold-start restarts.
@@ -772,6 +827,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       dataset,
       loading,
       publicOverview,
+      maintenanceBlock,
+      recheckMaintenance,
       toasts,
       driveBackup,
       pushToast,
@@ -791,6 +848,8 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
       syncInstitutionToFirestore,
     }),
     [
+      maintenanceBlock,
+      recheckMaintenance,
       user,
       authMode,
       authLoading,

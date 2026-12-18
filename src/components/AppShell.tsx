@@ -717,6 +717,12 @@ export default function AppShell() {
               {dataset.systemNotice}
             </div>
           )}
+          {user.role === 'SUPER_ADMIN' && dataset?.maintenance?.active && (
+            <div role="status" className="mb-4 px-4 py-3 text-xs rounded-lg border border-amber-300 bg-amber-50 text-[#92400E]">
+              <strong>Mode Pemeliharaan AKTIF</strong> — pengguna lain tidak dapat masuk atau menyimpan data. Nonaktifkan
+              melalui Pengaturan Sistem → Data Demonstrasi &amp; Backup setelah redeploy selesai diperiksa.
+            </div>
+          )}
           <Outlet />
         </main>
 

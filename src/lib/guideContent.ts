@@ -87,6 +87,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Tombol Masuk dengan Google dapat digunakan oleh seluruh pengguna yang akunnya sudah aktif, selama akun Google yang dipilih sama dengan alamat email yang didaftarkan (Gmail atau email kampus berbasis Google). Selama pendaftaran masih menunggu verifikasi, login Google belum dapat digunakan.',
           'Gunakan ikon mata (lihat kata sandi) di sisi kanan kolom sandi apabila perlu memeriksa ketepatan karakter sebelum menekan Masuk.',
           'Setelah verifikasi berhasil, sistem secara otomatis mengarahkan Anda ke dashboard sesuai hak akses masing-masing.',
+          'Apabila muncul pemberitahuan Mode Pemeliharaan, sistem sedang diperbarui oleh Super Admin: login, pendaftaran akun, dan lupa sandi ditutup sementara. Pengguna yang sedang masuk akan melihat halaman pemberitahuan dan otomatis kembali ke portal setelah pemeliharaan selesai (tidak perlu login ulang).',
         ],
         note: 'Selalu klik Keluar dari sistem setelah selesai bekerja apabila menggunakan komputer atau perangkat bersama.',
       },
@@ -533,7 +534,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
     label: 'Panduan Administrator & Super Admin',
     shortLabel: 'Admin & Super Admin',
     audience: 'Administrator Operator & Super Admin UPT. Ma’had',
-    scope: 'Verifikasi Akun & Alumni · Master Data · Asrama · Pengaturan Media · Backup Otomatis Ganda',
+    scope: 'Verifikasi Akun & Alumni · Master Data · Asrama · Pengaturan Media · Backup Otomatis Ganda · Mode Pemeliharaan',
     intro:
       'Administrator Operator mengelola validitas master data, antrean verifikasi akun, penempatan asrama, kegiatan, dan administrasi surat. Super Admin memiliki kewenangan penuh tambahan untuk pengelolaan media website, kunci proteksi data permanen, penyimpanan cloud, serta pencadangan otomatis ganda.',
     steps: [
@@ -636,6 +637,21 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Pembersihan Akun & Data Demonstrasi: apabila masih terdapat akun contoh bawaan, klik Hapus Semua Akun & Data Demo untuk membersihkan data contoh saja tanpa menyentuh akun resmi, data pembinaan, identitas lembaga, logo, maupun foto gedung.',
         ],
         note: 'Jangan menonaktifkan Kunci Proteksi Data kecuali saat benar-benar diperlukan oleh Super Admin, dan pastikan minimal salah satu cadangan cloud/Google Drive selalu aktif.',
+      },
+      {
+        number: '08.',
+        title: 'Mode Pemeliharaan saat Redeploy / Pembaruan Fitur (Khusus Super Admin)',
+        menuPath: 'Menu Pengaturan Sistem → Tab Data Demonstrasi & Backup → Kartu Mode Pemeliharaan',
+        summary:
+          'Tutup sementara akses seluruh pengguna selain Super Admin agar tidak ada data yang diisi lalu hilang selama server berganti versi.',
+        details: [
+          'Umumkan jadwal pembaruan sebelumnya melalui menu Pengumuman (target Publik) agar mahasantri dan pengurus mengetahui waktunya.',
+          'Buka Pengaturan Sistem → Data Demonstrasi & Backup, isi Pesan untuk pengguna (mis. "Sistem sedang diperbarui, silakan kembali pukul 22.00 WITA"), klik Aktifkan Mode Pemeliharaan lalu konfirmasi.',
+          'Selama aktif, hanya Super Admin yang dapat masuk dan menyimpan data. Mahasantri, Mudabbir/ah, Pengasuh, Pimpinan, dan Admin Operator dialihkan ke halaman pemberitahuan dalam ±1 menit; login, pendaftaran akun, dan lupa sandi ditutup; beranda publik menampilkan pemberitahuan pemeliharaan.',
+          'Tunggu 1–2 menit, klik Unduh Backup JSON Lengkap dan Simpan ke Cloud Sekarang, lalu lakukan redeploy. Status Mode Pemeliharaan tetap berlaku setelah redeploy, sehingga pengguna tidak dapat masuk sebelum Anda selesai memeriksa.',
+          'Setelah fitur baru diperiksa, klik Selesai — Nonaktifkan Mode Pemeliharaan. Pengguna yang masih membuka aplikasi otomatis kembali ke portal dalam ±30 detik tanpa login ulang. Setiap pengaktifan/penonaktifan tercatat di Audit Log.',
+        ],
+        note: 'Selama bilah kuning "Mode Pemeliharaan AKTIF" tampil di portal Super Admin, pengguna lain belum dapat masuk. Jangan lupa menonaktifkannya setelah pemeriksaan selesai.',
       },
     ],
   },

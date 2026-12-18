@@ -1031,6 +1031,21 @@ export interface ReligiousProgramSettings {
   updatedBy: string;
 }
 
+export interface MaintenanceState {
+  active: boolean;
+  /** Pesan yang ditampilkan kepada pengguna selama pemeliharaan. */
+  message: string;
+  startedAt: string;
+  startedBy: string;
+}
+
+/** Status pemeliharaan yang aman ditampilkan ke publik (tanpa nama Super Admin). */
+export interface PublicMaintenanceInfo {
+  active: boolean;
+  message: string;
+  startedAt: string;
+}
+
 export interface DataProtectionState {
   locked: boolean;
   lockedAt: string;
@@ -1128,6 +1143,8 @@ export interface SimahadDataset {
   demoSeeded: boolean;
   /** true setelah Admin/Super Admin mengedit sebaran kamar: daftar kamar tersimpan tidak lagi diselaraskan ke katalog bawaan. */
   roomCatalogCustomized?: boolean;
+  /** Mode Pemeliharaan (dinyalakan/dimatikan khusus Super Admin), mis. sebelum redeploy. */
+  maintenance?: MaintenanceState | null;
   dataProtection?: DataProtectionState;
   /** Pemberitahuan sistem untuk semua pengguna (mis. data sedang dipulihkan). Hanya di respons state. */
   systemNotice?: string | null;

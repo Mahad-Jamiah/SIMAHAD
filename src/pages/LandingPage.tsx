@@ -10,6 +10,7 @@ import {
   MapPin,
   Menu,
   Phone,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
@@ -319,6 +320,16 @@ export default function LandingPage() {
       </header>
 
       <main className="flex-1">
+        {publicOverview?.maintenance?.active && (
+          <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900">
+            <div className="max-w-6xl mx-auto px-4 py-2.5 flex items-start gap-2 text-xs sm:text-sm">
+              <Wrench className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <p>
+                <strong>SIMA’HAD sedang dalam pemeliharaan.</strong> {publicOverview.maintenance.message}
+              </p>
+            </div>
+          </div>
+        )}
         {viewMode === 'BERANDA' && (
           <>
             {/* Beranda ringkas: foto lembaga sebagai latar penuh, satu tombol masuk, pengumuman terbaru */}

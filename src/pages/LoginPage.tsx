@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   UserPlus,
   Users,
+  Wrench,
 } from 'lucide-react';
 import { useSimahad } from '../context/SimahadContext';
 import { InstitutionLogo, PasswordInput } from '../components/UiPrimitives';
@@ -417,6 +418,18 @@ export default function LoginPage() {
             </div>
 
             <div className="p-6 sm:p-7 space-y-5">
+              {publicOverview?.maintenance?.active && (
+                <div
+                  role="status"
+                  className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+                >
+                  <Wrench className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Mode Pemeliharaan:</strong> {publicOverview.maintenance.message} Selama pemeliharaan, login,
+                    pendaftaran akun, dan permohonan lupa sandi ditutup sementara (kecuali Super Admin).
+                  </span>
+                </div>
+              )}
               {error && (
                 <div
                   role="alert"
