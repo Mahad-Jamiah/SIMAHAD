@@ -8,7 +8,7 @@ import type {
   InstitutionSettings,
   Student,
 } from '../types/simahad';
-import { addressRecipient } from './whatsappGreeting';
+import { addressRecipient } from './whatsappGreeting.ts';
 
 // ============================================================================
 // 1. WHATSAPP NOTIFICATION HELPERS (Account Approval & Password Reset)
