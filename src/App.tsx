@@ -74,7 +74,24 @@ function ProtectedRoute({
 }
 
 function SimahadRouter() {
-  const { toasts, dismissToast } = useSimahad();
+  const { toasts, dismissToast, user, maintenanceBlock, publicOverview } = useSimahad();
+  const location = useLocation();
+  // Mode Pemeliharaan: semua pengunjung (website & aplikasi Android) hanya melihat halaman pemberitahuan.
+  // Pengecualian: halaman cek keaslian surat, halaman masuk (dibuka lewat ketuk logo 5x), dan Super Admin.
+  const maintenanceInfo =
+    maintenanceBlock ?? (publicOverview?.maintenance?.active ? publicOverview.maintenance : null);
+  const bypassMaintenance =
+    location.pathname === '/login' ||
+    location.pathname.startsWith('/verifikasi/') ||
+    (user !== null && canAccessDuringMaintenance(user.role));
+  if (maintenanceInfo && !bypassMaintenance) {
+    return (
+      <>
+        <MaintenanceScreen info={maintenanceInfo} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
   return (
     <>
       <Routes>

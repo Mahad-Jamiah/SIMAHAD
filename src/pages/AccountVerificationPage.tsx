@@ -14,7 +14,7 @@ type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSED';
 export default function AccountVerificationPage() {
   const { user, dataset, loading, apiFetch, refreshState, pushToast } = useSimahad();
 
-  const [mainTab, setMainTab] = useState<'PENDAFTARAN' | 'ALUMNI'>('PENDAFTARAN');
+  const [mainTab, setMainTab] = useState<'PENDAFTARAN' | 'SANDI' | 'ALUMNI'>('PENDAFTARAN');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [resetPwdModal, setResetPwdModal] = useState<{
@@ -52,12 +52,18 @@ export default function AccountVerificationPage() {
     () => passwordResets.filter((r) => r.status === 'MENUNGGU_VERIFIKASI').length,
     [passwordResets]
   );
-  const processedCount = useMemo(
-    () =>
-      registrations.filter((r) => r.status !== 'MENUNGGU_VERIFIKASI').length +
-      passwordResets.filter((r) => r.status !== 'MENUNGGU_VERIFIKASI').length,
-    [registrations, passwordResets]
+  const processedRegCount = useMemo(
+    () => registrations.filter((r) => r.status !== 'MENUNGGU_VERIFIKASI').length,
+    [registrations]
   );
+  const processedResetCount = useMemo(
+    () => passwordResets.filter((r) => r.status !== 'MENUNGGU_VERIFIKASI').length,
+    [passwordResets]
+  );
+  const processedCount = processedRegCount + processedResetCount;
+  // Penghitung filter mengikuti tab yang sedang dibuka.
+  const tabPendingCount = mainTab === 'SANDI' ? pendingResetCount : pendingRegCount;
+  const tabProcessedCount = mainTab === 'SANDI' ? processedResetCount : processedRegCount;
 
   const filteredRegistrations = useMemo(() => {
     if (statusFilter === 'PENDING') return registrations.filter((r) => r.status === 'MENUNGGU_VERIFIKASI');
@@ -282,12 +288,12 @@ export default function AccountVerificationPage() {
           </p>
         </div>
 
-        {mainTab === 'PENDAFTARAN' && (
+        {(mainTab === 'PENDAFTARAN' || mainTab === 'SANDI') && (
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit shrink-0">
           {([
             { id: 'ALL' as const, label: 'Semua Antrean' },
-            { id: 'PENDING' as const, label: `Menunggu (${pendingRegCount + pendingResetCount})` },
-            { id: 'PROCESSED' as const, label: `Diproses (${processedCount})` },
+            { id: 'PENDING' as const, label: `Menunggu (${tabPendingCount})` },
+            { id: 'PROCESSED' as const, label: `Diproses (${tabProcessedCount})` },
           ]).map((f) => (
             <button
               key={f.id}
@@ -304,10 +310,11 @@ export default function AccountVerificationPage() {
         )}
       </div>
 
-      {/* Tab utama: Verifikasi Pendaftaran / Verifikasi Alumni */}
+      {/* Tab utama: Verifikasi Pendaftaran / Verifikasi Lupa Sandi / Verifikasi Alumni */}
       <div role="tablist" aria-label="Jenis verifikasi" className="flex flex-wrap gap-2 border-b border-slate-200">
         {([
-          { id: 'PENDAFTARAN' as const, label: 'Verifikasi Pendaftaran', count: pendingRegCount + pendingResetCount },
+          { id: 'PENDAFTARAN' as const, label: 'Verifikasi Pendaftaran', count: pendingRegCount },
+          { id: 'SANDI' as const, label: 'Verifikasi Lupa Sandi', count: pendingResetCount },
           { id: 'ALUMNI' as const, label: 'Verifikasi Alumni', count: pendingAlumniCount },
         ]).map((t) => (
           <button
@@ -332,7 +339,7 @@ export default function AccountVerificationPage() {
         ))}
       </div>
 
-      {mainTab === 'PENDAFTARAN' && (
+      {(mainTab === 'PENDAFTARAN' || mainTab === 'SANDI') && (
       <>
       {/* Summary KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -398,6 +405,7 @@ export default function AccountVerificationPage() {
       )}
 
       {/* Pending Account Registrations */}
+      {mainTab === 'PENDAFTARAN' && (
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2.5">
           <UserCheck className="w-4 h-4 text-[#005F99] shrink-0" />
@@ -646,7 +654,10 @@ export default function AccountVerificationPage() {
         )}
       </div>
 
+      )}
+
       {/* Pending Forgot Password Requests */}
+      {mainTab === 'SANDI' && (
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2.5">
           <KeyRound className="w-4 h-4 text-[#005F99] shrink-0" />
@@ -758,6 +769,7 @@ export default function AccountVerificationPage() {
           </div>
         )}
       </div>
+      )}
       </>
       )}
 

@@ -426,7 +426,7 @@ export default function LoginPage() {
                   <Wrench className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     <strong>Mode Pemeliharaan:</strong> {publicOverview.maintenance.message} Selama pemeliharaan, login,
-                    pendaftaran akun, dan permohonan lupa sandi ditutup sementara (kecuali Super Admin).
+                    pendaftaran akun, dan permohonan lupa sandi ditutup sementara.
                   </span>
                 </div>
               )}

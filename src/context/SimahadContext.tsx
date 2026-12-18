@@ -484,19 +484,21 @@ export function SimahadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshState]);
 
+  const publicMaintenanceActive = Boolean(publicOverview?.maintenance?.active);
   useEffect(() => {
-    if (!user || canAccessDuringMaintenance(user.role)) {
+    if (user && canAccessDuringMaintenance(user.role)) {
       setMaintenanceBlock(null);
       return;
     }
-    const intervalMs = maintenanceBlock ? 30_000 : 60_000;
+    // Pengunjung yang belum masuk juga ikut diperiksa, agar halaman pemberitahuan muncul/hilang otomatis.
+    const intervalMs = maintenanceBlock || publicMaintenanceActive ? 30_000 : 60_000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void recheckMaintenance();
       }
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [user, maintenanceBlock, recheckMaintenance]);
+  }, [user, maintenanceBlock, publicMaintenanceActive, recheckMaintenance]);
 
   // Restore active session seamlessly on page reload via server HttpOnly cookie,
   // with automatic Firebase Auth token exchange fallback for serverless/cold-start restarts.

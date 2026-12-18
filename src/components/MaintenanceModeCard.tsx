@@ -76,6 +76,10 @@ export default function MaintenanceModeCard() {
             pemberitahuan, sedangkan login, pendaftaran akun, dan lupa sandi ditutup sementara. Status ini tetap berlaku
             setelah redeploy sampai Anda menonaktifkannya.
           </p>
+          <p className="text-[#64748B] leading-relaxed">
+            Untuk masuk selama pemeliharaan: <strong>ketuk logo Ma’had 5 kali</strong> pada halaman pemberitahuan (atau
+            buka alamat <span className="font-mono">/login</span>). Cara ini tidak ditampilkan kepada pengguna lain.
+          </p>
         </div>
       </div>
 

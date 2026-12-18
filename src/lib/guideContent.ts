@@ -89,7 +89,7 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
           'Tombol Masuk dengan Google dapat digunakan oleh seluruh pengguna yang akunnya sudah aktif, selama akun Google yang dipilih sama dengan alamat email yang didaftarkan (Gmail atau email kampus berbasis Google). Selama pendaftaran masih menunggu verifikasi, login Google belum dapat digunakan.',
           'Gunakan ikon mata (lihat kata sandi) di sisi kanan kolom sandi apabila perlu memeriksa ketepatan karakter sebelum menekan Masuk.',
           'Setelah verifikasi berhasil, sistem secara otomatis mengarahkan Anda ke dashboard sesuai hak akses masing-masing.',
-          'Apabila muncul pemberitahuan Mode Pemeliharaan, sistem sedang diperbarui oleh Super Admin: login, pendaftaran akun, dan lupa sandi ditutup sementara. Pengguna yang sedang masuk akan melihat halaman pemberitahuan dan otomatis kembali ke portal setelah pemeliharaan selesai (tidak perlu login ulang).',
+          'Apabila website atau aplikasi Android hanya menampilkan halaman "SIMA’HAD Sedang Diperbarui", sistem sedang dalam pemeliharaan: login, pendaftaran akun, dan lupa sandi ditutup sementara. Halaman tersebut otomatis kembali normal setelah pembaruan selesai (tekan Periksa Lagi untuk memeriksa lebih cepat; pengguna yang sedang masuk tidak perlu login ulang).',
         ],
         note: 'Selalu klik Keluar dari sistem setelah selesai bekerja apabila menggunakan komputer atau perangkat bersama.',
       },
@@ -543,14 +543,14 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
       {
         number: '01.',
         title: 'Verifikasi Antrean Daftar Akun (Satuan & Kolektif), Lupa Sandi & Manajemen Akun RBAC',
-        menuPath: 'Menu Verifikasi Akun → Tab Verifikasi Pendaftaran · Pengaturan Sistem → Manajemen Akun & RBAC',
+        menuPath: 'Menu Verifikasi Akun → Tab Verifikasi Pendaftaran & Tab Verifikasi Lupa Sandi · Pengaturan Sistem → Manajemen Akun & RBAC',
         summary:
           'Proses pengajuan akun baru satu per satu maupun sekaligus, koreksi NIM/email yang salah ketik, tangani reset sandi dengan kirim info WhatsApp, serta kelola seluruh akun pengurus.',
         details: [
-          'Buka menu Verifikasi Akun lalu pilih tab Verifikasi Pendaftaran untuk memantau antrean Pendaftaran Akun Baru dan Permohonan Lupa Sandi (saring Menunggu / Diproses). Tab Verifikasi Alumni dibahas pada langkah 05.',
+          'Menu Verifikasi Akun memiliki tiga tab: Verifikasi Pendaftaran (akun baru), Verifikasi Lupa Sandi (permohonan reset kata sandi), dan Verifikasi Alumni (dibahas pada langkah 05). Angka kuning pada tiap tab menunjukkan jumlah yang menunggu; saring antrean dengan Menunggu / Diproses.',
           'Sebelum menyetujui, periksa NIM dan email pendaftar. Apabila salah ketik, klik Koreksi pada baris pendaftar, perbaiki NIM (username login) dan/atau email (dipakai untuk Masuk dengan Google), lalu klik Simpan Koreksi. NIM/email yang sudah dipakai akun lain akan ditolak sistem.',
           'Klik Setujui atau Tolak pada pendaftaran satuan. Untuk verifikasi kolektif, centang beberapa pendaftar (atau centang kotak di judul tabel untuk memilih semua yang menunggu), lalu klik Setujui Terpilih atau Tolak Terpilih dan konfirmasi. Pendaftar yang gagal diproses (mis. NIM bentrok) ditampilkan beserta alasannya, sedangkan pendaftar lainnya tetap diproses.',
-          'Untuk permohonan Lupa Sandi, masukkan kata sandi sementara minimal 8 karakter beserta catatan, lalu gunakan tombol Kirim Info via WhatsApp agar pesan resmi otomatis siap dikirim ke pengguna.',
+          'Pada tab Verifikasi Lupa Sandi, periksa kecocokan akun pemohon, klik Atur Sandi Baru, masukkan kata sandi sementara minimal 8 karakter beserta catatan, lalu gunakan tombol Kirim Info via WhatsApp agar pesan resmi otomatis siap dikirim ke pengguna. Klik Tolak bila permohonan tidak valid.',
           'Untuk membuat akun pengurus secara langsung, buka Pengaturan Sistem → Manajemen Akun & RBAC → Tambah Akun Pengelola Baru, lalu isi Nama Lengkap, Jabatan/Peran (Mudir, Sekretaris, Pengasuh, Musyrif/ah, Mudabbir/ah, Admin Operator), Status Kepegawaian (ASN/Non-ASN), NIP/NIK/NIM, serta cakupan gedung atau lantai tugas.',
           'Gunakan tab Pengurus & Pimpinan, Mahasantri, atau Semua untuk menyaring, mengedit, maupun memeriksa status seluruh akun terdaftar.',
         ],
@@ -652,7 +652,8 @@ export const ROLE_GUIDES: RoleGuideGroup[] = [
         details: [
           'Umumkan jadwal pembaruan sebelumnya melalui menu Pengumuman (target Publik) agar mahasantri dan pengurus mengetahui waktunya.',
           'Buka Pengaturan Sistem → Data Demonstrasi & Backup, isi Pesan untuk pengguna (mis. "Sistem sedang diperbarui, silakan kembali pukul 22.00 WITA"), klik Aktifkan Mode Pemeliharaan lalu konfirmasi.',
-          'Selama aktif, hanya Super Admin yang dapat masuk dan menyimpan data. Mahasantri, Mudabbir/ah, Pengasuh, Pimpinan, dan Admin Operator dialihkan ke halaman pemberitahuan dalam ±1 menit; login, pendaftaran akun, dan lupa sandi ditutup; beranda publik menampilkan pemberitahuan pemeliharaan.',
+          'Selama aktif, siapa pun yang membuka website atau aplikasi Android hanya melihat halaman "SIMA’HAD Sedang Diperbarui" (kecuali halaman cek keaslian surat lewat QR). Pengguna yang sedang masuk dialihkan ke halaman tersebut dalam ±1 menit; login, pendaftaran akun, dan lupa sandi ditutup. Hanya Super Admin yang dapat masuk dan menyimpan data.',
+          'Untuk masuk sebagai Super Admin selama pemeliharaan, ketuk logo Ma’had di halaman pemberitahuan 5 kali berturut-turut (atau buka alamat /login), lalu masuk seperti biasa. Cara ini tidak ditampilkan di layar, jadi jangan dibagikan kepada pengguna lain.',
           'Tunggu 1–2 menit, klik Unduh Backup JSON Lengkap dan Simpan ke Cloud Sekarang, lalu lakukan redeploy. Status Mode Pemeliharaan tetap berlaku setelah redeploy, sehingga pengguna tidak dapat masuk sebelum Anda selesai memeriksa.',
           'Setelah fitur baru diperiksa, klik Selesai — Nonaktifkan Mode Pemeliharaan. Pengguna yang masih membuka aplikasi otomatis kembali ke portal dalam ±30 detik tanpa login ulang. Setiap pengaktifan/penonaktifan tercatat di Audit Log.',
         ],
