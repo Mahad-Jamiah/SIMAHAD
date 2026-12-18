@@ -56,6 +56,23 @@ test('adds new rooms and removes empty rooms on the floor only', () => {
   );
 });
 
+test('saved rooms are ordered from small to large regardless of input order', () => {
+  const data = makeData();
+  const rows = floorRows(data, 'floor_putra_1');
+  rows.push({ id: null as unknown as string, roomNumber: '0' });
+  rows.push({ id: null as unknown as string, roomNumber: '12B' });
+  rows[11].roomNumber = '2A'; // kamar 12 diganti 2A
+  const res = applyFloorRoomEdit(data, 'floor_putra_1', rows, newId);
+  assert.equal(res.ok, true);
+  assert.deepEqual(
+    data.rooms.filter((r) => r.floorId === 'floor_putra_1').map((r) => r.roomNumber),
+    ['0', '1', '2', '2A', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12B', '13']
+  );
+  // Lantai 1 tetap berada sebelum Lantai 2 dalam daftar kamar
+  assert.equal(data.rooms[0].floorId, 'floor_putra_1');
+  assert.equal(data.rooms[15].floorId, 'floor_putra_2');
+});
+
 test('refuses to remove an occupied room', () => {
   const data = makeData(['room_putra_2']);
   const before = JSON.stringify(data.rooms);

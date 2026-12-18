@@ -34,6 +34,11 @@ function roomKey(roomNumber: string): string {
   return roomNumber.toUpperCase();
 }
 
+/** Urutan alami nomor kamar: angka dibandingkan sebagai angka (2 sebelum 10, 12 sebelum 12B). */
+export function compareRoomNumbers(a: string, b: string): number {
+  return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
+}
+
 export function applyFloorRoomEdit(
   dataset: Pick<SimahadDataset, 'floors' | 'rooms' | 'students'> & { roomCatalogCustomized?: boolean },
   floorId: string,
@@ -130,6 +135,9 @@ export function applyFloorRoomEdit(
       inventorySummary: `${DEFAULT_ROOM_CAPACITY} Dipan, ${DEFAULT_ROOM_CAPACITY} Lemari, 2 Meja Belajar, 1 Kipas Angin`,
     };
   });
+
+  // Urutkan nomor kamar dari kecil ke besar (1, 1A, 2, …, 12, 12B) seperti tampilan semula.
+  nextFloorRooms.sort((a, b) => compareRoomNumbers(a.roomNumber, b.roomNumber));
 
   // Ganti kamar lantai ini di posisi semula agar urutan lantai lain tidak berubah.
   const firstIndex = dataset.rooms.findIndex((r) => r.floorId === floorId);
